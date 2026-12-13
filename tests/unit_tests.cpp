@@ -6822,3 +6822,19 @@ TEST_CASE(adaptive_learning_tracks_unacknowledged_cruise_shifts_separately)
     CHECK(restored.load_from_stream(saved));
     CHECK_EQ(restored.learning_for(4, 5, 0.3f, 0.0f).acknowledgement_failures, 1u);
 }
+
+
+TEST_CASE(adaptive_learning_rejects_invalid_context_and_over_limit_intermediate_rpm)
+{
+    AdaptiveLearner learner;
+    AdaptiveLearner::ShiftContext invalid;
+    invalid.grade_percent = std::numeric_limits<float>::quiet_NaN();
+    learner.start_observation(2, 3, 20.0f, 0.3f, 0.0f, 5000.0f, invalid);
+    CHECK(!learner.is_observation_pending());
+
+    learner.start_observation(2, 3, 20.0f, 0.3f, 0.0f, 5000.0f);
+    learner.mark_shift_acknowledged(1.0f);
+    learner.on_speed_update(20.0f, 2400.0f, 3, false, {}, 1.0f, 2300.0f);
+    CHECK(!learner.is_observation_pending());
+    CHECK_EQ(learner.total_observations(), 0u);
+}
