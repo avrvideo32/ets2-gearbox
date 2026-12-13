@@ -336,7 +336,6 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
     if (!truck_configuration && !job_configuration)
         return;
 
-    std::string configured_truck_id;
     std::string configured_learning_key;
     std::string truck_message;
     std::string job_message;
@@ -402,7 +401,6 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 }
             }
 
-            configured_truck_id = truck_id_;
             configured_learning_key = truck_id_ + "|gears=" + std::to_string(detected_forward_gears_) +
                 "|diff=" + std::to_string(powertrain_context_.differential_ratio);
             for (float ratio : powertrain_context_.forward_ratios)
