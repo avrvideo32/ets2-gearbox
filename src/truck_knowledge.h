@@ -253,6 +253,25 @@ public:
         return 5;
     }
 
+    const TruckJobKnowledge* job_history(
+        std::size_t index, float cargo_mass_kg) const
+    {
+        if (index >= cards_.size())
+            return nullptr;
+        return &cards_[index].load_history[load_band(cargo_mass_kg)];
+    }
+
+    bool begin_job(std::size_t index, float cargo_mass_kg)
+    {
+        if (index >= cards_.size() || !std::isfinite(cargo_mass_kg) ||
+            cargo_mass_kg < 0.0f)
+            return false;
+        TruckJobKnowledge& job =
+            cards_[index].load_history[load_band(cargo_mass_kg)];
+        job.jobs = saturating_add(job.jobs, 1);
+        return true;
+    }
+
     bool record_job(
         std::size_t index, float cargo_mass_kg,
         float speed_loss, std::uint64_t observations)
@@ -274,7 +293,6 @@ public:
                 (static_cast<double>(job.average_speed_loss) * old_count +
                  static_cast<double>(speed_loss) * accepted) / new_count);
         job.observations = new_count;
-        job.jobs = saturating_add(job.jobs, 1);
         return true;
     }
 
