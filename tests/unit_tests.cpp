@@ -1233,6 +1233,31 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         job_configuration.id = SCS_TELEMETRY_CONFIG_job;
         job_configuration.attributes = cargo_attributes;
         CHECK(fixture.host.emit_configuration(job_configuration));
+        CHECK(fixture.telemetry.has_active_job());
+        CHECK_EQ(fixture.telemetry.active_cargo_mass_kg(), 30000.0f);
+
+        // SCS can send a truck-configuration refresh after the active job
+        // callback. It must refresh powertrain metadata without erasing cargo.
+        scs_named_value_t truck_attributes[5]{};
+        truck_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
+        truck_attributes[0].value.type = SCS_VALUE_TYPE_string;
+        truck_attributes[0].value.value_string.value = "Mercedes-Benz";
+        truck_attributes[1].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_name;
+        truck_attributes[1].value.type = SCS_VALUE_TYPE_string;
+        truck_attributes[1].value.value_string.value = "New Actros";
+        truck_attributes[2].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_id;
+        truck_attributes[2].value.type = SCS_VALUE_TYPE_string;
+        truck_attributes[2].value.value_string.value = "test_actros";
+        truck_attributes[3].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+        truck_attributes[3].value.type = SCS_VALUE_TYPE_u32;
+        truck_attributes[3].value.value_u32.value = 12;
+        truck_attributes[4].name = nullptr;
+        scs_telemetry_configuration_t truck_configuration{};
+        truck_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+        truck_configuration.attributes = truck_attributes;
+        CHECK(fixture.host.emit_configuration(truck_configuration));
+        CHECK(fixture.telemetry.has_active_job());
+        CHECK_EQ(fixture.telemetry.active_cargo_mass_kg(), 30000.0f);
 
         // With adaptation disabled, the 30-tonne cargo does not override the
         // configured third-gear takeoff floor.
@@ -1257,6 +1282,17 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         emit_frame(0.0f, 1);
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
         CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
+        
+        // A subsequent empty job callback must clear the cached cargo rather
+        // than carrying a previous delivery into the next job.
+        scs_named_value_t empty_job_attributes[1]{};
+        empty_job_attributes[0].name = nullptr;
+        scs_telemetry_configuration_t empty_job_configuration{};
+        empty_job_configuration.id = SCS_TELEMETRY_CONFIG_job;
+        empty_job_configuration.attributes = empty_job_attributes;
+        CHECK(fixture.host.emit_configuration(empty_job_configuration));
+        CHECK(!fixture.telemetry.has_active_job());
+        CHECK_EQ(fixture.telemetry.active_cargo_mass_kg(), 0.0f);
 
         // Driving locks the selected takeoff floor. A live config reload while
         // moving must not change it mid-drive.
