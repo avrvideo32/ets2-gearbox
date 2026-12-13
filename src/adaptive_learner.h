@@ -62,7 +62,7 @@ public:
         LEARNING_LOAD_BANDS *
         LEARNING_SPEED_TREND_BANDS;
 
-    AdaptiveLearner() = default;
+    AdaptiveLearner() : shift_learning_(LEARNING_BUCKET_COUNT) {}
 
     void start_observation(
         int from_gear,
@@ -143,7 +143,9 @@ private:
         float throttle,
         float speed_delta) const;
 
-    std::array<ShiftLearning, LEARNING_BUCKET_COUNT> shift_learning_{};
+    // Keep the expanded context catalogue off the stack; the bucket table is
+    // intentionally heap-backed to remain safe in telemetry/test call stacks.
+    std::vector<ShiftLearning> shift_learning_;
     std::vector<CompletedObservation> completed_observations_;
 
     bool recommendations_enabled_ = true;
