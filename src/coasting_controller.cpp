@@ -23,6 +23,28 @@ float safe_coast_landing_rpm_limit(const PowertrainContext& context)
     return std::max(800.0f, limit - COAST_DOWNSHIFT_RPM_MARGIN);
 }
 
+bool coast_downshift_is_safe(
+    int target_gear,
+    int source_gear,
+    float speed,
+    float current_rpm,
+    const PowertrainContext& context)
+{
+    if (target_gear < 1 || target_gear != source_gear - 1 ||
+        !std::isfinite(speed))
+        return false;
+
+    const float landing_rpm = context.has_ratio_for_gear(target_gear)
+        ? context.calculate_engine_rpm(target_gear, speed)
+        : (std::isfinite(current_rpm) && current_rpm > 0.0f
+            ? current_rpm * COAST_DOWNSHIFT_FALLBACK_RATIO
+            : 0.0f);
+
+    return std::isfinite(landing_rpm) &&
+           landing_rpm > 0.0f &&
+           landing_rpm <= safe_coast_landing_rpm_limit(context);
+}
+
 int select_safe_coast_target(
     int current_gear,
     float speed,
