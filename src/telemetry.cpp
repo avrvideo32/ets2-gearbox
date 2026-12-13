@@ -638,6 +638,14 @@ void Telemetry::on_frame_end()
     }
 
     shifter_.on_rpm_tick(elapsed_updates);
+
+    // The telemetry value is the selected cruise speed (zero means disabled).
+    // Once it is active, cancel pending/retrying resume inputs. This is safe
+    // to repeat each frame and also covers a resume queued just before/after
+    // the initial activation transition.
+    if (cruise > CRUISE_ACTIVE_SPEED_THRESHOLD)
+        input_device_.notify_cruise_active();
+
     if (cruise != previous_cruise_)
     {
         shifter_.on_cruise_changed(previous_cruise_, cruise, config_, logger);
