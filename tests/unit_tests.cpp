@@ -1,5 +1,6 @@
 #include "adaptive_learner.h"
 #include "learning_storage.h"
+#include "truck_knowledge.h"
 #include "coasting_controller.h"
 #include "config.h"
 #include "input_device.h"
@@ -6440,4 +6441,141 @@ TEST_CASE(shifter_brake_downshift_setting_can_disable_brake_shifts)
 int main()
 {
     return test::run_all();
+}
+
+
+TEST_CASE(truck_knowledge_requires_matching_identity_and_transmission_geometry)
+{
+    TruckKnowledgeDescriptor base;
+    base.identity = "scs.truck.a";
+    base.brand = "Brand";
+    base.name = "Model";
+    base.forward_gears = 4;
+    base.differential_ratio = 3.2f;
+    base.rpm_limit = 2300.0f;
+    base.forward_ratios = {4.0f, 3.0f, 2.0f, 1.5f};
+
+    CHECK(TruckKnowledgeCatalog::valid_descriptor(base));
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, base),
+        TruckKnowledgeMatch::exact);
+
+    TruckKnowledgeDescriptor similar = base;
+    similar.forward_ratios[1] = 2.97f;
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, similar),
+        TruckKnowledgeMatch::similar);
+
+    TruckKnowledgeDescriptor unsafe = base;
+    unsafe.forward_ratios[1] = 2.80f;
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, unsafe),
+        TruckKnowledgeMatch::none);
+
+    unsafe = base;
+    unsafe.identity = "scs.truck.b";
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, unsafe),
+        TruckKnowledgeMatch::none);
+
+    unsafe = base;
+    unsafe.forward_gears = 5;
+    unsafe.forward_ratios.push_back(1.2f);
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, unsafe),
+        TruckKnowledgeMatch::none);
+}
+
+TEST_CASE(truck_knowledge_catalog_keeps_exact_cards_and_separates_similar_transmissions)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor base;
+    base.identity = "truck";
+    base.forward_gears = 3;
+    base.differential_ratio = 3.0f;
+    base.rpm_limit = 2200.0f;
+    base.forward_ratios = {3.0f, 2.0f, 1.0f};
+
+    const std::size_t first = catalog.upsert(base);
+    CHECK(first != TruckKnowledgeCatalog::invalid_index());
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.upsert(base), first);
+    CHECK_EQ(catalog.cards().size(), 1u);
+
+    TruckKnowledgeDescriptor similar = base;
+    similar.forward_ratios[1] = 1.96f;
+    CHECK_EQ(catalog.find(similar).match, TruckKnowledgeMatch::similar);
+    const std::size_t separate = catalog.upsert(similar);
+    CHECK(separate != first);
+    CHECK_EQ(catalog.cards().size(), 2u);
+}
+
+TEST_CASE(truck_knowledge_training_requires_both_valid_time_and_observations)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "truck";
+    descriptor.forward_gears = 2;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f, 1.0f};
+    const std::size_t card = catalog.upsert(descriptor);
+
+    CHECK(!catalog.training_complete(card));
+    CHECK(catalog.record_valid_driving(card, 180.0, 29));
+    CHECK(!catalog.training_complete(card));
+    CHECK(catalog.record_valid_driving(card, 1.0, 1));
+    CHECK(catalog.training_complete(card));
+    CHECK(!catalog.record_valid_driving(card, -1.0, 100));
+    CHECK(!catalog.record_valid_driving(card, 3601.0, 100));
+}
+
+TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "truck";
+    descriptor.forward_gears = 2;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f, 1.0f};
+    const std::size_t card = catalog.upsert(descriptor);
+
+    CHECK(catalog.record_wheel_radius(card, 0.50f, 10));
+    CHECK(catalog.record_wheel_radius(card, 0.60f, 10));
+    CHECK_NEAR(catalog.cards()[card].calibrated_wheel_radius, 0.55f, 0.0001f);
+    CHECK_EQ(catalog.cards()[card].wheel_radius_samples, 20u);
+
+    CHECK(catalog.record_job(card, 12000.0f, 0.20f, 4));
+    CHECK(catalog.record_job(card, 12000.0f, 0.10f, 4));
+    CHECK_EQ(TruckKnowledgeCatalog::load_band(12000.0f), 1u);
+    CHECK_EQ(catalog.cards()[card].load_history[1].jobs, 2u);
+    CHECK_EQ(catalog.cards()[card].load_history[1].observations, 8u);
+    CHECK_NEAR(catalog.cards()[card].load_history[1].average_speed_loss, 0.15f, 0.0001f);
+
+    std::stringstream serialized;
+    CHECK(catalog.save_to_stream(serialized));
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(serialized));
+    CHECK_EQ(restored.cards().size(), 1u);
+    CHECK_NEAR(restored.cards()[0].calibrated_wheel_radius, 0.55f, 0.0001f);
+    CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
+    CHECK_EQ(restored.cards()[0].load_history[1].jobs, 2u);
+    CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
+}
+
+TEST_CASE(truck_knowledge_rejects_corrupt_catalog_without_destroying_existing_cards)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "existing";
+    descriptor.forward_gears = 1;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f};
+    catalog.upsert(descriptor);
+
+    std::stringstream corrupt;
+    corrupt << "ECODRIVE_TRUCK_KNOWLEDGE 1\n"
+            << "CARD \"bad\" \"\" \"\" 2 3.0 2300 0 0 0 0 0 3.0\n";
+    CHECK(!catalog.load_from_stream(corrupt));
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.cards()[0].descriptor.identity, std::string("existing"));
 }
