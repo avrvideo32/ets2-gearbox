@@ -371,6 +371,7 @@ struct FakeSCSInputHost
     scs_input_device_t device{};
     bool registered = false;
     scs_result_t registration_result = SCS_RESULT_ok;
+    std::vector<std::string> log_messages;
 
     void set_active(bool active) const
     {
@@ -387,6 +388,12 @@ struct FakeSCSInputHost
 };
 
 FakeSCSInputHost* g_fake_scs_input_host = nullptr;
+
+SCSAPI_VOID fake_input_host_log(const scs_log_type_t, const scs_string_t message)
+{
+    if (g_fake_scs_input_host && message)
+        g_fake_scs_input_host->log_messages.emplace_back(message);
+}
 
 SCSAPI_RESULT fake_input_register_device(const scs_input_device_t* const device)
 {
@@ -461,7 +468,7 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     input_params.common.game_name = "Euro Truck Simulator 2";
     input_params.common.game_id = "eurotrucks2";
     input_params.common.game_version = 1;
-    input_params.common.log = fake_host_log;
+    input_params.common.log = fake_input_host_log;
     input_params.register_device = fake_input_register_device;
 
     // Input registration failure must not latch the device as registered;
@@ -541,14 +548,17 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     CHECK_EQ(event.value_bool.value, 0);
 
     scs_telemetry_shutdown();
+    const std::size_t telemetry_logs_after_shutdown = host.log_messages.size();
     scs_telemetry_shutdown();
     CHECK(host.channels.empty());
     CHECK(host.events.empty());
     scs_input_shutdown();
-    const std::size_t log_count_after_both_apis_shutdown = host.log_messages.size();
+    CHECK_EQ(host.log_messages.size(), telemetry_logs_after_shutdown);
+    const std::size_t input_logs_after_shutdown = input_host.log_messages.size();
     scs_input_shutdown();
     scs_telemetry_shutdown();
-    CHECK_EQ(host.log_messages.size(), log_count_after_both_apis_shutdown);
+    CHECK_EQ(host.log_messages.size(), telemetry_logs_after_shutdown);
+    CHECK_EQ(input_host.log_messages.size(), input_logs_after_shutdown);
     CHECK_EQ(
         input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
@@ -587,16 +597,20 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
         input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 
-    // Exercise the reverse shutdown order too: the shared logger must
-    // remain valid until the last SCS API is shut down, then be cleared.
+    // Exercise the reverse shutdown order too. Once the input API is shut
+    // down, telemetry shutdown must not call its old logger.
     scs_input_shutdown();
+    const std::size_t input_logs_after_reverse_shutdown = input_host.log_messages.size();
     scs_telemetry_shutdown();
+    CHECK_EQ(input_host.log_messages.size(), input_logs_after_reverse_shutdown);
     CHECK(host.channels.empty());
     CHECK(host.events.empty());
-    const std::size_t final_log_count = host.log_messages.size();
+    const std::size_t final_telemetry_log_count = host.log_messages.size();
+    const std::size_t final_input_log_count = input_host.log_messages.size();
     scs_input_shutdown();
     scs_telemetry_shutdown();
-    CHECK_EQ(host.log_messages.size(), final_log_count);
+    CHECK_EQ(host.log_messages.size(), final_telemetry_log_count);
+    CHECK_EQ(input_host.log_messages.size(), final_input_log_count);
     g_fake_scs_host = nullptr;
     g_fake_scs_input_host = nullptr;
 }
