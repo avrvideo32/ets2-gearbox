@@ -6778,6 +6778,7 @@ TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shif
     CHECK_NEAR(learned.average_cruise_target_mps, 25.0f, 0.001f);
     CHECK_NEAR(learned.average_retarder_level, 2.0f, 0.001f);
     CHECK_NEAR(learned.average_motor_brake_active, 1.0f, 0.001f);
+    CHECK_NEAR(learned.average_motor_brake_active, 1.0f, 0.001f);
     CHECK_NEAR(learned.average_shift_ack_updates, 4.0f, 0.001f);
     CHECK_NEAR(learned.average_post_speed_delta, 0.001f, 0.0001f);
     CHECK(learned.minimum_rpm_after >= 1320.0f);
