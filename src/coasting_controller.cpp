@@ -502,6 +502,22 @@ bool CoastingController::should_restore_from_neutral(
     return direct_throttle_request || driver_wants_drive || cruise_active;
 }
 
+void CoastingController::observe_effective_clutch(
+    float effective_clutch,
+    std::uint64_t sample_sequence)
+{
+    if (!std::isfinite(effective_clutch) ||
+        effective_clutch < 0.0f || effective_clutch > 1.0f ||
+        sample_sequence == 0 ||
+        sample_sequence <= clutch_sample_sequence_)
+    {
+        return;
+    }
+
+    effective_clutch_readback_ = effective_clutch;
+    clutch_sample_sequence_ = sample_sequence;
+}
+
 void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore, bool resume_cruise_on_forced_restore)
 {
     if (shift_in_progress || restore_in_progress_ || current_gear != 0)
@@ -575,6 +591,9 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     restore_in_progress_ = true;
     restore_wait_updates_ = 0;
     restore_throttle_updates_ = 0;
+    // Ignore any clutch sample received before the hold was requested.
+    restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
+    restore_clutch_wait_logged_ = false;
 
     if (config.shift_logging && logger)
     {
@@ -584,16 +603,59 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     }
 }
 
-void CoastingController::update_restore_logic(InputDevice& input, int current_gear, bool driver_wants_drive, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, bool& shift_in_progress, int& requested_gear, ShiftPurpose& shift_purpose, float& shift_wait_updates, float elapsed_updates)
+void CoastingController::update_restore_logic(
+    InputDevice& input,
+    int current_gear,
+    bool driver_wants_drive,
+    int effective_max_gear,
+    const Config& config,
+    const std::function<void(const char*)>& logger,
+    bool& shift_in_progress,
+    int& requested_gear,
+    ShiftPurpose& shift_purpose,
+    float& shift_wait_updates,
+    float elapsed_updates)
 {
-    if (!restore_in_progress_)
+    if (!restore_in_progress_ || shift_in_progress)
         return;
 
-    if (current_gear >= 1 && (restore_target_gear_ <= 0 || current_gear >= restore_target_gear_))
+    (void)driver_wants_drive;
+
+    if (restore_target_gear_ < 1 || restore_target_gear_ > effective_max_gear)
     {
         restore_in_progress_ = false;
         restore_target_gear_ = 0;
         restore_wait_updates_ = 0;
+        restore_last_clutch_sample_sequence_ = 0;
+        restore_clutch_wait_logged_ = false;
+        input.set_clutch_hold(false);
+        return;
+    }
+
+    constexpr float RESTORE_CLUTCH_DISENGAGED_THRESHOLD = 0.95f;
+    const bool fresh_clutch_confirmation =
+        clutch_sample_sequence_ > restore_last_clutch_sample_sequence_ &&
+        std::isfinite(effective_clutch_readback_) &&
+        effective_clutch_readback_ >= RESTORE_CLUTCH_DISENGAGED_THRESHOLD;
+
+    if (!fresh_clutch_confirmation)
+    {
+        if (!restore_clutch_wait_logged_ && config.shift_logging && logger)
+            logger("EcoDrive: neutral recovery waiting for a fresh effective clutch readback >= 0.95.");
+        restore_clutch_wait_logged_ = true;
+        return;
+    }
+    restore_clutch_wait_logged_ = false;
+
+    // The final gear acknowledgement is not enough on its own: require a
+    // fresh, still-disengaged clutch sample after that acknowledgement before
+    // releasing the clutch hold or resuming cruise.
+    if (current_gear >= restore_target_gear_)
+    {
+        restore_in_progress_ = false;
+        restore_target_gear_ = 0;
+        restore_wait_updates_ = 0;
+        restore_last_clutch_sample_sequence_ = 0;
         input.set_clutch_hold(false);
         remembered_gear_ = current_gear;
         post_neutral_recovery_ = true;
@@ -609,26 +671,13 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
         if (resume_cruise)
         {
             input.request_command(InputDevice::Command::cruise_resume);
-            if (config.shift_logging && logger) logger("EcoDrive: safe restoration gear confirmed -> queued cruise resume.");
+            if (config.shift_logging && logger)
+                logger("EcoDrive: safe restoration gear and clutch readback confirmed -> queued cruise resume.");
         }
         else if (config.shift_logging && logger)
-            logger("EcoDrive: gear restoration complete; cruise resume not required.");
+            logger("EcoDrive: gear restoration complete; clutch readback confirmed; cruise resume not required.");
         return;
     }
-
-    (void)driver_wants_drive;
-
-    if (restore_target_gear_ < 1 || restore_target_gear_ > effective_max_gear)
-    {
-        restore_in_progress_ = false;
-        restore_target_gear_ = 0;
-        restore_wait_updates_ = 0;
-        input.set_clutch_hold(false);
-        return;
-    }
-
-    if (shift_in_progress)
-        return;
 
     restore_wait_updates_ += std::max(0.0f, elapsed_updates);
     if (restore_wait_updates_ < static_cast<float>(config.restore_wait_updates))
@@ -637,8 +686,8 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
     if (current_gear >= effective_max_gear)
         return;
 
-    // Recovery is deliberately acknowledged one gear at a time. Holding the
-    // clutch prevents a high-speed intermediate gear from loading the engine.
+    // The clutch sample which authorized this pulse is consumed. After the
+    // gear acknowledgement, a newer sample is required before the next pulse.
     const int next_gear = current_gear + 1;
     if (input.request_command(InputDevice::Command::gear_up))
     {
@@ -647,14 +696,15 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
         shift_purpose = ShiftPurpose::restore;
         shift_wait_updates = 0;
         restore_wait_updates_ = config.restore_wait_updates;
+        restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
 
         if (config.shift_logging && logger)
         {
-            char b[200];
+            char b[220];
             std::snprintf(
                 b, sizeof(b),
-                "EcoDrive: FAST RESTORE step %d -> %d | RPM-safe target %d",
-                current_gear, requested_gear, restore_target_gear_);
+                "EcoDrive: FAST RESTORE step %d -> %d | RPM-safe target %d | clutch readback %.2f",
+                current_gear, requested_gear, restore_target_gear_, effective_clutch_readback_);
             logger(b);
         }
     }
@@ -688,39 +738,14 @@ void CoastingController::on_shift_confirmed(
         coast_wait_updates_ = 0.0f;
     }
     else if (purpose == ShiftPurpose::restore &&
-             confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
+              confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
     {
+        // Gear telemetry acknowledges the step. The restore state machine
+        // releases the clutch only after a newer clutch readback arrives.
         remembered_gear_ = confirmed_gear;
-        if (confirmed_gear >= restore_target_gear_)
-        {
-            restore_in_progress_ = false;
-            restore_target_gear_ = 0;
-            restore_wait_updates_ = 0;
-            input.set_clutch_hold(false);
-            post_neutral_recovery_ = true;
-
-            const bool resume_cruise = resume_cruise_after_restore_;
-            resume_cruise_after_restore_ = false;
-            cruise_sailing_pending_ = false;
-            cruise_sailing_active_ = false;
-            cruise_active_seen_during_sailing_ = false;
-            remembered_cruise_speed_ = 0.0f;
-            neutral_entry_speed_ = 0.0f;
-            neutral_entry_rpm_ = 0.0f;
-            if (resume_cruise)
-            {
-                input.request_command(InputDevice::Command::cruise_resume);
-                if (config.shift_logging && logger)
-                    logger("EcoDrive: RPM-safe restoration target confirmed -> queued cruise resume.");
-            }
-            else if (config.shift_logging && logger)
-                logger("EcoDrive: gear restoration complete; cruise resume not required.");
-        }
-        else
-        {
-            // The next one-step command must wait for this gear acknowledgement.
-            restore_wait_updates_ = 0.0f;
-        }
+        restore_wait_updates_ = 0.0f;
+        restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
+        restore_clutch_wait_logged_ = false;
     }
 }
 
@@ -738,6 +763,8 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
     cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
+    restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
+    restore_clutch_wait_logged_ = false;
     input.cancel_gear_command();
     input.set_clutch_hold(false);
 
@@ -770,5 +797,9 @@ void CoastingController::reset()
     restore_throttle_updates_ = 0;
     effective_throttle_zero_updates_ = 0;
     post_neutral_recovery_ = false;
+    effective_clutch_readback_ = 0.0f;
+    clutch_sample_sequence_ = 0;
+    restore_last_clutch_sample_sequence_ = 0;
+    restore_clutch_wait_logged_ = false;
 }
 }
