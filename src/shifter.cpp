@@ -40,6 +40,7 @@ constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
 constexpr float LOAD_DOWNSHIFT_THROTTLE_THRESHOLD = 0.35f;
 constexpr float LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED = 12.0f;
 constexpr float LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE = 0.02f;
+constexpr float CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.05f;
 constexpr float HILLCLIMB_MIN_SPEED_LOSS = 0.18f;
 constexpr float HILLCLIMB_CLEAR_SPEED_GAIN = 0.06f;
 constexpr float HILLCLIMB_STABLE_UPDATES_REQUIRED = 6.0f;
@@ -311,9 +312,17 @@ void Shifter::on_speed_sample(
         normal_downshift_stable_updates_ = 0;
     }
 
+    const bool cruise_speed_is_falling =
+        current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD &&
+        delta <= -CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS;
+    const bool load_speed_condition =
+        current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD
+            ? cruise_speed_is_falling
+            : delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE;
+
     if (!shift_in_progress_ &&
         throttle >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
-        delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE)
+        load_speed_condition)
     {
         load_downshift_stable_updates_ += elapsed;
     }
@@ -544,7 +553,19 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const float effective_hillclimb_rpm = config.hillclimb_rpm_threshold + grade_rpm_bias + cargo_rpm_bias;
     const float effective_load_downshift_rpm = config.load_downshift_rpm + grade_rpm_bias * 0.5f + cargo_rpm_bias;
     const bool hillclimb_downshift = config.hillclimb_downshift_enabled && g > 2 && t >= effective_hillclimb_throttle && r <= effective_hillclimb_rpm && hillclimb_downshift_stable_updates_ >= HILLCLIMB_STABLE_UPDATES_REQUIRED && hillclimb_reference_speed_ > 0.0f && hillclimb_reference_speed_ - s >= HILLCLIMB_MIN_SPEED_LOSS;
-    const bool low_rpm_load_downshift = g > 2 && t >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD && r <= effective_load_downshift_rpm && load_downshift_stable_updates_ >= LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED && speed_delta <= 0.0f;
+    // Cruise-control throttle is torque demand, not proof that the current
+    // ratio is unable to hold speed. Under cruise, only allow a load downshift
+    // after a sustained, measurable speed loss; flat-speed torque corrections
+    // must not fight the cruise-economy upshift strategy.
+    const bool cruise_speed_loss_is_material =
+        !cruise || speed_delta <= -CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS;
+    const bool low_rpm_load_downshift =
+        g > 2 &&
+        t >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
+        r <= effective_load_downshift_rpm &&
+        load_downshift_stable_updates_ >= LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED &&
+        speed_delta <= 0.0f &&
+        cruise_speed_loss_is_material;
 
     const bool engine_brake_active =
         context.retarder_level > 0 || context.motor_brake_active;
