@@ -6565,6 +6565,9 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
     CHECK_EQ(restored.cards()[0].load_history[1].jobs, 2u);
     CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
+    CHECK_EQ(restored.cards().size(), 2u);
+    CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
+    CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
 }
 
 TEST_CASE(truck_knowledge_rejects_corrupt_catalog_without_destroying_existing_cards)
@@ -6626,4 +6629,35 @@ TEST_CASE(adaptive_learning_warmup_collects_data_without_using_it_for_recommenda
     CHECK_NEAR(
         learner.calculate_cruise_rpm_floor(2, 0.0f, 0.2f, 1000.0f),
         learned_floor, 0.001f);
+}
+
+
+TEST_CASE(truck_knowledge_preserves_incomplete_ratio_metadata_without_unsafe_reuse)
+{
+    TruckKnowledgeDescriptor incomplete;
+    incomplete.identity = "truck";
+    incomplete.forward_gears = 3;
+    incomplete.differential_ratio = 3.0f;
+    incomplete.forward_ratios = {3.0f, 0.0f, 1.0f};
+    CHECK(TruckKnowledgeCatalog::valid_descriptor(incomplete));
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(incomplete, incomplete),
+        TruckKnowledgeMatch::exact);
+
+    TruckKnowledgeDescriptor different_missing_pattern = incomplete;
+    different_missing_pattern.forward_ratios = {3.0f, 2.0f};
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(
+            incomplete, different_missing_pattern),
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeCatalog catalog;
+    const std::size_t index = catalog.upsert(incomplete);
+    CHECK(index != TruckKnowledgeCatalog::invalid_index());
+    std::stringstream serialized;
+    CHECK(catalog.save_to_stream(serialized));
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(serialized));
+    CHECK_EQ(restored.cards()[0].descriptor.forward_ratios.size(), 3u);
+    CHECK_NEAR(restored.cards()[0].descriptor.forward_ratios[1], 0.0f, 0.0f);
 }
