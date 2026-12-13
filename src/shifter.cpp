@@ -13,7 +13,6 @@ namespace
 constexpr float MAX_SHIFT_WAIT_GEAR_UPDATES = 40.0f;
 constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
 constexpr float POST_SHIFT_DRIVE_GRACE_UPDATES = 25.0f;
-constexpr float MULTI_UPSHIFT_MIN_THROTTLE = 0.35f;
 constexpr float MULTI_UPSHIFT_STRONG_THROTTLE = 0.75f;
 constexpr float MULTI_UPSHIFT_MIN_SPEED_GAIN = 0.01f;
 constexpr float LOAD_DOWNSHIFT_COOLDOWN_UPDATES = 30.0f;
@@ -290,7 +289,7 @@ void Shifter::on_brake_sample(float brake, const Config& config, float elapsed_u
     else
     {
         brake_active_updates_ = 0.0f;
-        }
+    }
 }
 
 void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config& config, const std::function<void(const char*)>& logger)
@@ -554,7 +553,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         r >= adaptive_floor &&
         cruise_economy_cooldown_updates_ == 0 &&
         !failed_gear_blocked;
-    if (economy_allowed && input.request_command(InputDevice::Command::gear_up)) { last_automatic_shift_time_ = now; shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::cruise_economy; shift_wait_updates_ = 0; cruise_shift_start_speed_ = s; cruise_shift_from_gear_ = g; cruise_shift_throttle_ = t; cruise_shift_speed_delta_ = speed_delta; if (config.adaptive_learning_enabled && !learner.is_observation_pending()) learner.start_observation(g, g + 1, s, t, speed_delta); return; }
+    if (economy_allowed && input.request_command(InputDevice::Command::gear_up)) { last_automatic_shift_time_ = now; shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::cruise_economy; shift_wait_updates_ = 0; cruise_shift_start_speed_ = s; cruise_shift_from_gear_ = g; if (config.adaptive_learning_enabled && !learner.is_observation_pending()) learner.start_observation(g, g + 1, s, t, speed_delta); return; }
 }
 
 void Shifter::on_gear_update(
