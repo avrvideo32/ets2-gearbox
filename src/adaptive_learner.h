@@ -80,6 +80,14 @@ public:
     bool save_to_stream(std::ostream& stream) const;
     bool has_data() const;
     std::uint64_t total_observations() const;
+    void set_recommendations_enabled(bool enabled)
+    {
+        recommendations_enabled_ = enabled;
+    }
+    bool recommendations_enabled() const
+    {
+        return recommendations_enabled_;
+    }
 
     void reset();
 
@@ -92,6 +100,7 @@ private:
 
     std::array<ShiftLearning, LEARNING_BUCKET_COUNT> shift_learning_{};
 
+    bool recommendations_enabled_ = true;
     bool learning_observation_pending_ = false;
     float learning_observation_updates_ = 0.0f;
 
