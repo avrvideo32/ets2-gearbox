@@ -175,8 +175,8 @@ namespace ecodrive
                 burst_waiting_for_next_frame_.store(true, std::memory_order_release);
             }
 
-            if (release_input_index_ == INPUT_CRUISE_RESUME)
-                if (logger_) logger_("EcoDrive: INPUT cruiectrlres -> RELEASE");
+            if (release_input_index_ == INPUT_CRUISE_RESUME && logger_)
+                logger_("EcoDrive: INPUT cruiectrlres -> RELEASE");
 
             return SCS_RESULT_ok;
         }
