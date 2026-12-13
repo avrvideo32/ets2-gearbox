@@ -63,6 +63,14 @@ inline std::string learning_directory_from_module_path(const std::string& module
     return module_path.substr(0, slash + 1);
 }
 
+inline std::string truck_knowledge_path_from_module_path(
+    const std::string& module_path)
+{
+    const std::string directory = learning_directory_from_module_path(module_path);
+    return directory.empty() ? std::string{} :
+        directory + "ecodrive-trucks.dat";
+}
+
 inline std::string learning_path_from_module_path(
     const std::string& id,
     const std::string& module_path)
