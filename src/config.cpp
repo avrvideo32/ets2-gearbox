@@ -356,4 +356,3 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
 }
 
 
-}
