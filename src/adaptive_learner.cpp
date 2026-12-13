@@ -170,8 +170,6 @@ void AdaptiveLearner::on_speed_update(
 
     if (current_gear == learning_shift_to_gear_)
     {
-        if (!learning_shift_acknowledged_)
-            mark_shift_acknowledged(0.0f);
         const float delta = new_speed - learning_last_observed_speed_;
         if (std::isfinite(delta))
         {
@@ -219,6 +217,10 @@ void AdaptiveLearner::finish_observation(
         cancel_observation();
         return;
     }
+    // Direct finish calls (legacy API/tests) have no separate acknowledgement
+    // callback. In live shifting, Shifter records the actual wait before this.
+    if (!learning_shift_acknowledged_)
+        mark_shift_acknowledged(0.0f);
     const float speed_loss = std::max(0.0f, learning_shift_start_speed_ - observed_speed);
     completed_observations_.push_back({
         learning_shift_cargo_mass_kg_, speed_loss});
