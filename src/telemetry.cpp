@@ -160,6 +160,7 @@ void Telemetry::reset_runtime_state()
     powertrain_context_ = {};
     detected_forward_gears_ = 0;
     truck_configuration_incomplete_.store(false, std::memory_order_release);
+    retarder_channel_available_.store(false, std::memory_order_release);
     active_job_cargo_mass_kg_ = 0.0f;
     active_job_valid_ = false;
     truck_brand_.clear();
@@ -275,6 +276,18 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         unregister_from_event_ = nullptr;
         return registration_result;
     }
+
+    const bool retarder_registered = std::any_of(
+        registration_state_.channels.begin(),
+        registration_state_.channels.end(),
+        [](const TelemetryChannelRegistration& channel)
+        {
+            return std::strcmp(channel.name, CHANNEL_RETARDER_LEVEL) == 0;
+        });
+    retarder_channel_available_.store(
+        retarder_registered, std::memory_order_release);
+    if (!retarder_registered)
+        log("EcoDrive: retarder telemetry unavailable; retarder-dependent downshifts are disabled and snapshots will show N/A.");
 
     initialized_.store(true, std::memory_order_release);
     minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
@@ -1122,7 +1135,12 @@ void Telemetry::on_frame_end()
         else if (coast_state) mode = "COAST";
 
         char b[512];
-        std::snprintf(b, sizeof(b), "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | Throttle %.2f | Brake %.2f | Gear %d | Grade %.1f%% | Retarder %d | Cargo %.1ft | Limit %.0f km/h", mode, rpm, speed_abs, speed_delta_, sim_throttle, brake, current_gear, context.grade_percent, context.retarder_level, context.cargo_mass_kg / 1000.0f, context.speed_limit_mps * 3.6f);
+        char retarder_text[16];
+        if (retarder_channel_available_.load(std::memory_order_acquire))
+            std::snprintf(retarder_text, sizeof(retarder_text), "%d", context.retarder_level);
+        else
+            std::snprintf(retarder_text, sizeof(retarder_text), "N/A");
+        std::snprintf(b, sizeof(b), "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | Throttle %.2f | Brake %.2f | Gear %d | Grade %.1f%% | Retarder %s | Cargo %.1ft | Limit %.0f km/h", mode, rpm, speed_abs, speed_delta_, sim_throttle, brake, current_gear, context.grade_percent, retarder_text, context.cargo_mass_kg / 1000.0f, context.speed_limit_mps * 3.6f);
         log(b);
     }
 }
