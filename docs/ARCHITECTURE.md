@@ -72,20 +72,11 @@ New cards count only steady, moving, in-gear driving toward their three-minute w
 
 The catalogue has strict exact/similar transmission comparison: identity and gear count must match, differential and ratio geometry must remain within bounded tolerances, and missing ratio positions must match exactly. Similar matches are identified with reduced confidence but are not yet used to borrow gear-specific adaptive outcomes. The cargo-band record model and serialization are present, but runtime job outcome attribution and similar-profile priors remain follow-up work. Existing `ecodrive-learning-*.dat` files remain untouched and continue to load as before; no destructive migration is performed.
 
-- **Truck/transmission card:** stable identity (SCS truck ID, falling back to brand/model), forward-gear count, exact reported gear ratios, differential ratio, RPM limit, calibrated wheel radius plus sample/confidence count, profile schema version, last-used time, valid driving time, and adaptive shift statistics. SCS-reported ratios and limits remain authoritative; observed values must never overwrite them.
-- **Job/load history:** associated with a truck/transmission card and a coarse cargo-mass band. Keep load-sensitive outcomes separate from the base gearbox calibration. At a new job, prefer the exact truck card and cargo band; if absent, use a conservative nearby load band as a low-confidence starting point. Do not mix unrelated cargo histories into the base gearbox profile.
+### Remaining integration work
 
-### Training and promotion policy
-
-A genuinely new truck/transmission configuration should enter a provisional learning stage of about three minutes of **valid moving/engaged driving**, not three minutes of wall-clock time. Exclude menus/pauses, standstill, neutral sailing, stale telemetry, braking, gear-change transitions, invalid RPM/speed, and other samples that cannot describe steady powertrain behaviour. Continue collecting observations during this period, but keep the controller on conservative defaults until the minimum training duration and minimum sample counts are met. Time alone must not promote a profile if the observations are poor or too sparse.
-
-An exact existing card should load immediately and should not repeat the full warm-up. A similar card may provide a prior, but it must be marked lower confidence and should receive a short verification period before its learned recommendations are trusted. Similarity must be based on stable identity and validated transmission geometry (gear count, ratio pattern and differential ratio); do not borrow a profile merely because two trucks have the same number of gears. Use exact gear-ratio matches first. If ratios differ materially, only reuse generic engine/truck priors, not gear-specific shift outcomes.
-
-After promotion, update the card incrementally from accepted observations and atomically save the catalogue about once per minute, plus on job start/end, truck/configuration change, and shutdown. Retain the last valid file if serialization or replacement fails. Track sample counts and confidence so one unusual trip cannot rapidly overwrite years of accumulated knowledge. A profile should be easy to inspect, reset, export and back up.
-
-### Job-start lookup
-
-A job callback should trigger a lookup against the current truck card and the cargo-mass band, not reset gearbox knowledge. Job-specific data may bias takeoff/load decisions only when there are enough samples for that load band. The base transmission calibration remains shared across jobs. A new job with no matching history starts with conservative load defaults while adding observations to its own band.
+- **Cargo outcomes:** the six load bands and weighted outcome serializer are implemented and tested, but runtime shift observations are not yet attributed to a job's cargo band. Do not use load history to bias shifting until that attribution is implemented and validated.
+- **Similar profiles:** similarity scoring returns a reduced-confidence match only when truck identity, gear count, ratio pattern, differential and RPM limit are compatible. Similar cards are currently detected but never copied into the active learner; they must receive a verification stage before any future prior can influence shifting.
+- **Operations:** expose card inspection/reset/export diagnostics and add regression coverage for job boundaries and multi-truck session switching. Existing `ecodrive-learning-*.dat` files remain the authoritative adaptive outcomes and are not destructively migrated.
 
 ## State and timing considerations
 
