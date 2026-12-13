@@ -159,6 +159,7 @@ void Telemetry::reset_runtime_state()
 
     powertrain_context_ = {};
     detected_forward_gears_ = 0;
+    truck_configuration_incomplete_.store(false, std::memory_order_release);
     active_job_cargo_mass_kg_ = 0.0f;
     active_job_valid_ = false;
     truck_brand_.clear();
@@ -471,6 +472,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
 
     std::string configured_learning_key;
     std::string truck_message;
+    bool truck_metadata_ready = false;
     std::string job_message;
 
     {
@@ -548,21 +550,43 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 }
             }
 
-            const std::string truck_identity = !truck_id_.empty()
-                ? truck_id_
-                : truck_brand_ + "|" + truck_name_;
-            configured_learning_key = learning_profile_key(
-                truck_identity,
-                detected_forward_gears_,
-                powertrain_context_.differential_ratio,
-                powertrain_context_.forward_ratios);
-            char message[256];
-            std::snprintf(
-                message, sizeof(message),
-                "EcoDrive: Truck detected: %s %s (ID: %s, Forward Gears: %d, Diff: %.2f)",
-                truck_brand_.c_str(), truck_name_.c_str(), truck_id_.c_str(),
-                detected_forward_gears_, powertrain_context_.differential_ratio);
-            truck_message = message;
+            // Do not create a learning key from a transient empty/partial
+            // startup callback. Identity plus a real forward-gear count are
+            // the minimum metadata needed to identify a usable truck.
+            const bool has_identity =
+                !truck_id_.empty() ||
+                (!truck_brand_.empty() && !truck_name_.empty());
+            truck_metadata_ready =
+                has_identity && detected_forward_gears_ > 0;
+            const bool was_incomplete =
+                truck_configuration_incomplete_.exchange(
+                    !truck_metadata_ready, std::memory_order_acq_rel);
+
+            if (truck_metadata_ready)
+            {
+                const std::string truck_identity = !truck_id_.empty()
+                    ? truck_id_
+                    : truck_brand_ + "|" + truck_name_;
+                configured_learning_key = learning_profile_key(
+                    truck_identity,
+                    detected_forward_gears_,
+                    powertrain_context_.differential_ratio,
+                    powertrain_context_.forward_ratios);
+                char message[256];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: Truck detected: %s %s (ID: %s, Forward Gears: %d, Diff: %.2f)",
+                    truck_brand_.c_str(), truck_name_.c_str(), truck_id_.c_str(),
+                    detected_forward_gears_, powertrain_context_.differential_ratio);
+                truck_message = message;
+                if (was_incomplete)
+                    truck_message += " | truck metadata complete; automatic control may resume.";
+            }
+            else if (!was_incomplete)
+            {
+                truck_message =
+                    "EcoDrive: truck configuration incomplete (identity or forward-gear count missing); automatic shifting paused until valid metadata arrives.";
+            }
         }
         else
         {
@@ -603,18 +627,22 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         // Fuel values belong to the selected vehicle. Wait for a fresh channel
         // sample instead of comparing the new tank against the previous truck.
         trip_tracker_.reset_fuel_baseline();
-        if (!configured_learning_key.empty())
+        if (truck_metadata_ready && !configured_learning_key.empty())
         {
             load_learning_for_truck(configured_learning_key);
         }
         else
         {
+            // Never load or save a profile under an incomplete/empty truck
+            // identity. Preserve any previous profile on disk, but clear the
+            // in-memory learner while the current truck is unidentified.
             save_learning_for_current_truck();
             adaptive_learner_.reset();
             learning_truck_id_.clear();
             learning_file_path_.clear();
         }
-        log(truck_message.c_str());
+        if (!truck_message.empty())
+            log(truck_message.c_str());
         minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
         minimum_gear_locked_.store(false, std::memory_order_relaxed);
     }
@@ -732,6 +760,27 @@ void Telemetry::on_frame_end()
     {
         log("EcoDrive: telemetry is current again; automatic control resumed.");
         telemetry_stale_warning_active_ = false;
+    }
+
+    // SCS can emit a placeholder truck configuration before the real truck
+    // metadata. Do not let fallback gear limits or an empty profile identity
+    // drive automatic commands during that interval.
+    if (truck_configuration_incomplete_.load(std::memory_order_acquire))
+    {
+        input_device_.cancel_pending_commands();
+        shifter_.reset();
+        coasting_.reset();
+        adaptive_learner_.cancel_observation();
+        previous_speed_ = std::fabs(speed_.load(std::memory_order_relaxed));
+        previous_gear_ = gear_.load(std::memory_order_relaxed);
+        previous_cruise_ = cruise_control_.load(std::memory_order_relaxed);
+        speed_delta_ = 0.0f;
+        throttle_active_ = false;
+        throttle_active_updates_ = 0.0f;
+        throttle_inactive_updates_ = 0.0f;
+        engine_running_ =
+            rpm_.load(std::memory_order_relaxed) >= ENGINE_RUNNING_RPM_THRESHOLD;
+        return;
     }
 
     const bool driver_throttle_available = fresh(last_input_throttle_update_ns_);
