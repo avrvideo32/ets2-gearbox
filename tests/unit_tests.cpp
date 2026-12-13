@@ -1312,7 +1312,8 @@ TEST_CASE(trip_tracker_counts_forward_reverse_drive_and_neutral_coast)
 {
     TripTracker tracker;
     tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.5f);
-    tracker.on_rpm_sample(900.0f, -10.0f, 2, 0.5f);
+    // Reverse is represented by a negative gear, independent of signed speed.
+    tracker.on_rpm_sample(900.0f, -10.0f, -1, 0.5f);
     tracker.on_rpm_sample(0.0f, -10.0f, 0, 0.5f);
 
     const auto& metrics = tracker.metrics();
@@ -1321,6 +1322,11 @@ TEST_CASE(trip_tracker_counts_forward_reverse_drive_and_neutral_coast)
     CHECK_NEAR(metrics.coast_time_seconds, 0.5f, 0.001f);
     CHECK_EQ(metrics.rpm_sample_count, 2ull);
     CHECK_NEAR(metrics.rpm_sample_sum, 1900.0, 0.001);
+
+    const auto& session = tracker.session_metrics();
+    CHECK_NEAR(session.drive_time_seconds, 1.0f, 0.001f);
+    CHECK_NEAR(session.coast_time_seconds, 0.5f, 0.001f);
+    CHECK_EQ(session.rpm_sample_count, 2ull);
 }
 
 TEST_CASE(trip_tracker_ignores_invalid_sample_durations_and_non_finite_telemetry)
