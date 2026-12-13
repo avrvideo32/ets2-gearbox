@@ -240,6 +240,8 @@ void AdaptiveLearner::finish_observation(
     update_average(learning.average_cruise_target_mps, learning_context_.cruise_target_mps);
     update_average(learning.average_brake, learning_context_.brake);
     update_average(learning.average_clutch, learning_context_.clutch);
+    update_average(learning.average_motor_brake_active,
+                   learning_context_.motor_brake_active ? 1.0f : 0.0f);
     update_average(learning.average_retarder_level,
                    static_cast<float>(learning_context_.retarder_level));
     update_average(learning.average_shift_ack_updates, learning_shift_ack_updates_);
@@ -359,7 +361,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
                value.average_cargo_mass_kg >> value.acknowledgement_failures >>
                value.average_grade_percent >> value.average_cruise_target_mps >>
                value.average_brake >> value.average_clutch >>
-               value.average_retarder_level >> value.average_shift_ack_updates >>
+               value.average_motor_brake_active >> value.average_retarder_level >> value.average_shift_ack_updates >>
                value.average_post_speed_delta >> value.minimum_rpm_after >>
                value.peak_rpm_after)) ||
             (row >> trailing) ||
@@ -378,6 +380,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             !std::isfinite(value.average_cruise_target_mps) ||
             !std::isfinite(value.average_brake) ||
             !std::isfinite(value.average_clutch) ||
+            !std::isfinite(value.average_motor_brake_active) ||
             !std::isfinite(value.average_retarder_level) ||
             !std::isfinite(value.average_shift_ack_updates) ||
             !std::isfinite(value.average_post_speed_delta) ||
@@ -396,6 +399,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             value.average_cruise_target_mps < 0.0f || value.average_cruise_target_mps > 100.0f ||
             value.average_brake < 0.0f || value.average_brake > 1.0f ||
             value.average_clutch < 0.0f || value.average_clutch > 1.0f ||
+            value.average_motor_brake_active < 0.0f || value.average_motor_brake_active > 1.0f ||
             value.average_retarder_level < 0.0f || value.average_retarder_level > 20.0f ||
             value.average_shift_ack_updates < 0.0f || value.average_shift_ack_updates > 10000.0f ||
             value.minimum_rpm_after < 0.0f || value.minimum_rpm_after > 20000.0f ||
@@ -440,6 +444,7 @@ bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
                << value.average_grade_percent << ' '
                << value.average_cruise_target_mps << ' '
                << value.average_brake << ' ' << value.average_clutch << ' '
+               << value.average_motor_brake_active << ' '
                << value.average_retarder_level << ' '
                << value.average_shift_ack_updates << ' '
                << value.average_post_speed_delta << ' '
