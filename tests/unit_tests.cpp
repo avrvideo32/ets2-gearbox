@@ -4317,6 +4317,125 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
 }
 
+TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_restore_pulses)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    Shifter shifter;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+
+    // Enter cruise sailing in a realistic rolling gear, then confirm neutral.
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 20.0f, 1300.0f, 22.0f, config, quiet_log));
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(event.value_bool.value, 0);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    coasting.observe_cruise_state(true);
+    CHECK(coasting.is_cruise_sailing());
+
+    // Reaching the saved cruise speed starts restoration and queues the first
+    // gear-up step while the clutch remains held.
+    coasting.start_restore_if_needed(
+        input, 0, 22.0f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+
+    // Model the telemetry-stale safety path: cancel every queued input and
+    // clear both controllers. The old restore must not survive the pause.
+    input.cancel_pending_commands();
+    shifter.reset();
+    coasting.reset();
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Fresh telemetry still says neutral with cruise requesting drive. A new
+    // restore may start, but repeated evaluation of the same frame/state must
+    // not restart it or enqueue duplicate gear-up presses.
+    coasting.start_restore_if_needed(
+        input, 0, 22.0f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+    const int new_target = coasting.restore_target_gear();
+    CHECK(new_target >= 1);
+    CHECK(input.is_clutch_held());
+
+    coasting.start_restore_if_needed(
+        input, 0, 22.0f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    CHECK_EQ(coasting.restore_target_gear(), new_target);
+
+    shift_in_progress = false;
+    requested_gear = 0;
+    purpose = ShiftPurpose::none;
+    shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // While that step is awaiting gear telemetry, another controller update
+    // must not queue a second press.
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    shifter.set_shift_in_progress(shift_in_progress);
+    shifter.set_requested_gear(requested_gear);
+    shifter.set_shift_purpose(purpose);
+    shifter.set_shift_wait_updates(shift_wait_updates);
+    shifter.on_gear_update(
+        input, 1, 0, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(input.is_clutch_held());
+}
+
 TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
 {
     Config config;
