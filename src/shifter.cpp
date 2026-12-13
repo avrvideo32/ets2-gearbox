@@ -689,7 +689,18 @@ void Shifter::on_gear_update(
     }
     else if (g >= 1 && g <= effective_max_gear && g != previous_gear)
     {
-        coasting.set_remembered_gear(g);
+        if (coasting.is_in_gear_coasting())
+        {
+            // A gear change outside an active plugin shift is an external
+            // intervention. Do not fight the driver's gear choice by
+            // continuing the automatic coast-downshift sequence.
+            coasting.on_manual_override(
+                input, g, effective_max_gear, config, logger);
+        }
+        else
+        {
+            coasting.set_remembered_gear(g);
+        }
     }
 }
 
