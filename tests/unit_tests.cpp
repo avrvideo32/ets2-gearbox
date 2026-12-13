@@ -896,6 +896,7 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
         1, 6, config, quiet_log, context);
 
     CHECK(coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 6);
     CHECK(input.is_clutch_held());
 
     bool shift_in_progress = false;
@@ -904,12 +905,13 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     float shift_wait_updates = 0.0f;
     scs_input_event_t event{};
 
+    // Begin with one gear-up step from neutral to first.
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
 
     CHECK(shift_in_progress);
-    CHECK_EQ(requested_gear, 1); // intermediate gear selected only with clutch held
+    CHECK_EQ(requested_gear, 1);
     CHECK_EQ(purpose, ShiftPurpose::restore);
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
 
@@ -923,17 +925,14 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
 
-    // Release the gear-up button on the next frame; the clutch remains held.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 0);
     CHECK(input.is_clutch_held());
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 
-    // Telemetry confirms gear 1. The next step is not sent until its delay
-    // expires, and it remains a single gear-up command rather than a burst.
+    // Do not advance to second until telemetry confirms first.
     shifter.set_shift_in_progress(true);
     shifter.set_requested_gear(1);
     shifter.set_shift_purpose(ShiftPurpose::restore);
@@ -941,26 +940,59 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
         input, 1, 0, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(input.is_clutch_held());
 
-    shift_in_progress = shifter.is_shift_in_progress();
-    requested_gear = shifter.requested_gear();
-    purpose = shifter.shift_purpose();
-    shift_wait_updates = shifter.shift_wait_updates();
-    shifter.on_rpm_tick(25.0f);
+    // Start the sequential restore delay after each acknowledged gear.
+    for (int next_gear = 2; next_gear <= 6; ++next_gear)
+    {
+        shift_in_progress = shifter.is_shift_in_progress();
+        requested_gear = shifter.requested_gear();
+        purpose = shifter.shift_purpose();
+        shift_wait_updates = shifter.shift_wait_updates();
+        shifter.on_rpm_tick(25.0f);
 
-    coasting.update_restore_logic(
-        input, 1, true, 6, config, quiet_log,
-        shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
-    CHECK(!shift_in_progress);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+        coasting.update_restore_logic(
+            input, next_gear - 1, true, 6, config, quiet_log,
+            shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
+        CHECK(!shift_in_progress);
+        CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 
-    coasting.update_restore_logic(
-        input, 1, true, 6, config, quiet_log,
-        shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
-    CHECK(shift_in_progress);
-    CHECK_EQ(requested_gear, 2);
-    CHECK_EQ(purpose, ShiftPurpose::restore);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
-    CHECK(input.is_clutch_held());
+        coasting.update_restore_logic(
+            input, next_gear - 1, true, 6, config, quiet_log,
+            shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
+        CHECK(shift_in_progress);
+        CHECK_EQ(requested_gear, next_gear);
+        CHECK_EQ(purpose, ShiftPurpose::restore);
+        CHECK_EQ(input.pending_gear_up_burst(), 0u);
+        CHECK(input.is_clutch_held());
+
+        // Exactly one gear-up press and release for each acknowledged step.
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 1);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 0);
+
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(next_gear);
+        shifter.set_shift_purpose(ShiftPurpose::restore);
+        shifter.on_gear_update(
+            input, next_gear, next_gear - 1, 6,
+            config, coasting, learner, tracker, quiet_log);
+
+        if (next_gear < 6)
+        {
+            CHECK(input.is_clutch_held());
+            CHECK(coasting.is_restore_in_progress());
+        }
+    }
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(coasting.restore_target_gear(), 0);
 }
 
 TEST_CASE(coasting_recovery_respects_the_configured_engine_rpm_limit)
