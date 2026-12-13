@@ -71,8 +71,11 @@ void TripTracker::on_shift_confirmed(
     int previous_gear,
     int current_gear)
 {
-    const unsigned gear_steps = static_cast<unsigned>(
-        std::max(1, std::abs(current_gear - previous_gear)));
+    const unsigned gear_steps =
+        purpose == ShiftPurpose::neutralize
+            ? 1u
+            : static_cast<unsigned>(
+                  std::max(1, std::abs(current_gear - previous_gear)));
 
     metrics_.total_shifts += gear_steps;
 
