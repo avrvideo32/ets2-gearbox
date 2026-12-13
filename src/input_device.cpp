@@ -71,6 +71,7 @@ namespace ecodrive
             shutdown_.store(false, std::memory_order_release);
             active_state_known_.store(false, std::memory_order_release);
             active_.store(false, std::memory_order_release);
+            g_device = this;
         }
 
         return result;
