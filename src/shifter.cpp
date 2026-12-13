@@ -796,7 +796,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         r >= adaptive_floor &&
         cruise_economy_cooldown_updates_ == 0 &&
         !failed_gear_blocked;
-    if (economy_allowed && input.request_command(InputDevice::Command::gear_up)) { last_automatic_shift_time_ = now; shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::cruise_economy; shift_wait_updates_ = 0; cruise_shift_start_speed_ = s; cruise_shift_from_gear_ = g; if (config.adaptive_learning_enabled && !learner.is_observation_pending()) learner.start_observation(g, g + 1, s, t, speed_delta); return; }
+    if (economy_allowed && input.request_command(InputDevice::Command::gear_up)) { last_automatic_shift_time_ = now; shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::cruise_economy; shift_wait_updates_ = 0; cruise_shift_start_speed_ = s; cruise_shift_from_gear_ = g; if (config.adaptive_learning_enabled && !learner.is_observation_pending()) learner.start_observation(g, g + 1, s, t, speed_delta, context.cargo_mass_kg); return; }
 }
 
 void Shifter::on_gear_update(
