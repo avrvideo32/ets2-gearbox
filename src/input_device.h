@@ -30,11 +30,7 @@ namespace ecodrive
         bool request_command(Command command);
         bool request_priority_gear_step(Command command);
         void cancel_gear_command();
-        void request_gear_up_burst(unsigned count);
-        void request_gear_down_burst(unsigned count);
-        void cancel_burst();
         void cancel_pending_commands();
-        unsigned pending_gear_up_burst() const;
 
         void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);
@@ -76,9 +72,6 @@ namespace ecodrive
         };
 
         std::atomic<bool> cruise_resume_pending_{false};
-
-        std::atomic<unsigned> gear_up_burst_count_{0};
-        std::atomic<unsigned> gear_down_burst_count_{0};
 
         std::atomic<bool> clutch_hold_{false};
         bool clutch_applied_ = false;
