@@ -545,7 +545,10 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     CHECK(host.channels.empty());
     CHECK(host.events.empty());
     scs_input_shutdown();
+    const std::size_t log_count_after_both_apis_shutdown = host.log_messages.size();
     scs_input_shutdown();
+    scs_telemetry_shutdown();
+    CHECK_EQ(host.log_messages.size(), log_count_after_both_apis_shutdown);
     CHECK_EQ(
         input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
@@ -555,12 +558,17 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     // pause instead of issuing a gear shift based on old data.
     input_host.registered = false;
     CHECK_EQ(
+        scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
+        SCS_RESULT_ok);
+
+    // Telemetry can initialize before the input API. Until the input device
+    // becomes active, frame-end callbacks must pause without queueing work.
+    CHECK(host.emit_frame_end());
+    CHECK(!input_host.registered);
+    CHECK_EQ(
         scs_input_init(SCS_INPUT_VERSION_1_00, &input_params),
         SCS_RESULT_ok);
     input_host.set_active(true);
-    CHECK_EQ(
-        scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
-        SCS_RESULT_ok);
     CHECK(host.emit_frame_end());
     CHECK_EQ(
         input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
@@ -579,10 +587,16 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
         input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 
-    scs_telemetry_shutdown();
+    // Exercise the reverse shutdown order too: the shared logger must
+    // remain valid until the last SCS API is shut down, then be cleared.
     scs_input_shutdown();
+    scs_telemetry_shutdown();
     CHECK(host.channels.empty());
     CHECK(host.events.empty());
+    const std::size_t final_log_count = host.log_messages.size();
+    scs_input_shutdown();
+    scs_telemetry_shutdown();
+    CHECK_EQ(host.log_messages.size(), final_log_count);
     g_fake_scs_host = nullptr;
     g_fake_scs_input_host = nullptr;
 }
