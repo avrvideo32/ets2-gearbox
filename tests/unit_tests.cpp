@@ -1346,7 +1346,7 @@ TEST_CASE(config_load_from_stream_rolls_back_after_a_partial_read_failure)
         first_line.size() + 5);
     std::istream broken_stream(&buffer);
 
-    CHECK(!config.load_from_stream(broken_stream, quiet_log));
+    CHECK(!config.load_from_stream(broken_stream));
     CHECK(broken_stream.bad());
     CHECK_NEAR(config.upshift_rpm, 1880.0f, 0.001f);
     CHECK_NEAR(config.downshift_rpm, 760.0f, 0.001f);
@@ -1362,13 +1362,13 @@ TEST_CASE(config_repeated_stream_loads_reset_omitted_values_to_defaults)
         "upshift_rpm=1750\n"
         "takeoff_gear=4\n"
         "load_adaptive_shifting_enabled=false\n");
-    CHECK(config.load_from_stream(first, quiet_log));
+    CHECK(config.load_from_stream(first));
     CHECK_NEAR(config.upshift_rpm, 1750.0f, 0.001f);
     CHECK_EQ(config.takeoff_gear, 4);
     CHECK(!config.load_adaptive_shifting_enabled);
 
     std::stringstream second("shift_logging=false\n");
-    CHECK(config.load_from_stream(second, quiet_log));
+    CHECK(config.load_from_stream(second));
     CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
     CHECK_EQ(config.takeoff_gear, 1);
     CHECK(config.load_adaptive_shifting_enabled);
@@ -1387,7 +1387,7 @@ TEST_CASE(config_load_from_path_creates_missing_file_with_defaults)
     Config config;
     config.upshift_rpm = 1900.0f;
     config.takeoff_gear = 5;
-    CHECK(config.load_from_path(path.string(), quiet_log));
+    CHECK(config.load_from_path(path.string()));
     CHECK(std::filesystem::exists(path));
     CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
     CHECK_EQ(config.takeoff_gear, 1);
@@ -1415,7 +1415,7 @@ TEST_CASE(config_failed_path_load_preserves_existing_runtime_settings)
     config.takeoff_gear = 4;
     config.shift_logging = false;
 
-    CHECK(!config.load_from_path(path.string(), quiet_log));
+    CHECK(!config.load_from_path(path.string()));
     CHECK_NEAR(config.upshift_rpm, 1880.0f, 0.001f);
     CHECK_NEAR(config.downshift_rpm, 760.0f, 0.001f);
     CHECK_EQ(config.takeoff_gear, 4);
@@ -1439,7 +1439,7 @@ TEST_CASE(config_path_reload_applies_new_values_and_resets_omitted_settings)
     }
 
     Config config;
-    CHECK(config.load_from_path(path.string(), quiet_log));
+    CHECK(config.load_from_path(path.string()));
     CHECK_NEAR(config.upshift_rpm, 1750.0f, 0.001f);
     CHECK_EQ(config.takeoff_gear, 4);
     CHECK(!config.load_adaptive_shifting_enabled);
@@ -1449,7 +1449,7 @@ TEST_CASE(config_path_reload_applies_new_values_and_resets_omitted_settings)
         second << "shift_logging=false\n";
     }
 
-    CHECK(config.load_from_path(path.string(), quiet_log));
+    CHECK(config.load_from_path(path.string()));
     CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
     CHECK_EQ(config.takeoff_gear, 1);
     CHECK(config.load_adaptive_shifting_enabled);
