@@ -11,9 +11,9 @@ namespace ecodrive
 namespace
 {
 constexpr float MAX_SHIFT_WAIT_GEAR_UPDATES = 40.0f;
-// Recovery can legitimately take longer while the transmission is stopped
-// in neutral. Keep the ordinary shift timeout short, but allow restoration
-// up to two seconds before retrying the gear-up input.
+// Recovery advances through one gear at a time with the clutch held.
+// Allow each telemetry acknowledgement up to two seconds before aborting
+// recovery and releasing the clutch.
 constexpr float MAX_RESTORE_SHIFT_WAIT_GEAR_UPDATES = 120.0f;
 constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
 constexpr float POST_SHIFT_DRIVE_GRACE_UPDATES = 25.0f;
