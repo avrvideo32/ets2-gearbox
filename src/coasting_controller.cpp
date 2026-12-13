@@ -623,12 +623,11 @@ void CoastingController::update_restore_logic(
 
     if (restore_target_gear_ < 1 || restore_target_gear_ > effective_max_gear)
     {
-        restore_in_progress_ = false;
-        restore_target_gear_ = 0;
-        restore_wait_updates_ = 0;
-        restore_last_clutch_sample_sequence_ = 0;
-        restore_clutch_wait_logged_ = false;
-        input.set_clutch_hold(false);
+        // A temporary metadata/gear-count mismatch must not abort recovery and
+        // release the drivetrain while the vehicle may still be rolling.
+        if (!restore_clutch_wait_logged_ && config.shift_logging && logger)
+            logger("EcoDrive: neutral recovery target is outside the current gear range; clutch hold retained until a valid target or explicit override.");
+        restore_clutch_wait_logged_ = true;
         return;
     }
 
