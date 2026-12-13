@@ -2261,6 +2261,53 @@ TEST_CASE(adaptive_learner_rejects_invalid_observation_data)
     CHECK(!learner.is_observation_pending());
 }
 
+TEST_CASE(adaptive_learner_rejects_rpm_above_truck_limit)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(1, 2, 20.0f, 0.8f, 0.0f);
+
+    // A completed shift at an impossible RPM must be discarded, not trained
+    // as a very poor result that permanently raises the economy floor.
+    for (int i = 0; i < 240; ++i)
+        learner.on_speed_update(19.9f, 14174.0f, 2, false, {});
+
+    CHECK(!learner.is_observation_pending());
+    CHECK(!learner.has_data());
+
+    // A normal observation remains eligible.
+    learner.start_observation(1, 2, 20.0f, 0.8f, 0.0f);
+    for (int i = 0; i < 240; ++i)
+        learner.on_speed_update(19.9f, 1300.0f, 2, false, {});
+    CHECK(learner.has_data());
+}
+
+TEST_CASE(adaptive_learner_prunes_saved_buckets_above_current_truck_limit)
+{
+    AdaptiveLearner legacy_profile;
+    legacy_profile.start_observation(1, 2, 20.0f, 0.8f, 0.0f);
+    legacy_profile.finish_observation(
+        19.9f, 14174.0f, false, false, {}, 20000.0f);
+    CHECK(legacy_profile.has_data());
+
+    std::stringstream saved;
+    CHECK(legacy_profile.save_to_stream(saved));
+
+    AdaptiveLearner loaded;
+    CHECK(loaded.load_from_stream(saved));
+    CHECK(loaded.has_data());
+
+    CHECK_EQ(loaded.discard_observations_above_rpm(2300.0f), 1u);
+    CHECK(!loaded.has_data());
+
+    // Buckets within the configured engine limit are retained.
+    AdaptiveLearner normal_profile;
+    normal_profile.start_observation(1, 2, 20.0f, 0.8f, 0.0f);
+    normal_profile.finish_observation(
+        19.9f, 1800.0f, false, false, {});
+    CHECK_EQ(normal_profile.discard_observations_above_rpm(2300.0f), 0u);
+    CHECK(normal_profile.has_data());
+}
+
 // -----------------------------------------------------------------------------
 // Trip distance, timing, fuel and shift statistics.
 // -----------------------------------------------------------------------------
