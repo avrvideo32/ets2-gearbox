@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <cstdint>
+#include <vector>
 #include <iosfwd>
 
 namespace ecodrive
@@ -11,6 +12,12 @@ namespace ecodrive
 class AdaptiveLearner
 {
 public:
+    struct CompletedObservation
+    {
+        float cargo_mass_kg = 0.0f;
+        float speed_loss = 0.0f;
+    };
+
     struct ShiftLearning
     {
         unsigned attempts = 0;
@@ -36,7 +43,10 @@ public:
         int to_gear,
         float speed,
         float throttle,
-        float speed_delta);
+        float speed_delta,
+        float cargo_mass_kg = 0.0f);
+
+    std::vector<CompletedObservation> take_completed_observations();
 
     void on_speed_update(
         float new_speed,
@@ -99,6 +109,7 @@ private:
         float speed_delta) const;
 
     std::array<ShiftLearning, LEARNING_BUCKET_COUNT> shift_learning_{};
+    std::vector<CompletedObservation> completed_observations_;
 
     bool recommendations_enabled_ = true;
     bool learning_observation_pending_ = false;
@@ -110,6 +121,7 @@ private:
     float learning_shift_start_speed_ = 0.0f;
     float learning_shift_throttle_ = 0.0f;
     float learning_shift_speed_delta_ = 0.0f;
+    float learning_shift_cargo_mass_kg_ = 0.0f;
 };
 
 }
