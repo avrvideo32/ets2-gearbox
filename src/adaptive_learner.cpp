@@ -1,5 +1,6 @@
 #include "adaptive_learner.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <iomanip>
@@ -12,7 +13,12 @@ namespace ecodrive
 {
 namespace
 {
-constexpr unsigned ADAPTIVE_MIN_OBSERVATIONS = 3;
+constexpr unsigned ADAPTIVE_MIN_OBSERVATIONS = 5;
+constexpr float ADAPTIVE_MIN_CONFIDENCE = 0.50f;
+constexpr float ADAPTIVE_CONFIDENCE_SAMPLE_TARGET = 8.0f;
+constexpr float ADAPTIVE_SPEED_LOSS_STABILITY_SCALE = 0.15f;
+constexpr std::uint64_t ADAPTIVE_CONFIDENCE_HALF_LIFE_SECONDS =
+    90ull * 24ull * 60ull * 60ull;
 constexpr float ADAPTIVE_OBSERVATION_UPDATES = 120.0f;
 constexpr float ADAPTIVE_ACCEPTABLE_SPEED_LOSS = 0.15f;
 constexpr float ADAPTIVE_SPEED_LOSS_MARGIN = 0.05f;
@@ -227,8 +233,17 @@ void AdaptiveLearner::finish_observation(
     const std::size_t bucket = learning_bucket_index(learning_shift_from_gear_, learning_shift_to_gear_, learning_shift_throttle_, learning_shift_speed_delta_);
     ShiftLearning& learning = shift_learning_[bucket];
     ++learning.attempts;
-    learning.average_speed_loss += (speed_loss - learning.average_speed_loss) / static_cast<float>(learning.attempts);
-    learning.average_rpm_after += (observed_rpm - learning.average_rpm_after) / static_cast<float>(learning.attempts);
+    const float speed_loss_delta = speed_loss - learning.average_speed_loss;
+    learning.average_speed_loss +=
+        speed_loss_delta / static_cast<float>(learning.attempts);
+    learning.speed_loss_m2 +=
+        speed_loss_delta * (speed_loss - learning.average_speed_loss);
+
+    const float rpm_delta = observed_rpm - learning.average_rpm_after;
+    learning.average_rpm_after +=
+        rpm_delta / static_cast<float>(learning.attempts);
+    learning.rpm_after_m2 +=
+        rpm_delta * (observed_rpm - learning.average_rpm_after);
     const auto update_average = [attempts = learning.attempts](
         float& average, float sample)
     {
@@ -262,6 +277,26 @@ void AdaptiveLearner::finish_observation(
     learning.peak_rpm_after = std::max(
         learning.peak_rpm_after,
         learning_peak_rpm_after_ > 0.0f ? learning_peak_rpm_after_ : observed_rpm);
+
+    const float speed_loss_variance = learning.attempts > 1
+        ? learning.speed_loss_m2 / static_cast<float>(learning.attempts - 1)
+        : 0.0f;
+    const float speed_loss_stddev = std::sqrt(std::max(0.0f, speed_loss_variance));
+    const float stability_quality = 1.0f /
+        (1.0f + speed_loss_stddev / ADAPTIVE_SPEED_LOSS_STABILITY_SCALE);
+    const float acknowledgement_quality =
+        static_cast<float>(learning.attempts) /
+        static_cast<float>(learning.attempts + learning.acknowledgement_failures);
+    learning.sample_quality = std::clamp(
+        stability_quality * acknowledgement_quality, 0.0f, 1.0f);
+    learning.confidence = std::clamp(
+        std::min(1.0f, static_cast<float>(learning.attempts) /
+                           ADAPTIVE_CONFIDENCE_SAMPLE_TARGET) *
+            learning.sample_quality,
+        0.0f, 1.0f);
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    learning.last_updated_unix_seconds = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(now).count());
 
     const bool good = !left_gear_early && speed_loss <= ADAPTIVE_ACCEPTABLE_SPEED_LOSS;
     if (good) ++learning.successful;
@@ -323,7 +358,13 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
     {
         const std::size_t bucket = learning_bucket_index(current_gear, current_gear + 1, throttle, speed_delta);
         const ShiftLearning& learning = shift_learning_[bucket];
-        if (learning.attempts >= ADAPTIVE_MIN_OBSERVATIONS)
+        const auto now = std::chrono::system_clock::now().time_since_epoch();
+        const auto now_seconds = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(now).count());
+        if (learning.attempts >= ADAPTIVE_MIN_OBSERVATIONS &&
+            confidence_at(current_gear, current_gear + 1,
+                          throttle, speed_delta, now_seconds) >=
+                ADAPTIVE_MIN_CONFIDENCE)
         {
             const float success_rate = static_cast<float>(learning.successful) / static_cast<float>(learning.attempts);
             if (success_rate < 0.34f || learning.average_speed_loss > ADAPTIVE_ACCEPTABLE_SPEED_LOSS + ADAPTIVE_SPEED_LOSS_MARGIN)
@@ -339,9 +380,12 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
     std::string header;
     if (!std::getline(stream, header) ||
         (header != "ECODRIVE_LEARNING 1" &&
-         header != "ECODRIVE_LEARNING 2"))
+         header != "ECODRIVE_LEARNING 2" &&
+         header != "ECODRIVE_LEARNING 3"))
         return false;
-    const bool has_context_fields = header == "ECODRIVE_LEARNING 2";
+    const bool has_context_fields =
+        header == "ECODRIVE_LEARNING 2" || header == "ECODRIVE_LEARNING 3";
+    const bool has_confidence_fields = header == "ECODRIVE_LEARNING 3";
 
     std::vector<ShiftLearning> loaded(LEARNING_BUCKET_COUNT);
     std::array<bool, LEARNING_BUCKET_COUNT> seen{};
@@ -366,6 +410,10 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
                value.average_motor_brake_active >> value.average_retarder_level >> value.average_shift_ack_updates >>
                value.average_post_speed_delta >> value.minimum_rpm_after >>
                value.peak_rpm_after)) ||
+            (has_confidence_fields &&
+             !(row >> value.speed_loss_m2 >> value.rpm_after_m2 >>
+               value.confidence >> value.sample_quality >>
+               value.last_updated_unix_seconds)) ||
             (row >> trailing) ||
             index >= loaded.size() ||
             seen[index] ||
@@ -388,6 +436,10 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             !std::isfinite(value.average_post_speed_delta) ||
             !std::isfinite(value.minimum_rpm_after) ||
             !std::isfinite(value.peak_rpm_after) ||
+            !std::isfinite(value.speed_loss_m2) ||
+            !std::isfinite(value.rpm_after_m2) ||
+            !std::isfinite(value.confidence) ||
+            !std::isfinite(value.sample_quality) ||
             value.average_speed_loss < 0.0f ||
             value.average_speed_loss > 200.0f ||
             value.average_rpm_after < 0.0f ||
@@ -405,13 +457,26 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             value.average_retarder_level < 0.0f || value.average_retarder_level > 20.0f ||
             value.average_shift_ack_updates < 0.0f || value.average_shift_ack_updates > 10000.0f ||
             value.minimum_rpm_after < 0.0f || value.minimum_rpm_after > 20000.0f ||
-            value.peak_rpm_after < 0.0f || value.peak_rpm_after > 20000.0f)
+            value.peak_rpm_after < 0.0f || value.peak_rpm_after > 20000.0f ||
+            value.speed_loss_m2 < 0.0f || value.speed_loss_m2 > 40000000.0f ||
+            value.rpm_after_m2 < 0.0f || value.rpm_after_m2 > 400000000.0f ||
+            value.confidence < 0.0f || value.confidence > 1.0f ||
+            value.sample_quality < 0.0f || value.sample_quality > 1.0f)
         {
             // Do not silently accept a partial/corrupt profile. Keep the
             // caller's current learning state unchanged on any bad row.
             return false;
         }
 
+        if (!has_confidence_fields && value.attempts > 0)
+        {
+            // Older profiles lack spread/age metadata. Treat them as
+            // moderately reliable, never as fully confident.
+            value.sample_quality = 0.5f;
+            value.confidence = std::min(
+                0.5f, 0.5f * static_cast<float>(value.attempts) /
+                          ADAPTIVE_CONFIDENCE_SAMPLE_TARGET);
+        }
         seen[index] = true;
         loaded[index] = value;
     }
@@ -427,7 +492,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
 
 bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
 {
-    stream << "ECODRIVE_LEARNING 2\n";
+    stream << "ECODRIVE_LEARNING 3\n";
     stream << std::setprecision(7);
     for (std::size_t index = 0; index < shift_learning_.size(); ++index)
     {
@@ -451,10 +516,36 @@ bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
                << value.average_shift_ack_updates << ' '
                << value.average_post_speed_delta << ' '
                << value.minimum_rpm_after << ' '
-               << value.peak_rpm_after << '\n';
+               << value.peak_rpm_after << ' '
+               << value.speed_loss_m2 << ' '
+               << value.rpm_after_m2 << ' '
+               << value.confidence << ' '
+               << value.sample_quality << ' '
+               << value.last_updated_unix_seconds << '\n';
     }
 
     return stream.good();
+}
+
+float AdaptiveLearner::confidence_at(
+    int from_gear, int to_gear, float throttle, float speed_delta,
+    std::uint64_t now_unix_seconds) const
+{
+    const ShiftLearning& learning = learning_for(
+        from_gear, to_gear, throttle, speed_delta);
+    if (learning.attempts == 0)
+        return 0.0f;
+    if (learning.last_updated_unix_seconds == 0 ||
+        now_unix_seconds <= learning.last_updated_unix_seconds)
+        return learning.confidence;
+
+    const std::uint64_t age_seconds =
+        now_unix_seconds - learning.last_updated_unix_seconds;
+    const double half_lives =
+        static_cast<double>(age_seconds) /
+        static_cast<double>(ADAPTIVE_CONFIDENCE_HALF_LIFE_SECONDS);
+    return static_cast<float>(
+        learning.confidence * std::pow(0.5, half_lives));
 }
 
 std::uint64_t AdaptiveLearner::total_observations() const
