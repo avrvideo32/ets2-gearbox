@@ -1539,6 +1539,13 @@ void Telemetry::flush_active_truck_card()
         TruckKnowledgeCatalog::invalid_index())
         return;
 
+    const std::uint64_t observations =
+        adaptive_learner_.total_observations();
+    if (observations >= last_catalog_observation_count_)
+        pending_catalog_observations_ +=
+            observations - last_catalog_observation_count_;
+    last_catalog_observation_count_ = observations;
+
     const auto whole_seconds = static_cast<std::uint64_t>(
         catalog_driving_seconds_remainder_);
     truck_knowledge_catalog_.record_valid_driving(
