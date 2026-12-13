@@ -6704,3 +6704,18 @@ TEST_CASE(adaptive_observations_keep_the_job_cargo_mass_for_load_history)
     CHECK_NEAR(completed[0].speed_loss, 0.3f, 0.001f);
     CHECK(learner.take_completed_observations().empty());
 }
+
+
+TEST_CASE(truck_recommendation_gate_preserves_warmup_across_restarts)
+{
+    CHECK(!should_enable_truck_recommendations(
+        TruckKnowledgeMatch::exact, true, false));
+    CHECK(!should_enable_truck_recommendations(
+        TruckKnowledgeMatch::exact, false, false));
+    CHECK(should_enable_truck_recommendations(
+        TruckKnowledgeMatch::exact, true, true));
+    CHECK(should_enable_truck_recommendations(
+        TruckKnowledgeMatch::none, true, false));
+    CHECK(!should_enable_truck_recommendations(
+        TruckKnowledgeMatch::similar, false, false));
+}
