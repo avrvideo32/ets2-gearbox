@@ -10,24 +10,15 @@ namespace
     ecodrive::InputDevice g_input_device;
     ecodrive::Telemetry g_telemetry(g_input_device);
 
-    scs_log_t g_log = nullptr;
+    scs_log_t g_input_log = nullptr;
+    scs_log_t g_telemetry_log = nullptr;
     bool g_input_api_active = false;
     bool g_telemetry_api_active = false;
 
-    void clear_log_if_apis_are_shutdown()
+    void log_message(scs_log_t logger, const char* message)
     {
-        if (!g_input_api_active && !g_telemetry_api_active)
-            g_log = nullptr;
-    }
-
-    void log_message(const char* message)
-    {
-        if (g_log)
-        {
-            g_log(
-                SCS_LOG_TYPE_message,
-                message);
-        }
+        if (logger)
+            logger(SCS_LOG_TYPE_message, message);
     }
 }
 
@@ -52,11 +43,11 @@ extern "C"
                 params);
 
 
-        g_log =
-            params_v100->common.log;
+        if (g_input_api_active)
+            return SCS_RESULT_already_registered;
 
-
-        log_message(
+        g_input_log = params_v100->common.log;
+        log_message(g_input_log,
             "EcoDrive: initializing SCS Input API.");
 
 
@@ -67,14 +58,14 @@ extern "C"
 
         if (result != SCS_RESULT_ok)
         {
-            log_message(
+            log_message(g_input_log,
                 "EcoDrive: failed to register input device.");
-            clear_log_if_apis_are_shutdown();
+            g_input_log = nullptr;
             return result;
         }
 
         g_input_api_active = true;
-        log_message(
+        log_message(g_input_log,
             "EcoDrive: semantic input device registered.");
 
 
@@ -86,9 +77,9 @@ extern "C"
     {
         g_input_device.shutdown();
         g_input_api_active = false;
-        log_message(
+        log_message(g_input_log,
             "EcoDrive: SCS Input API shutdown.");
-        clear_log_if_apis_are_shutdown();
+        g_input_log = nullptr;
     }
 
 
@@ -112,12 +103,11 @@ extern "C"
                 params);
 
 
-        if (!g_log)
-            g_log =
-            params_v100->common.log;
+        if (g_telemetry_api_active)
+            return SCS_RESULT_already_registered;
 
-
-        log_message(
+        g_telemetry_log = params_v100->common.log;
+        log_message(g_telemetry_log,
             "EcoDrive: initializing SCS Telemetry API.");
 
 
@@ -128,14 +118,14 @@ extern "C"
 
         if (result != SCS_RESULT_ok)
         {
-            log_message(
+            log_message(g_telemetry_log,
                 "EcoDrive: failed to initialize telemetry.");
-            clear_log_if_apis_are_shutdown();
+            g_telemetry_log = nullptr;
             return result;
         }
 
         g_telemetry_api_active = true;
-        log_message(
+        log_message(g_telemetry_log,
             "EcoDrive: telemetry channels registered.");
 
 
@@ -148,9 +138,9 @@ extern "C"
         g_telemetry.shutdown();
         g_telemetry_api_active = false;
 
-        log_message(
+        log_message(g_telemetry_log,
             "EcoDrive: SCS Telemetry API shutdown.");
-        clear_log_if_apis_are_shutdown();
+        g_telemetry_log = nullptr;
     }
 
 }
