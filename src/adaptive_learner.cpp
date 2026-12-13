@@ -222,7 +222,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
 
 bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
 {
-    stream << "ECODRIVE_LEARNING 1\\n";
+    stream << "ECODRIVE_LEARNING 1\n";
     stream << std::setprecision(7);
     for (std::size_t index = 0; index < shift_learning_.size(); ++index)
     {
@@ -232,7 +232,7 @@ bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
 
         stream << index << ' ' << value.attempts << ' ' << value.successful
                << ' ' << value.average_speed_loss << ' '
-               << value.average_rpm_after << '\\n';
+               << value.average_rpm_after << '\n';
     }
 
     return stream.good();
