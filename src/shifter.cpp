@@ -942,8 +942,8 @@ void Shifter::on_gear_update(
             else if (shift_purpose_ == ShiftPurpose::neutralize)
                 coasting.on_neutralize_failed(input);
             else if (shift_purpose_ == ShiftPurpose::restore)
-                coasting.on_manual_override(
-                    input, g, effective_max_gear, config, logger);
+                coasting.on_restore_step_timeout(
+                    input, g, requested_gear_, config, logger);
             else if (coasting.is_post_neutral_recovery())
             {
                 coasting.set_post_neutral_recovery(false);
@@ -964,7 +964,21 @@ void Shifter::on_gear_update(
     }
     else if (g >= 1 && g <= effective_max_gear && g != previous_gear)
     {
-        if (coasting.is_in_gear_coasting())
+        if (coasting.is_restore_in_progress())
+        {
+            // A gear readback for the exact step which timed out is a delayed
+            // acknowledgement, not a manual override. Any other external gear
+            // selection is an explicit driver takeover of the protected state.
+            if (!coasting.accept_late_restore_step_acknowledgement(
+                    g, effective_max_gear, config, logger))
+            {
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: manual gear change takes control of failed neutral recovery.");
+                coasting.on_manual_override(
+                    input, g, effective_max_gear, config, logger);
+            }
+        }
+        else if (coasting.is_in_gear_coasting())
         {
             // A gear change outside an active plugin shift is an external
             // intervention. Do not fight the driver's gear choice by
