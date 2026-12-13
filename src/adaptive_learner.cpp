@@ -37,14 +37,33 @@ std::size_t AdaptiveLearner::learning_bucket_index(int from_gear, int to_gear, f
     return std::min(index, LEARNING_BUCKET_COUNT - 1);
 }
 
-void AdaptiveLearner::start_observation(int from_gear, int to_gear, float speed, float throttle, float speed_delta)
+void AdaptiveLearner::start_observation(
+    int from_gear,
+    int to_gear,
+    float speed,
+    float throttle,
+    float speed_delta)
 {
+    // EcoDrive only observes a one-step forward cruise-economy shift. Reject
+    // invalid telemetry before it can create a bucket with corrupted values.
+    if (from_gear < 1 ||
+        from_gear >= static_cast<int>(LEARNING_GEAR_COUNT - 1) ||
+        to_gear != from_gear + 1 ||
+        !std::isfinite(speed) ||
+        !std::isfinite(throttle) ||
+        !std::isfinite(speed_delta) ||
+        speed < 0.0f)
+    {
+        cancel_observation();
+        return;
+    }
+
     learning_observation_pending_ = true;
     learning_observation_updates_ = 0;
     learning_shift_from_gear_ = from_gear;
     learning_shift_to_gear_ = to_gear;
     learning_shift_start_speed_ = speed;
-    learning_shift_throttle_ = throttle;
+    learning_shift_throttle_ = std::clamp(throttle, 0.0f, 1.0f);
     learning_shift_speed_delta_ = speed_delta;
 }
 
@@ -59,19 +78,50 @@ void AdaptiveLearner::cancel_observation()
     learning_shift_speed_delta_ = 0.0f;
 }
 
-void AdaptiveLearner::on_speed_update(float new_speed, float current_rpm, int current_gear, bool logging_enabled, const std::function<void(const char*)>& logger)
+void AdaptiveLearner::on_speed_update(
+    float new_speed,
+    float current_rpm,
+    int current_gear,
+    bool logging_enabled,
+    const std::function<void(const char*)>& logger)
 {
-    if (learning_observation_pending_ && current_gear == learning_shift_to_gear_)
+    if (!learning_observation_pending_)
+        return;
+
+    if (!std::isfinite(new_speed) ||
+        !std::isfinite(current_rpm) ||
+        current_rpm < 0.0f)
+    {
+        cancel_observation();
+        return;
+    }
+
+    if (current_gear == learning_shift_to_gear_)
     {
         ++learning_observation_updates_;
         if (learning_observation_updates_ >= ADAPTIVE_OBSERVATION_UPDATES)
-            finish_observation(new_speed, current_rpm, false, logging_enabled, logger);
+        {
+            finish_observation(
+                new_speed, current_rpm, false, logging_enabled, logger);
+        }
     }
 }
 
 void AdaptiveLearner::finish_observation(float observed_speed, float observed_rpm, bool left_gear_early, bool logging_enabled, const std::function<void(const char*)>& logger)
 {
-    if (!learning_observation_pending_ || learning_shift_from_gear_ < 1 || learning_shift_to_gear_ < 1 || learning_shift_to_gear_ >= static_cast<int>(LEARNING_GEAR_COUNT))
+    if (!std::isfinite(observed_speed) ||
+        !std::isfinite(observed_rpm) ||
+        observed_speed < 0.0f ||
+        observed_rpm < 0.0f)
+    {
+        cancel_observation();
+        return;
+    }
+
+    if (!learning_observation_pending_ ||
+        learning_shift_from_gear_ < 1 ||
+        learning_shift_to_gear_ != learning_shift_from_gear_ + 1 ||
+        learning_shift_to_gear_ >= static_cast<int>(LEARNING_GEAR_COUNT))
     {
         cancel_observation();
         return;
