@@ -6641,6 +6641,21 @@ TEST_CASE(adaptive_learning_warmup_collects_data_without_using_it_for_recommenda
 
 TEST_CASE(truck_knowledge_preserves_incomplete_ratio_metadata_without_unsafe_reuse)
 {
+    TruckKnowledgeDescriptor unknown_diff;
+    unknown_diff.identity = "truck-without-diff";
+    unknown_diff.forward_gears = 3;
+    unknown_diff.differential_ratio = 0.0f;
+    unknown_diff.forward_ratios = {3.0f, 2.0f, 1.0f};
+    CHECK(TruckKnowledgeCatalog::valid_descriptor(unknown_diff));
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(unknown_diff, unknown_diff),
+        TruckKnowledgeMatch::exact);
+    TruckKnowledgeDescriptor no_geometry = unknown_diff;
+    no_geometry.forward_ratios.clear();
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(no_geometry, no_geometry),
+        TruckKnowledgeMatch::none);
+
     TruckKnowledgeDescriptor incomplete;
     incomplete.identity = "truck";
     incomplete.forward_gears = 3;
