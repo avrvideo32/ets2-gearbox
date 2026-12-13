@@ -1973,6 +1973,7 @@ TEST_CASE(input_device_cruise_resume_blocks_normal_gear_commands)
 TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
 {
     Config config;
+    config.load_downshift_rpm = 1100.0f;
     Shifter shifter;
     InputDevice input;
     CoastingController coasting;
