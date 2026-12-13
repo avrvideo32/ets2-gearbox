@@ -4453,6 +4453,24 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     CHECK_EQ(requested_gear, 1);
     CHECK_EQ(purpose, ShiftPurpose::restore);
 
+    // The input callback prioritizes the held-clutch state before delivering
+    // the queued gear command. Consume both the clutch press and gear pulse.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
     // Model the telemetry-stale safety path: cancel every queued input and
     // clear both controllers. The old restore must not survive the pause.
     input.cancel_pending_commands();
@@ -4462,6 +4480,11 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
@@ -4493,6 +4516,11 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     CHECK_EQ(requested_gear, 1);
     CHECK_EQ(purpose, ShiftPurpose::restore);
 
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
