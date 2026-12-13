@@ -718,6 +718,3 @@ void Shifter::reset()
     post_shift_drive_grace_updates_ = 0;
 }
 }
-
-}
-}
