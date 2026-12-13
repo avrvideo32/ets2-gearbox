@@ -727,6 +727,71 @@ int Telemetry::calculate_dynamic_takeoff_gear() const
     return base_takeoff;
 }
 
+void Telemetry::load_learning_for_truck(const std::string& truck_id)
+{
+    if (truck_id.empty() || truck_id == learning_truck_id_)
+        return;
+
+    save_learning_for_current_truck();
+    adaptive_learner_.reset();
+    learning_truck_id_ = truck_id;
+    learning_file_path_ = learning_path_for_id(truck_id);
+
+    if (learning_file_path_.empty())
+    {
+        log("EcoDrive: could not determine a path for adaptive learning data.");
+        return;
+    }
+
+    std::ifstream input(learning_file_path_);
+    if (!input.is_open())
+    {
+        log("EcoDrive: no saved adaptive learning for this truck; starting fresh.");
+        return;
+    }
+
+    if (adaptive_learner_.load_from_stream(input))
+        log("EcoDrive: loaded saved adaptive learning for this truck.");
+    else
+        log("EcoDrive: saved adaptive learning data was invalid; starting fresh.");
+}
+
+void Telemetry::save_learning_for_current_truck()
+{
+    if (learning_file_path_.empty() || !adaptive_learner_.has_data())
+        return;
+
+    const std::string temporary_path = learning_file_path_ + ".tmp";
+    {
+        std::ofstream output(temporary_path, std::ios::out | std::ios::trunc);
+        if (!output.is_open() || !adaptive_learner_.save_to_stream(output))
+        {
+            log("EcoDrive: failed to write adaptive learning data.");
+            output.close();
+            DeleteFileA(temporary_path.c_str());
+            return;
+        }
+        output.flush();
+        if (!output.good())
+        {
+            log("EcoDrive: failed to flush adaptive learning data.");
+            output.close();
+            DeleteFileA(temporary_path.c_str());
+            return;
+        }
+    }
+
+    if (!MoveFileExA(temporary_path.c_str(), learning_file_path_.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    {
+        log("EcoDrive: failed to replace saved adaptive learning data.");
+        DeleteFileA(temporary_path.c_str());
+        return;
+    }
+
+    log("EcoDrive: saved adaptive learning for this truck.");
+}
+
 void Telemetry::log(const char* message)
 {
     if (log_) log_(SCS_LOG_TYPE_message, message);
