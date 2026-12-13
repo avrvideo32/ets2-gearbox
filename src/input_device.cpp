@@ -7,8 +7,6 @@ namespace ecodrive
 {
     namespace
     {
-        InputDevice* g_device = nullptr;
-
         constexpr unsigned CRUISE_RESUME_MAX_ATTEMPTS = 12;
         constexpr std::int64_t CRUISE_RESUME_INITIAL_DELAY_NS = 16500000LL;
         constexpr std::int64_t CRUISE_RESUME_RETRY_COOLDOWN_NS = 34000000LL;
@@ -50,8 +48,6 @@ namespace ecodrive
         device_.callback_context = this;
         device_.input_active_callback = input_active_callback;
         device_.input_event_callback = input_event_callback;
-
-        g_device = this;
     }
 
     scs_result_t InputDevice::register_device(
@@ -71,7 +67,6 @@ namespace ecodrive
             shutdown_.store(false, std::memory_order_release);
             active_state_known_.store(false, std::memory_order_release);
             active_.store(false, std::memory_order_release);
-            g_device = this;
         }
 
         return result;
@@ -276,8 +271,6 @@ namespace ecodrive
         }
 
         set_logger({});
-        if (g_device == this)
-            g_device = nullptr;
     }
 
     SCSAPI_VOID InputDevice::input_active_callback(
@@ -485,13 +478,9 @@ namespace ecodrive
         const scs_u32_t flags,
         const scs_context_t context)
     {
-        InputDevice* device = static_cast<InputDevice*>(context);
-
+        auto* device = static_cast<InputDevice*>(context);
         if (!device)
-            device = g_device;
-
-        if (!device)
-            return SCS_RESULT_not_found;
+            return SCS_RESULT_invalid_parameter;
 
         return device->handle_event(event_info, flags);
     }
