@@ -389,6 +389,14 @@ void Shifter::on_speed_sample(
         }
     }
 
+    // The telemetry gear readback arrives before on_gear_update in the frame
+    // loop. Capture the real acknowledgement delay here before learning samples
+    // can finish the observation.
+    if (config.adaptive_learning_enabled && shift_in_progress_ &&
+        shift_purpose_ == ShiftPurpose::cruise_economy &&
+        current_gear == requested_gear_)
+        learner.mark_shift_acknowledged(shift_wait_updates_);
+
     // Advance adaptive learning exactly once for each telemetry sample.
     if (config.adaptive_learning_enabled)
     {
