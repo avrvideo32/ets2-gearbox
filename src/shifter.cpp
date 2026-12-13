@@ -796,7 +796,31 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         r >= adaptive_floor &&
         cruise_economy_cooldown_updates_ == 0 &&
         !failed_gear_blocked;
-    if (economy_allowed && input.request_command(InputDevice::Command::gear_up)) { last_automatic_shift_time_ = now; shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::cruise_economy; shift_wait_updates_ = 0; cruise_shift_start_speed_ = s; cruise_shift_from_gear_ = g; if (config.adaptive_learning_enabled && !learner.is_observation_pending()) learner.start_observation(g, g + 1, s, t, speed_delta, context.cargo_mass_kg); return; }
+    if (economy_allowed && input.request_command(InputDevice::Command::gear_up))
+    {
+        last_automatic_shift_time_ = now;
+        shift_in_progress_ = true;
+        requested_gear_ = g + 1;
+        shift_purpose_ = ShiftPurpose::cruise_economy;
+        shift_wait_updates_ = 0;
+        cruise_shift_start_speed_ = s;
+        cruise_shift_from_gear_ = g;
+        if (config.adaptive_learning_enabled && !learner.is_observation_pending())
+        {
+            AdaptiveLearner::ShiftContext learning_context;
+            learning_context.rpm_before = r;
+            learning_context.grade_percent = context.grade_percent;
+            learning_context.cruise_target_mps = cruise_target;
+            learning_context.brake = manual_brake_active ? 1.0f : 0.0f;
+            learning_context.clutch = clutch;
+            learning_context.retarder_level = context.retarder_level;
+            learning_context.motor_brake_active = context.motor_brake_active;
+            learner.start_observation(
+                g, g + 1, s, t, speed_delta, context.cargo_mass_kg,
+                learning_context);
+        }
+        return;
+    }
 }
 
 void Shifter::on_gear_update(
@@ -940,6 +964,8 @@ void Shifter::on_gear_update(
 
         post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
         tracker.on_shift_confirmed(purpose, shift_origin, g);
+        if (purpose == ShiftPurpose::cruise_economy)
+            learner.mark_shift_acknowledged(shift_wait_updates_);
 
         if (purpose == ShiftPurpose::cruise_economy)
             cruise_economy_cooldown_updates_ = CRUISE_ECONOMY_COOLDOWN_UPDATES;
