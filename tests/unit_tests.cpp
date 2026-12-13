@@ -2035,6 +2035,11 @@ TEST_CASE(adaptive_learning_storage_resolves_directory_from_module_path)
         learning_directory_from_module_path("/opt/ets2/plugins/ecodrive.dll"),
         std::string("/opt/ets2/plugins/"));
     CHECK(learning_directory_from_module_path("ecodrive.dll").empty());
+    CHECK_EQ(
+        truck_knowledge_path_from_module_path(
+            R"(C:\Games\ETS2\plugins\ecodrive.dll)"),
+        std::string(R"(C:\Games\ETS2\plugins\ecodrive-trucks.dat)"));
+    CHECK(truck_knowledge_path_from_module_path("ecodrive.dll").empty());
 }
 
 
@@ -6578,4 +6583,20 @@ TEST_CASE(truck_knowledge_rejects_corrupt_catalog_without_destroying_existing_ca
     CHECK(!catalog.load_from_stream(corrupt));
     CHECK_EQ(catalog.cards().size(), 1u);
     CHECK_EQ(catalog.cards()[0].descriptor.identity, std::string("existing"));
+}
+
+
+TEST_CASE(adaptive_learner_reports_total_observations_without_losing_session_history)
+{
+    AdaptiveLearner learner;
+    CHECK_EQ(learner.total_observations(), 0u);
+    const auto logger = [](const char*) {};
+    learner.start_observation(2, 3, 20.0f, 0.2f, 0.0f);
+    learner.finish_observation(19.9f, 1400.0f, false, false, logger);
+    learner.start_observation(2, 3, 20.0f, 0.2f, 0.0f);
+    learner.finish_observation(19.8f, 1450.0f, false, false, logger);
+    CHECK_EQ(learner.total_observations(), 2u);
+    CHECK(learner.has_data());
+    learner.cancel_observation();
+    CHECK_EQ(learner.total_observations(), 2u);
 }
