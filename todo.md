@@ -126,3 +126,45 @@ This checklist records issues found by comparing the latest log with the current
 9. **P3:** complete remaining manual scenarios, grade validation and reproducible test manifests.
 
 Cargo preservation, cruise/load gear-hunting mitigation, high-RPM adaptive-learning rejection, repeated recovery-hold log rate limiting, incomplete truck-configuration gating, and explicit unavailable-retarder reporting are implemented on PR #11. Run #363 passed Debug/Release CI and DLL artifact upload; run #359 passed the additional null-attribute/no-command regression. The three P0 items and all truck/game behavior checks remain open until you perform the in-game tests.
+
+
+## Future improvements — self-improving truck and gearbox knowledge
+
+These are planned enhancements, not implemented behavior. Learning must happen automatically during ordinary gameplay; do not require the user to record telemetry, label shifts, or perform special calibration drives. Preserve the existing safety rule: learned data may refine decisions only inside authoritative RPM, ratio, clutch, and gear-safety limits.
+
+- [ ] **P1 — Enrich automatic shift observations with driving context.** For each accepted shift observation, retain the relevant context rather than only the resulting RPM/outcome:
+  - source and destination gear; speed and RPM immediately before and after the shift; shift duration and acknowledgement quality;
+  - throttle/torque demand, speed change/acceleration, grade, cargo mass, cruise state/set speed, braking/retarder/motor-brake state, and transmission configuration;
+  - whether the following seconds show stable acceleration, excessive RPM, lugging, or a reversal/hunt back to the previous gear.
+  - Keep sampling bounded and reject stale, contradictory, incomplete, or unsafe telemetry. Do not let a single anomalous sample become a learned rule.
+  - **Automated proof:** unit tests for context capture, missing/stale channels, outlier rejection, and correct attribution to the shift that produced the observation.
+
+- [ ] **P1 — Add confidence and sample-quality tracking to every learned result.** Store sample count, confidence/quality, variance or spread, last-updated time, and the conditions represented for each gear-specific learned value. Weight reliable repeated observations more heavily; down-weight noisy or context-mismatched samples. New or low-confidence values must remain conservative and must not override established safe behavior.
+  - Define minimum sample thresholds and confidence decay/aging so old or sparse data does not remain authoritative forever.
+  - **Automated proof:** tests for confidence growth, noisy/outlier samples, aging/decay, serialization round-trips, and conservative behavior below the confidence threshold.
+
+- [ ] **P1 — Learn from similar truck/transmission configurations using confidence-weighted priors.** At job start and configuration discovery, search the persistent catalogue for the exact truck/transmission profile first, then compatible similar configurations. Compare meaningful geometry and identity fields (gear count, ratio pattern, differential/final-drive metadata, wheel radius, and other validated transmission characteristics); do not treat superficially similar truck names as proof of compatibility.
+  - Use similar-card values only as cautious starting priors, never as exact observations. Lower the transferred confidence according to configuration distance and require local observations to confirm or replace the prior.
+  - Keep exact-profile observations separate from borrowed values so one truck cannot silently contaminate another. Reject unsafe or incomplete matches and retain the existing authoritative SCS limits.
+  - **Automated proof:** exact-match precedence, similarity scoring boundaries, incompatible geometry rejection, confidence reduction, no cross-card mutation, and local-evidence takeover tests.
+
+- [ ] **P1 — Make truck knowledge persist across jobs, truck changes, and game sessions.** Treat the catalogue as a long-lived knowledge base, not merely a cache for the current job. On every job start, look up the active configuration and load its exact history plus any safe similar-configuration priors. During a session, retain newly learned results when changing jobs or trucks; after restart, restore the same accumulated knowledge from the persistent catalogue.
+  - Keep per-truck records distinct, include schema/version migration, use atomic writes and corruption recovery, and avoid unbounded growth through sensible retention/compaction.
+  - **Automated proof:** multi-job and multi-truck session tests, restart/reload equivalence, migration, corruption recovery, bounded catalogue growth, and save-on-transition/shutdown behavior.
+
+- [ ] **P1 — Score shift quality from what happens after each shift.** Evaluate whether a shift actually helped, using a short post-shift observation window. Detect lugging, excessive RPM, weak acceleration/speed loss, unnecessary downshifts, and gear hunting (including quick reversals such as 12→11→12). Attribute the result to the original decision and its context.
+  - Use quality scores to refine future shift thresholds/gear preferences gradually. Penalize repeated hunting and avoid oscillating in response to one transient grade/load change. Do not learn from driver overrides or ambiguous situations as though the automatic decision had been accepted.
+  - **Automated proof:** synthetic post-shift sequences for successful shifts, lugging, over-rev, poor acceleration, hunting, driver override, and transient/noisy telemetry; verify scores change only the intended profile and remain within safety bounds.
+
+- [ ] **P2 — Learn fuel-efficiency outcomes without assuming neutral coasting is always better.** Once fuel telemetry units, availability, and trip-consumption calculations are validated (see the existing fuel-reporting TODO), compare outcomes from comparable driving conditions: neutral sailing, in-gear coasting/engine braking, and powered cruise. Account for speed, grade, cargo/load, and route conditions; distinguish fuel used from fuel-channel noise, refuelling, and sparse samples.
+  - Use the results to estimate when a strategy saves fuel without compromising safe speed control or engine braking. Do not recommend neutral sailing solely from an apparent short-term fuel difference, and do not weaken safety or recovery constraints.
+  - **Automated proof:** valid/invalid fuel deltas, refuelling, noisy and sparse samples, matched-condition comparisons, and tests proving fuel learning cannot bypass safety interlocks.
+  - **In-game proof required:** validate channel units and compare measured consumption with the game's fuel display over meaningful, repeatable journeys before using the learned result.
+
+- [ ] **P2 — Add inspectable knowledge diagnostics and safe reset/export controls.** Provide a concise way to inspect what the plugin knows for the active truck: exact versus borrowed data, observation counts, confidence, warm-up status, cargo bands, learned shift-quality outcomes, and last update. Provide a deliberate way to reset or export a selected profile without deleting unrelated truck knowledge or legacy adaptive files.
+  - **Automated proof:** diagnostics accurately reflect persisted state; reset is scoped to the selected profile; export/import validates schema and rejects corrupt or unsafe data.
+
+- [ ] **P2 — Make adaptation gradual, explainable, and rollback-safe.** Before applying a learned adjustment, compare it with the current behavior, cap the size/rate of change, and retain the previous known-good values. Log a compact reason when a recommendation changes (evidence, confidence, source profile, and safety bounds). If subsequent observations worsen shift quality or violate a guard, roll back the adjustment and reduce confidence.
+  - **Automated proof:** bounded adjustment, rollback after regression, persistence across restart, and proof that low-confidence or borrowed-only data cannot cause aggressive changes.
+
+- [ ] **P3 — Reconcile architecture and user documentation with the implemented learning model.** Once the above design stabilizes, update architecture, configuration, and manual-validation documentation to describe the actual observation lifecycle, catalogue schema, matching rules, confidence model, warm-up behavior, and safety boundaries. Keep planned features clearly distinguished from implemented features.
