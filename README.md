@@ -14,13 +14,13 @@ EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro
 - **Brake downshifts** after a stable brake input, using the current road speed to select a lower gear without exceeding the engine RPM safety ceiling.
 - **Retarder/engine-brake downshifts** when the retarder or motor brake is active, with a higher target landing RPM for engine braking.
 - **Cruise-economy upshifts** that try to keep engine speed in an economy band while maintaining speed. Failed gears are temporarily blocked until the cruise target changes or the retry timer expires.
-- **Multi-gear upshifts** during strong acceleration when exact transmission ratios indicate that the landing RPM will remain safe. The SCS input API exposes gear-up/gear-down actions rather than a direct gear-number setter, so this is a rapid, paced sequence through the intermediate gears—not an instantaneous jump. Intermediate changes are tracked as one requested shift.
+- **Multi-gear upshifts and downshifts** when the selected destination is safe. The SCS input API exposes gear-up/gear-down actions rather than a direct gear-number setter, so EcoDrive sends one pulse and waits for telemetry to confirm each intermediate gear before sending the next. It never queues a blind multi-pulse burst.
 - **Adaptive shift observations** that record the speed and RPM outcome of cruise-economy upshifts. Learning data is saved separately for each truck and transmission configuration, and restored on the next launch.
 - **In-gear coasting** after the throttle has been released for a configurable delay. It requests up to two RPM-safe downshifts, one at a time, while remaining in a forward gear. Coasting is suppressed during cruise control, braking, driver throttle input, the post-shift grace period, and sufficiently steep uphill grades. If no safe lower gear is available, no coasting shift is attempted.
 - **Powertrain awareness** using detected forward-gear count, gearbox ratios, differential ratio, a calibrated wheel-radius estimate, cargo mass, and a filtered grade estimate.
 - **Job and session efficiency summaries** containing distance, drive/coast time, shift counts, average RPM, and estimated fuel consumption. Job totals reset when a new job configuration arrives; session totals remain cumulative until the plugin unloads.
 
-Multi-gear upshifts require valid gearbox and differential ratios, at least 75% throttle, and increasing speed. `multi_upshift_max_gear` is the maximum destination gear (default 5). Trucks without usable ratios fall back to one-gear-at-a-time shifting.
+Multi-gear upshifts require valid gearbox and differential ratios, at least 75% throttle, and increasing speed. `multi_upshift_max_gear` is the maximum destination gear (default 5). Every multi-step shift waits for each gear telemetry acknowledgement before it queues the next pulse; missing acknowledgements time out and cancel the remaining sequence.
 
 ## Installation
 
