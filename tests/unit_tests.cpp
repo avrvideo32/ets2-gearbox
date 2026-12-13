@@ -6600,3 +6600,30 @@ TEST_CASE(adaptive_learner_reports_total_observations_without_losing_session_his
     learner.cancel_observation();
     CHECK_EQ(learner.total_observations(), 2u);
 }
+
+
+TEST_CASE(adaptive_learning_warmup_collects_data_without_using_it_for_recommendations)
+{
+    AdaptiveLearner learner;
+    const auto logger = [](const char*) {};
+    for (int i = 0; i < 3; ++i)
+    {
+        learner.start_observation(2, 3, 20.0f, 0.2f, 0.0f);
+        learner.finish_observation(19.5f, 1400.0f, false, false, logger);
+    }
+
+    const float learned_floor =
+        learner.calculate_cruise_rpm_floor(2, 0.0f, 0.2f, 1000.0f);
+    CHECK(learned_floor > 1000.0f);
+
+    learner.set_recommendations_enabled(false);
+    CHECK_NEAR(
+        learner.calculate_cruise_rpm_floor(2, 0.0f, 0.2f, 1000.0f),
+        1000.0f, 0.001f);
+    CHECK_EQ(learner.total_observations(), 3u);
+
+    learner.set_recommendations_enabled(true);
+    CHECK_NEAR(
+        learner.calculate_cruise_rpm_floor(2, 0.0f, 0.2f, 1000.0f),
+        learned_floor, 0.001f);
+}
