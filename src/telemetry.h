@@ -131,6 +131,7 @@ private:
     float previous_cruise_ = 0.0f;
 
     std::chrono::steady_clock::time_point last_frame_time_{};
+    std::chrono::steady_clock::time_point last_learning_save_time_{};
 
     bool throttle_active_ = false;
     float throttle_active_updates_ = 0.0f;
