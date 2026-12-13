@@ -152,7 +152,7 @@ int CoastingController::calculate_speed_matched_gear(float speed, int takeoff_ge
         speed_gear = std::max(speed_gear, scaled_gear);
     }
 
-    return std::clamp(speed_gear, rolling_minimum, effective_max_gear);
+    return std::clamp(speed_gear, rolling_minimum, maximum_gear);
 }
 
 void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore)
