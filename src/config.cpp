@@ -110,7 +110,7 @@ void Config::set_defaults()
     adaptive_learning_enabled = true;
     brake_downshift_enabled = true;
     brake_downshift_threshold = 0.15f;
-    grade_detection_enabled = true;
+    grade_detection_enabled = false;
     retarder_downshift_enabled = true;
     load_adaptive_shifting_enabled = true;
     speed_limit_awareness_enabled = true;
@@ -153,7 +153,7 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "adaptive_learning_enabled=true\n\n"
          << "brake_downshift_enabled=true\n"
          << "brake_downshift_threshold=0.15\n\n"
-         << "grade_detection_enabled=true\n"
+         << "grade_detection_enabled=false\n"
          << "retarder_downshift_enabled=true\n"
          << "load_adaptive_shifting_enabled=true\n"
          << "speed_limit_awareness_enabled=true\n\n"
