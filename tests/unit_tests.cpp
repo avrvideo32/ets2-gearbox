@@ -429,9 +429,10 @@ struct TelemetryIntegrationFixture
     Telemetry telemetry;
     scs_result_t initialization_result = SCS_RESULT_generic_error;
 
-    TelemetryIntegrationFixture()
+    explicit TelemetryIntegrationFixture(const std::string& failed_channel = {})
         : telemetry(input)
     {
+        host.fail_channel_name = failed_channel;
         g_fake_scs_host = &host;
         g_fake_scs_input_host = &input_host;
         CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
@@ -458,12 +459,14 @@ struct TelemetryIntegrationFixture
 
     void emit_required_samples(
         float rpm, float speed, float effective_throttle,
-        float driver_throttle, float brake, int gear, float clutch)
+        float driver_throttle, float brake, int gear, float clutch,
+        bool include_driver_throttle = true)
     {
         CHECK(host.emit_float("truck.engine.rpm", rpm));
         CHECK(host.emit_float("truck.speed", speed));
         CHECK(host.emit_float("truck.effective.throttle", effective_throttle));
-        CHECK(host.emit_float("truck.input.throttle", driver_throttle));
+        if (include_driver_throttle)
+            CHECK(host.emit_float("truck.input.throttle", driver_throttle));
         CHECK(host.emit_float("truck.input.brake", brake));
         CHECK(host.emit_s32("truck.engine.gear", gear));
         CHECK(host.emit_float("truck.effective.clutch", clutch));
@@ -787,6 +790,95 @@ TEST_CASE(telemetry_loss_releases_held_controls_and_recovery_does_not_report_man
     CHECK_EQ(
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
+}
+
+
+TEST_CASE(telemetry_optional_driver_throttle_failure_keeps_automatic_shifting_available)
+{
+    TelemetryIntegrationFixture fixture("truck.input.throttle");
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    CHECK_EQ(fixture.host.channels.size(), 13u);
+
+    // Effective throttle remains a fresh control input even though the
+    // separate physical-pedal channel could not be registered.
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.0f, 0.0f, 3, 0.0f, false);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("WARNING optional telemetry channel truck.input.throttle registration failed") != std::string::npos;
+        }));
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("driver-throttle telemetry unavailable or stale") != std::string::npos;
+        }));
+}
+
+TEST_CASE(telemetry_optional_driver_throttle_failure_disables_cruise_sailing_only)
+{
+    TelemetryIntegrationFixture fixture("truck.input.throttle");
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    // Cruise is active and the vehicle is above its set speed with no
+    // effective torque demand. Without the physical pedal channel, neutral
+    // sailing must stay disabled rather than assume the driver is hands-off.
+    for (int frame = 0; frame < 70; ++frame)
+    {
+        fixture.emit_required_samples(
+            1000.0f, 20.0f, 0.0f, 0.0f, 0.0f, 5, 0.0f, false);
+        if (frame == 0)
+            CHECK(fixture.host.emit_float("truck.cruise_control", 18.0f));
+        CHECK(fixture.host.emit_frame_end());
+    }
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(telemetry_stale_optional_driver_throttle_does_not_pause_automatic_shifting)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    fixture.emit_required_samples(
+        1000.0f, 15.0f, 0.0f, 0.0f, 0.0f, 3, 0.0f, true);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    // Let only the optional physical-pedal sample age out. All six
+    // control-critical channels are refreshed below.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.0f, 0.0f, 3, 0.0f, false);
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("driver-throttle telemetry unavailable or stale") != std::string::npos;
+        }));
 }
 
 TEST_CASE(telemetry_frame_end_orchestration_pauses_shifting_when_required_channel_is_missing)
