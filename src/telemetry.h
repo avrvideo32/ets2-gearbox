@@ -103,7 +103,6 @@ private:
     mutable std::mutex state_mutex_;
 
     int detected_forward_gears_ = 0;
-    float detected_rpm_limit_ = 0.0f;
 
     std::string truck_brand_;
     std::string truck_name_;

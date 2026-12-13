@@ -152,7 +152,6 @@ void Telemetry::reset_runtime_state()
 
     powertrain_context_ = {};
     detected_forward_gears_ = 0;
-    detected_rpm_limit_ = 0.0f;
     truck_brand_.clear();
     truck_name_.clear();
     truck_id_.clear();
@@ -480,7 +479,6 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             powertrain_context_.speed_limit_mps = 0.0f;
             fuel_.store(-1.0f, std::memory_order_relaxed);
             detected_forward_gears_ = 0;
-            detected_rpm_limit_ = 2300.0f;
 
             for (const scs_named_value_t* current = config->attributes;
                  current->name != nullptr; ++current)
@@ -507,7 +505,6 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                     const float value = current->value.value_float.value;
                     if (std::isfinite(value) && value >= 500.0f && value <= 20000.0f)
                     {
-                        detected_rpm_limit_ = value;
                         powertrain_context_.rpm_limit = value;
                     }
                 }

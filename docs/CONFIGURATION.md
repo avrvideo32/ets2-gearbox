@@ -96,4 +96,4 @@ Brake and retarder downshifts use exact gearbox ratios when available to choose 
 - RPM values are revolutions per minute; throttle and brake values are normalized from 0 to 1.
 - Speeds used internally are metres per second; cargo mass is kilograms; grade is a percentage.
 - Timer settings ending in `_updates` are retained for backward compatibility. Their thresholds are treated as nominal 60 Hz updates and scaled using a monotonic elapsed-time measurement, so their duration is broadly consistent across frame rates. Large pauses are capped so timers do not all expire when the game resumes.
-- Required RPM, speed, throttle, brake and gear telemetry is requested every frame. Automatic control pauses and cancels queued commands if any required channel is missing or stale for more than two seconds.
+- Required engine RPM, road speed, effective throttle, brake, gear and clutch telemetry is requested every frame. Physical-pedal throttle is optional but, when registered, is also requested every frame. Automatic control pauses and cancels queued commands if any required channel is missing or stale for more than two seconds.
