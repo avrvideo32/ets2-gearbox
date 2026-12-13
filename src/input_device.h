@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <functional>
+#include <mutex>
 
 namespace ecodrive
 {
@@ -40,6 +41,8 @@ namespace ecodrive
             scs_u32_t flags);
 
     private:
+        void log_message(const char* message) const;
+
         static SCSAPI_RESULT input_event_callback(
             scs_input_event_t* const event_info,
             const scs_u32_t flags,
@@ -80,6 +83,7 @@ namespace ecodrive
         unsigned release_input_index_ = INPUT_GEAR_UP;
 
         bool registered_ = false;
+        mutable std::mutex logger_mutex_;
         std::function<void(const char*)> logger_;
     };
 }
