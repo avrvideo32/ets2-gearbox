@@ -124,7 +124,7 @@ For the callback flow and design notes, read **[docs/ARCHITECTURE.md](docs/ARCHI
 - The adaptive learner is heuristic; observations are persisted per truck/transmission configuration in `ecodrive-learning-*.dat` files beside the DLL.
 - Session efficiency totals are cumulative for the current plugin session and reset when the game/plugin session ends.
 - Settings whose names end in `_updates` are retained for config compatibility, but timer thresholds are interpreted as 60 Hz-equivalent updates and scaled using measured elapsed time.
-- Automatic shifting pauses if required RPM, speed, throttle, brake, or gear telemetry has not updated for two seconds. Those channels use per-frame delivery to distinguish steady values from missing telemetry.
+- Automatic shifting pauses if required RPM, speed, effective throttle, brake, clutch, or gear telemetry has not updated for two seconds. Control-critical values, including clutch state, request per-frame delivery so stale samples cannot authorize a shift. Physical-pedal telemetry is optional; when it is unavailable, normal shifting falls back to effective throttle and cruise sailing is disabled.
 - The unit tests simulate SCS input callback flags, but do not load ETS2/ATS or validate real game telemetry. In-game testing is still needed for behavior that depends on SCS callback timing and vehicle-specific transmission data.
 
 ## Contributing

@@ -14,7 +14,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
    - Shutdown entry points forward to the telemetry subsystem and emit SCS log messages.
 
 2. **Telemetry collection — `telemetry.cpp`**
-   - The plugin subscribes to RPM, speed, throttle, brake, gear, clutch, cruise, fuel, acceleration, truck/job configuration, and selected navigation/braking channels.
+   - The plugin subscribes to RPM, speed, effective and physical throttle, brake, gear, clutch, cruise, fuel, world placement/pitch, truck/job configuration, and selected navigation/braking channels.
    - Frequently sampled scalar channels are stored in atomics. The richer powertrain context is protected by a mutex.
    - The frame-end callback is the main update loop. It computes speed change, detects engine state and driver intent, updates the controllers, confirms shifts, and produces periodic reports.
 
@@ -54,7 +54,7 @@ Neutral recovery holds the clutch while it advances through one gear at a time. 
 
 Cruise sailing starts only while cruise is engaged, both physical and effective throttle are released, and road speed is clearly above the saved cruise set speed. EcoDrive records the cruise target plus the measured entry gear/RPM/speed before requesting neutral. Since selecting neutral may cancel cruise in SCS, the saved set speed remains authoritative during the sail. Re-engagement begins at 1.0 m/s above the saved target or earlier at the overspeed safety limit. With transmission ratios available, the controller selects a speed-matched gear near 1250 RPM (subject to the 1700 RPM and engine-limit margins); without ratios, it only reuses the measured entry gear if its landing RPM can be estimated safely. The clutch remains held while gear-up pulses are acknowledged one at a time. Cruise is resumed only after safe gear confirmation and only when the cruise session is still requested. If telemetry shows the player cancelled cruise while sailing, forced restoration does not re-enable it even when the truck remains near the saved set speed. Explicitly authorized safety exits may still resume cruise; the retry loop stops as soon as telemetry reports cruise active. The SDK does not expose a distinct player cruise-cancel event. Therefore, a cancellation that occurs after neutral has already disabled cruise cannot be distinguished from that automatic neutral side effect; in that case, the saved cruise set speed remains authoritative for automatic recovery.
 
-The optional grade estimate is filtered from the Z component of `truck.local.acceleration.linear`. This channel is not a direct road-pitch measurement and may include vehicle acceleration/braking effects, so `grade_detection_enabled` defaults to `false`. Keep it disabled until flat-road acceleration/braking and steady uphill/downhill runs have been compared in-game across representative trucks.
+The optional grade estimate is derived from the Euler pitch in `truck.world.placement`, converted from SCS turn units to radians and then to slope percentage with `tan(pitch) * 100`. EcoDrive rejects non-finite or implausible pitch samples, clamps the estimate to +/-25%, and applies a 90/10 low-pass filter. The old local-acceleration proxy is not used. Grade-based shift bias remains disabled by default (`grade_detection_enabled=false`) until flat-road acceleration/braking and steady uphill/downhill runs have been compared in-game across representative trucks; vehicle pitch can still reflect suspension movement and other vehicle-attitude changes.
 
 ## State and timing considerations
 
