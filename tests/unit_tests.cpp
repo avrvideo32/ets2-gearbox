@@ -6916,8 +6916,8 @@ TEST_CASE(adaptive_learning_v3_persists_confidence_variance_and_update_time)
 TEST_CASE(adaptive_learning_migrates_v2_context_profiles_to_v3_conservatively)
 {
     std::stringstream v2;
-    v2 << "ECODRIVE_LEARNING 2\\n";
-    v2 << "424 5 4 0.1 1400 1300 20 0.2 15000 0 2.5 25 0 0 0 0 3 0.01 1300 1500\\n";
+    v2 << "ECODRIVE_LEARNING 2\n";
+    v2 << "424 5 4 0.1 1400 1300 20 0.2 15000 0 2.5 25 0 0 0 0 3 0.01 1300 1500\n";
     AdaptiveLearner learner;
     CHECK(learner.load_from_stream(v2));
     const auto& value = learner.learning_for(1, 2, 0.2f, 0.0f);
