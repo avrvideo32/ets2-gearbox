@@ -452,6 +452,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !is_coasting &&
         !manual_brake_active &&
         !engine_brake_active &&
+        t < LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
         normal_downshift_stable_updates_ >= NORMAL_DOWNSHIFT_STABLE_UPDATES_REQUIRED &&
         load_downshift_cooldown_updates_ == 0)
     {
