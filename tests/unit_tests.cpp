@@ -4518,6 +4518,11 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
 
     // Re-entering restore changes the held-clutch state again. The input
     // callback emits that state transition before the queued gear-up pulse.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
 
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
