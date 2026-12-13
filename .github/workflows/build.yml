@@ -5,6 +5,7 @@ on:
     branches:
       - main
   pull_request:
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: write
@@ -35,7 +36,7 @@ jobs:
       # Publish the first preview release from the next main-branch push only.
       # The parent SHA guard prevents every future main push from reusing this tag.
       - name: Publish GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '93c789c588aae3cdfba64ac9ecdb73c6c22c8011'
+        if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.0-preview.1
