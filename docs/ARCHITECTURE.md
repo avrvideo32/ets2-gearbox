@@ -42,6 +42,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 | `trip_tracker.h/.cpp` | Runtime efficiency metrics and periodic report formatting. |
 | `config.h/.cpp` | Defaults, parser, value clamping, and live reload. |
 | `shift_types.h` | `ShiftPurpose` and `PowertrainContext`. |
+| `tests/unit_tests.cpp` | Component-level tests for parsing, calculations, state machines, input scheduling, and trip metrics. |
 
 ## Powertrain model
 
@@ -76,14 +77,14 @@ The following are implementation findings, not claims about intended behavior.
 - `TripTracker` reports cumulative plugin-session metrics. It is not reset at job boundaries or after each periodic report, so the name "trip" can be misleading.
 - `on_speed_sample` in `CoastingController` is currently a no-op; `low_speed_updates_` is not used.
 - Some shifter constants and state fields are not currently connected to an active decision path. Remove dead state or complete the intended feature so it is easier to reason about the gearbox.
-- The configuration parser silently ignores malformed values and unknown keys. Add line-numbered warnings and tests for parsing/clamping.
+- The configuration parser intentionally preserves defaults when a value is malformed and ignores unknown keys. It now has stream-based tests for parsing, precedence, malformed values, and clamping; line-numbered diagnostics remain a possible improvement.
 - File logging is opened during telemetry initialization. Re-enabling logging after starting with both logging modes disabled does not currently reopen the file.
 - The input layer still writes cruise-resume diagnostics with `std::printf`; route diagnostics through the SCS logger or a controlled debug logger.
-- The repository currently has no automated unit tests. The CI workflow compiles Debug and Release but does not execute tests.
+- Component tests cannot validate actual SCS telemetry delivery or ETS2/ATS transmission behavior; keep a repeatable in-game test checklist alongside the automated suite.
 
 ## Suggested development order
 
-1. Add automated tests for normal shifting, multi-gear burst progression, manual overrides, and timeout behavior.
+1. Expand tests with telemetry traces captured from actual trucks and transmission types; keep game-dependent tests separate from component tests.
 2. Convert update-count timers to elapsed-time timers (or document and calibrate them explicitly).
 3. Separate session, job, and trip metrics; define exactly when each counter resets.
 4. Persist adaptive learning per truck, with versioning and reset controls.
@@ -91,6 +92,6 @@ The following are implementation findings, not claims about intended behavior.
 
 ## Build and CI
 
-The CMake project uses C++17 and builds the `ecodrive` shared library. The Windows GitHub Actions workflow builds Debug and Release with the x64 Visual Studio generator and uploads the Release DLL. There is currently no CTest target or unit-test project.
+The CMake project uses C++17 and builds the `ecodrive` shared library. With `BUILD_TESTING=ON`, it also builds `ecodrive_unit_tests` and registers it with CTest. The Windows GitHub Actions workflow builds Debug and Release, runs CTest in both configurations, and uploads the Release DLL. GitHub Releases are published only from explicit `v*` version tags, so merging a pull request cannot overwrite an existing release tag.
 
 See the root [README](../README.md) for build and installation instructions.
