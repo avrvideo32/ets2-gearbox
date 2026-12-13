@@ -2024,6 +2024,7 @@ void simulate_failed_cruise_economy_upshift(
     bool cancel_learning_observation = false)
 {
     TripTracker tracker;
+    CoastingController coasting;
     constexpr float initial_speed = 20.0f;
     constexpr float loaded_throttle = 0.25f;
     const float source_rpm = context.calculate_engine_rpm(4, initial_speed);
@@ -2031,13 +2032,13 @@ void simulate_failed_cruise_economy_upshift(
     shifter.update_automatic_shifter(
         input, 4, source_rpm, initial_speed, 0.0f, loaded_throttle, 0.0f,
         true, initial_speed, true, 1, false, 6,
-        config, *new CoastingController(), learner, quiet_log, context);
+        config, coasting, learner, quiet_log, context);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
     CHECK_EQ(shifter.requested_gear(), 5);
 
     shifter.on_gear_update(
-        input, 5, 4, 6, config, *new CoastingController(), learner,
+        input, 5, 4, 6, config, coasting, learner,
         tracker, quiet_log);
 
     if (cancel_learning_observation)
@@ -2059,6 +2060,7 @@ TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_cruise_is_disabled)
     Shifter shifter;
     InputDevice input;
     AdaptiveLearner learner;
+    CoastingController coasting;
     const PowertrainContext context = standard_powertrain();
 
     simulate_failed_cruise_economy_upshift(
@@ -2070,7 +2072,7 @@ TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_cruise_is_disabled)
     shifter.update_automatic_shifter(
         input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
         0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
-        config, *new CoastingController(), learner, quiet_log, context);
+        config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
@@ -2118,8 +2120,9 @@ TEST_CASE(shifter_cruise_economy_rejection_block_survives_return_downshift_but_c
 
     // Returning to the source gear is the expected recovery path. Preserve
     // the block so the same failed gear is not immediately selected again.
+    TripTracker tracker;
     shifter.on_gear_update(
-        input, 4, 5, 6, config, coasting, learner, *new TripTracker(), quiet_log);
+        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
     shifter.update_automatic_shifter(
         input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
         0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
@@ -2129,9 +2132,9 @@ TEST_CASE(shifter_cruise_economy_rejection_block_survives_return_downshift_but_c
     // A driver-selected move into the rejected gear invalidates that old
     // block. A later automatic attempt is allowed to try it again.
     shifter.on_gear_update(
-        input, 5, 4, 6, config, coasting, learner, *new TripTracker(), quiet_log);
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log);
     shifter.on_gear_update(
-        input, 4, 5, 6, config, coasting, learner, *new TripTracker(), quiet_log);
+        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
     shifter.update_automatic_shifter(
         input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
         0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
