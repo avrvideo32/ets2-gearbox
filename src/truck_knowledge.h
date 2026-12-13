@@ -1,0 +1,393 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <istream>
+#include <limits>
+#include <ostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace ecodrive
+{
+
+// Durable description of a truck/transmission. SCS-reported values are kept
+// as identity/limits; learned values (wheel radius and behaviour) are separate.
+struct TruckKnowledgeDescriptor
+{
+    std::string identity;
+    std::string brand;
+    std::string name;
+    int forward_gears = 0;
+    float differential_ratio = 0.0f;
+    float rpm_limit = 2300.0f;
+    std::vector<float> forward_ratios;
+};
+
+enum class TruckKnowledgeMatch
+{
+    none,
+    similar,
+    exact
+};
+
+struct TruckJobKnowledge
+{
+    std::uint64_t jobs = 0;
+    std::uint64_t observations = 0;
+    float average_speed_loss = 0.0f;
+};
+
+struct TruckKnowledgeCard
+{
+    TruckKnowledgeDescriptor descriptor;
+    float calibrated_wheel_radius = 0.0f;
+    std::uint64_t wheel_radius_samples = 0;
+    std::uint64_t valid_driving_seconds = 0;
+    std::uint64_t accepted_observations = 0;
+    std::uint64_t last_used_unix_seconds = 0;
+    std::array<TruckJobKnowledge, 6> load_history{};
+};
+
+struct TruckKnowledgeSelection
+{
+    TruckKnowledgeMatch match = TruckKnowledgeMatch::none;
+    std::size_t card_index = 0;
+    float confidence = 0.0f;
+};
+
+// A small, versioned, deterministic catalogue. It deliberately refuses to
+// transfer gear-specific knowledge between different transmission geometry.
+class TruckKnowledgeCatalog
+{
+public:
+    static constexpr unsigned SCHEMA_VERSION = 1;
+    static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 180;
+    static constexpr std::uint64_t NEW_TRUCK_MIN_OBSERVATIONS = 30;
+
+    const std::vector<TruckKnowledgeCard>& cards() const { return cards_; }
+    std::vector<TruckKnowledgeCard>& cards() { return cards_; }
+
+    static bool valid_descriptor(const TruckKnowledgeDescriptor& value)
+    {
+        if (value.identity.empty() ||
+            value.forward_gears < 1 || value.forward_gears > 32 ||
+            !std::isfinite(value.differential_ratio) ||
+            value.differential_ratio <= 0.01f ||
+            value.differential_ratio > 20.0f ||
+            !std::isfinite(value.rpm_limit) ||
+            value.rpm_limit < 500.0f || value.rpm_limit > 20000.0f ||
+            value.forward_ratios.size() !=
+                static_cast<std::size_t>(value.forward_gears))
+            return false;
+
+        for (float ratio : value.forward_ratios)
+            if (!std::isfinite(ratio) || ratio <= 0.001f || ratio > 30.0f)
+                return false;
+        return true;
+    }
+
+    static TruckKnowledgeMatch compare(
+        const TruckKnowledgeDescriptor& known,
+        const TruckKnowledgeDescriptor& current)
+    {
+        if (!valid_descriptor(known) || !valid_descriptor(current) ||
+            known.identity != current.identity ||
+            known.forward_gears != current.forward_gears)
+            return TruckKnowledgeMatch::none;
+
+        const auto relative_difference = [](float a, float b)
+        {
+            return std::fabs(a - b) / std::max(std::fabs(a), std::fabs(b));
+        };
+
+        // A 0.1% tolerance absorbs harmless float serialization differences.
+        bool exact = relative_difference(
+            known.differential_ratio, current.differential_ratio) <= 0.001f;
+        for (std::size_t i = 0; i < known.forward_ratios.size(); ++i)
+        {
+            const float difference = relative_difference(
+                known.forward_ratios[i], current.forward_ratios[i]);
+            if (difference > 0.03f)
+                return TruckKnowledgeMatch::none;
+            if (difference > 0.001f)
+                exact = false;
+        }
+
+        if (relative_difference(known.rpm_limit, current.rpm_limit) > 0.10f)
+            return TruckKnowledgeMatch::none;
+        return exact ? TruckKnowledgeMatch::exact : TruckKnowledgeMatch::similar;
+    }
+
+    TruckKnowledgeSelection find(const TruckKnowledgeDescriptor& descriptor) const
+    {
+        TruckKnowledgeSelection best;
+        for (std::size_t i = 0; i < cards_.size(); ++i)
+        {
+            const TruckKnowledgeMatch match =
+                compare(cards_[i].descriptor, descriptor);
+            if (match == TruckKnowledgeMatch::exact)
+                return {match, i, 1.0f};
+            if (match == TruckKnowledgeMatch::similar &&
+                best.match == TruckKnowledgeMatch::none)
+                best = {match, i, 0.35f};
+        }
+        return best;
+    }
+
+    std::size_t upsert(const TruckKnowledgeDescriptor& descriptor)
+    {
+        if (!valid_descriptor(descriptor))
+            return invalid_index();
+        const TruckKnowledgeSelection selected = find(descriptor);
+        if (selected.match != TruckKnowledgeMatch::none)
+        {
+            // Keep the canonical descriptor; a similar transmission must not
+            // silently rewrite the identity of the card it borrowed.
+            if (selected.match == TruckKnowledgeMatch::exact)
+            {
+                cards_[selected.card_index].descriptor.rpm_limit =
+                    descriptor.rpm_limit;
+                return selected.card_index;
+            }
+        }
+
+        TruckKnowledgeCard card;
+        card.descriptor = descriptor;
+        cards_.push_back(std::move(card));
+        return cards_.size() - 1;
+    }
+
+    bool record_valid_driving(
+        std::size_t index, double seconds, std::uint64_t accepted_observations)
+    {
+        if (index >= cards_.size() || !std::isfinite(seconds) ||
+            seconds < 0.0 || seconds > 3600.0)
+            return false;
+        TruckKnowledgeCard& card = cards_[index];
+        const auto whole_seconds = static_cast<std::uint64_t>(seconds);
+        card.valid_driving_seconds = saturating_add(
+            card.valid_driving_seconds, whole_seconds);
+        card.accepted_observations = saturating_add(
+            card.accepted_observations, accepted_observations);
+        return true;
+    }
+
+    bool record_wheel_radius(
+        std::size_t index, float radius, std::uint64_t samples = 1)
+    {
+        if (index >= cards_.size() || !std::isfinite(radius) ||
+            radius < 0.35f || radius > 0.70f || samples == 0)
+            return false;
+
+        TruckKnowledgeCard& card = cards_[index];
+        // Weighted incremental mean, capped to prevent integer overflow and
+        // to keep ancient samples from making calibration impossible.
+        constexpr std::uint64_t MAX_RADIUS_SAMPLES = 1000000;
+        if (card.wheel_radius_samples >= MAX_RADIUS_SAMPLES)
+        {
+            card.calibrated_wheel_radius =
+                card.calibrated_wheel_radius * 0.98f + radius * 0.02f;
+            return true;
+        }
+        const std::uint64_t accepted = std::min(
+            samples, MAX_RADIUS_SAMPLES - card.wheel_radius_samples);
+        const double total =
+            static_cast<double>(card.wheel_radius_samples) +
+            static_cast<double>(accepted);
+        card.calibrated_wheel_radius = card.wheel_radius_samples == 0
+            ? radius
+            : static_cast<float>(
+                (card.calibrated_wheel_radius * card.wheel_radius_samples +
+                 radius * accepted) / total);
+        card.wheel_radius_samples += accepted;
+        return true;
+    }
+
+    bool training_complete(std::size_t index) const
+    {
+        if (index >= cards_.size())
+            return false;
+        const TruckKnowledgeCard& card = cards_[index];
+        return card.valid_driving_seconds >= NEW_TRUCK_TRAINING_SECONDS &&
+               card.accepted_observations >= NEW_TRUCK_MIN_OBSERVATIONS;
+    }
+
+    static std::size_t load_band(float cargo_mass_kg)
+    {
+        if (!std::isfinite(cargo_mass_kg) || cargo_mass_kg < 0.0f)
+            return 0;
+        if (cargo_mass_kg < 5000.0f) return 0;
+        if (cargo_mass_kg < 15000.0f) return 1;
+        if (cargo_mass_kg < 25000.0f) return 2;
+        if (cargo_mass_kg < 35000.0f) return 3;
+        if (cargo_mass_kg < 45000.0f) return 4;
+        return 5;
+    }
+
+    bool record_job(
+        std::size_t index, float cargo_mass_kg,
+        float speed_loss, std::uint64_t observations)
+    {
+        if (index >= cards_.size() || !std::isfinite(speed_loss) ||
+            speed_loss < 0.0f || speed_loss > 200.0f ||
+            observations == 0)
+            return false;
+        TruckJobKnowledge& job =
+            cards_[index].load_history[load_band(cargo_mass_kg)];
+        const std::uint64_t old_count = job.observations;
+        const std::uint64_t new_count = saturating_add(old_count, observations);
+        const std::uint64_t accepted = new_count - old_count;
+        if (accepted == 0)
+            return true;
+        job.average_speed_loss = old_count == 0
+            ? speed_loss
+            : static_cast<float>(
+                (static_cast<double>(job.average_speed_loss) * old_count +
+                 static_cast<double>(speed_loss) * accepted) / new_count);
+        job.observations = new_count;
+        job.jobs = saturating_add(job.jobs, 1);
+        return true;
+    }
+
+    bool save_to_stream(std::ostream& stream) const
+    {
+        stream << "ECODRIVE_TRUCK_KNOWLEDGE " << SCHEMA_VERSION << '\n';
+        stream << std::setprecision(9);
+        for (const TruckKnowledgeCard& card : cards_)
+        {
+            const auto& d = card.descriptor;
+            stream << "CARD " << std::quoted(d.identity) << ' '
+                   << std::quoted(d.brand) << ' ' << std::quoted(d.name) << ' '
+                   << d.forward_gears << ' ' << d.differential_ratio << ' '
+                   << d.rpm_limit << ' ' << card.calibrated_wheel_radius << ' '
+                   << card.wheel_radius_samples << ' '
+                   << card.valid_driving_seconds << ' '
+                   << card.accepted_observations << ' '
+                   << card.last_used_unix_seconds;
+            for (float ratio : d.forward_ratios)
+                stream << ' ' << ratio;
+            stream << '\n';
+            for (std::size_t band = 0; band < card.load_history.size(); ++band)
+            {
+                const auto& job = card.load_history[band];
+                if (job.jobs == 0 && job.observations == 0)
+                    continue;
+                stream << "JOB " << std::quoted(d.identity) << ' ' << band << ' '
+                       << job.jobs << ' ' << job.observations << ' '
+                       << job.average_speed_loss << '\n';
+            }
+        }
+        return stream.good();
+    }
+
+    bool load_from_stream(std::istream& stream)
+    {
+        std::string header;
+        if (!std::getline(stream, header) ||
+            header != "ECODRIVE_TRUCK_KNOWLEDGE 1")
+            return false;
+
+        std::vector<TruckKnowledgeCard> loaded;
+        std::string line;
+        while (std::getline(stream, line))
+        {
+            if (line.find_first_not_of(" \t\r\n") == std::string::npos)
+                continue;
+            std::istringstream row(line);
+            std::string type;
+            if (!(row >> type))
+                return false;
+
+            if (type == "CARD")
+            {
+                TruckKnowledgeCard card;
+                auto& d = card.descriptor;
+                std::string trailing;
+                if (!(row >> std::quoted(d.identity) >> std::quoted(d.brand) >>
+                      std::quoted(d.name) >> d.forward_gears >>
+                      d.differential_ratio >> d.rpm_limit >>
+                      card.calibrated_wheel_radius >> card.wheel_radius_samples >>
+                      card.valid_driving_seconds >> card.accepted_observations >>
+                      card.last_used_unix_seconds) ||
+                    !valid_descriptor(d) ||
+                    (card.wheel_radius_samples > 0 &&
+                     (!std::isfinite(card.calibrated_wheel_radius) ||
+                      card.calibrated_wheel_radius < 0.35f ||
+                      card.calibrated_wheel_radius > 0.70f)) ||
+                    (card.wheel_radius_samples == 0 &&
+                     card.calibrated_wheel_radius != 0.0f))
+                    return false;
+                for (int i = 0; i < d.forward_gears; ++i)
+                {
+                    float ratio = 0.0f;
+                    if (!(row >> ratio) || !std::isfinite(ratio) ||
+                        ratio <= 0.001f || ratio > 30.0f)
+                        return false;
+                    d.forward_ratios.push_back(ratio);
+                }
+                if (row >> trailing)
+                    return false;
+                if (std::any_of(loaded.begin(), loaded.end(),
+                    [&d](const TruckKnowledgeCard& existing) {
+                        return existing.descriptor.identity == d.identity &&
+                               compare(existing.descriptor, d) == TruckKnowledgeMatch::exact;
+                    }))
+                    return false;
+                loaded.push_back(std::move(card));
+            }
+            else if (type == "JOB")
+            {
+                std::string identity, trailing;
+                std::size_t band = 0;
+                TruckJobKnowledge job;
+                if (!(row >> std::quoted(identity) >> band >> job.jobs >>
+                      job.observations >> job.average_speed_loss) ||
+                    band >= 6 || job.observations == 0 ||
+                    !std::isfinite(job.average_speed_loss) ||
+                    job.average_speed_loss < 0.0f ||
+                    job.average_speed_loss > 200.0f ||
+                    (row >> trailing))
+                    return false;
+                const auto card = std::find_if(
+                    loaded.begin(), loaded.end(),
+                    [&identity](const TruckKnowledgeCard& value) {
+                        return value.descriptor.identity == identity;
+                    });
+                if (card == loaded.end() ||
+                    card->load_history[band].observations != 0)
+                    return false;
+                card->load_history[band] = job;
+            }
+            else
+                return false;
+        }
+
+        if (stream.bad())
+            return false;
+        cards_ = std::move(loaded);
+        return true;
+    }
+
+    static constexpr std::size_t invalid_index()
+    {
+        return std::numeric_limits<std::size_t>::max();
+    }
+
+private:
+    static std::uint64_t saturating_add(
+        std::uint64_t left, std::uint64_t right)
+    {
+        return right > std::numeric_limits<std::uint64_t>::max() - left
+            ? std::numeric_limits<std::uint64_t>::max()
+            : left + right;
+    }
+
+    std::vector<TruckKnowledgeCard> cards_;
+};
+
+} // namespace ecodrive
