@@ -2618,6 +2618,32 @@ TEST_CASE(shifter_post_neutral_cruise_recovery_uses_priority_single_steps)
     CHECK(!coasting.is_post_neutral_recovery());
 }
 
+TEST_CASE(shifter_post_neutral_cruise_recovery_does_not_skip_missing_intermediate_ratio)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios[3] = 0.0f; // Fourth gear ratio is unavailable.
+
+    coasting.set_post_neutral_recovery(true);
+    shifter.update_automatic_shifter(
+        input, 3, 1500.0f, 12.0f, 0.0f, 0.0f, 0.0f,
+        true, 18.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    // Fifth gear is safe at both speeds, but a 3->5 recovery would first
+    // enter fourth gear, whose missing ratio prevents RPM verification.
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK(coasting.is_post_neutral_recovery());
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_post_neutral_cruise_recovery_checks_current_and_target_speed)
 {
     Config config;
