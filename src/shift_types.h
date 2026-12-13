@@ -13,6 +13,7 @@ enum class ShiftPurpose
     load_downshift,
     retarder_downshift,
     cruise_economy,
+    coast_downshift,
     neutralize,
     restore
 };
