@@ -678,6 +678,8 @@ void Shifter::on_gear_update(
 
             input.cancel_burst();
             learner.cancel_observation();
+            if (shift_purpose_ == ShiftPurpose::coast_downshift)
+                coasting.stop_gear_coasting();
             shift_in_progress_ = false;
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
