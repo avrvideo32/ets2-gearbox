@@ -6,6 +6,7 @@
 #include "coasting_controller.h"
 #include "shifter.h"
 #include <chrono>
+#include <cstdint>
 #include <atomic>
 #include <fstream>
 #include <mutex>
@@ -61,6 +62,8 @@ private:
     void open_file_log();
     void close_file_log();
     void write_file_log(const char* message);
+    void load_learning_for_truck(const std::string& truck_id);
+    void save_learning_for_current_truck();
 
     InputDevice& input_device_;
 
@@ -93,6 +96,8 @@ private:
     std::string truck_brand_;
     std::string truck_name_;
     std::string truck_id_;
+    std::string learning_truck_id_;
+    std::string learning_file_path_;
 
     std::atomic<float> rpm_{0.0f};
     std::atomic<float> speed_{0.0f};
@@ -103,6 +108,14 @@ private:
     std::atomic<int> gear_{0};
     std::atomic<float> cruise_control_{0.0f};
     std::atomic<float> fuel_{0.0f};
+
+    std::atomic<std::int64_t> last_rpm_update_ns_{0};
+    std::atomic<std::int64_t> last_speed_update_ns_{0};
+    std::atomic<std::int64_t> last_throttle_update_ns_{0};
+    std::atomic<std::int64_t> last_input_throttle_update_ns_{0};
+    std::atomic<std::int64_t> last_brake_update_ns_{0};
+    std::atomic<std::int64_t> last_gear_update_ns_{0};
+    bool telemetry_stale_warning_active_ = false;
 
     int minimum_gear_ = 0;
 
@@ -120,8 +133,8 @@ private:
     std::chrono::steady_clock::time_point last_frame_time_{};
 
     bool throttle_active_ = false;
-    unsigned throttle_active_updates_ = 0;
-    unsigned throttle_inactive_updates_ = 0;
+    float throttle_active_updates_ = 0.0f;
+    float throttle_inactive_updates_ = 0.0f;
 
     unsigned telemetry_log_counter_ = 0;
 };
