@@ -1552,6 +1552,13 @@ void Telemetry::flush_active_truck_card()
         active_truck_card_index_,
         static_cast<double>(whole_seconds),
         pending_catalog_observations_);
+    if (truck_knowledge_catalog_.training_complete(
+            active_truck_card_index_) &&
+        !adaptive_learner_.recommendations_enabled())
+    {
+        adaptive_learner_.set_recommendations_enabled(true);
+        log("EcoDrive: new truck profile completed its valid-driving warm-up; learned recommendations enabled.");
+    }
     catalog_driving_seconds_remainder_ -= whole_seconds;
     pending_catalog_observations_ = 0;
 
