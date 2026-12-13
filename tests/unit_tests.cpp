@@ -1586,6 +1586,48 @@ TEST_CASE(input_device_cancel_burst_clears_pending_steps_after_releasing_current
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
+TEST_CASE(input_device_priority_recovery_gear_step_bypasses_cruise_resume_gate)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::cruise_resume));
+    CHECK(!input.request_command(InputDevice::Command::gear_up));
+    CHECK(input.request_priority_gear_step(InputDevice::Command::gear_up));
+
+    // Priority recovery can issue one step before cruise-resume retry events.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+TEST_CASE(input_device_cancel_gear_command_clears_unconsumed_priority_and_normal_commands)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    input.cancel_gear_command();
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    CHECK(input.request_priority_gear_step(InputDevice::Command::gear_down));
+    input.cancel_gear_command();
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(input_device_clutch_hold_emits_state_changes)
 {
     InputDevice input;
@@ -1759,7 +1801,7 @@ TEST_CASE(shifter_speed_limit_toggle_controls_upshift_hold)
     CHECK_EQ(unrestricted_shifter.requested_gear(), 5);
 }
 
-TEST_CASE(shifter_multi_upshift_selects_ratio_safe_destination_and_queues_each_step)
+TEST_CASE(shifter_multi_upshift_selects_safe_destination_and_sends_one_initial_pulse)
 {
     Config config;
     config.multi_upshift_enabled = true;
@@ -1770,6 +1812,7 @@ TEST_CASE(shifter_multi_upshift_selects_ratio_safe_destination_and_queues_each_s
     CoastingController coasting;
     AdaptiveLearner learner;
     const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
 
     shifter.update_automatic_shifter(
         input, 3, 1900.0f, 15.0f, 0.10f, 0.8f, 0.0f,
@@ -1778,7 +1821,12 @@ TEST_CASE(shifter_multi_upshift_selects_ratio_safe_destination_and_queues_each_s
 
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
-    CHECK_EQ(input.pending_gear_up_burst(), 2u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_falls_back_to_single_upshift_without_exact_ratios)
@@ -1819,7 +1867,7 @@ TEST_CASE(shifter_respects_multi_upshift_destination_gear_limit)
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
 }
 
-TEST_CASE(shifter_treats_intermediate_burst_gears_as_progress_not_manual_override)
+TEST_CASE(shifter_multi_step_upshift_queues_next_pulse_only_after_gear_ack)
 {
     Config config;
     Shifter shifter;
@@ -1827,23 +1875,160 @@ TEST_CASE(shifter_treats_intermediate_burst_gears_as_progress_not_manual_overrid
     CoastingController coasting;
     AdaptiveLearner learner;
     TripTracker tracker;
+    scs_input_event_t event{};
 
     shifter.set_shift_in_progress(true);
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::automatic);
     shifter.set_shift_burst_active(true, 3);
+    CHECK(input.request_command(InputDevice::Command::gear_up));
 
+    // The first one-step command is consumed and released.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    // No second pulse is available until gear 4 is reported by telemetry.
     shifter.on_gear_update(
         input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
-    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
 
     shifter.on_gear_update(
         input, 5, 4, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(tracker.metrics().total_shifts, 2u);
     CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
+}
+
+TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 10.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 3);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+
+    // First downshift pulse.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    // Gear 5 acknowledgement is what schedules the second pulse.
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Gear 4 acknowledgement schedules the final pulse.
+    shifter.on_gear_update(
+        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    shifter.on_gear_update(
+        input, 3, 4, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(tracker.metrics().total_shifts, 3u);
+    CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_uses_priority_single_steps)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    coasting.set_post_neutral_recovery(true);
+    CHECK(input.request_command(InputDevice::Command::cruise_resume));
+
+    shifter.update_automatic_shifter(
+        input, 1, 1000.0f, 15.0f, 0.0f, 0.0f, 0.0f,
+        true, 15.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+
+    // The priority slot emits one recovery step while normal gear commands
+    // are still blocked by the cruise-resume sequence.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Only after gear 2 is confirmed is the next recovery step queued.
+    shifter.on_gear_update(
+        input, 2, 1, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
 }
 
 TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
@@ -1859,7 +2044,7 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::automatic);
     shifter.set_shift_burst_active(true, 3);
-    input.request_gear_up_burst(2);
+    CHECK(input.request_command(InputDevice::Command::gear_up));
 
     for (int i = 0; i < 40; ++i)
     {
@@ -1869,7 +2054,10 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
 
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_manual_gear_change_aborts_in_gear_coasting)
@@ -1967,7 +2155,7 @@ TEST_CASE(shifter_timeout_uses_elapsed_time_not_callback_count)
     CHECK(!shifter.is_shift_in_progress());
 }
 
-TEST_CASE(shifter_manual_override_cancels_burst_and_remembers_actual_gear)
+TEST_CASE(shifter_manual_override_cancels_multi_step_and_remembers_actual_gear)
 {
     Config config;
     Shifter shifter;
@@ -1980,15 +2168,18 @@ TEST_CASE(shifter_manual_override_cancels_burst_and_remembers_actual_gear)
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::automatic);
     shifter.set_shift_burst_active(true, 3);
-    input.request_gear_up_burst(2);
+    CHECK(input.request_command(InputDevice::Command::gear_up));
 
     shifter.on_gear_update(
         input, 2, 3, 6, config, coasting, learner, tracker, quiet_log);
 
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
     CHECK_EQ(coasting.remembered_gear(), 2);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_brake_downshift_setting_can_disable_brake_shifts)
