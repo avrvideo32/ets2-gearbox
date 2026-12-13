@@ -8,6 +8,7 @@
 #include <istream>
 #include <limits>
 #include <ostream>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -314,7 +315,12 @@ public:
                       card.calibrated_wheel_radius >> card.wheel_radius_samples >>
                       card.valid_driving_seconds >> card.accepted_observations >>
                       card.last_used_unix_seconds) ||
-                    !valid_descriptor(d) ||
+                    d.identity.empty() ||
+                    d.forward_gears < 1 || d.forward_gears > 32 ||
+                    !std::isfinite(d.differential_ratio) ||
+                    d.differential_ratio <= 0.01f || d.differential_ratio > 20.0f ||
+                    !std::isfinite(d.rpm_limit) ||
+                    d.rpm_limit < 500.0f || d.rpm_limit > 20000.0f ||
                     (card.wheel_radius_samples > 0 &&
                      (!std::isfinite(card.calibrated_wheel_radius) ||
                       card.calibrated_wheel_radius < 0.35f ||
@@ -330,7 +336,7 @@ public:
                         return false;
                     d.forward_ratios.push_back(ratio);
                 }
-                if (row >> trailing)
+                if (row >> trailing || !valid_descriptor(d))
                     return false;
                 if (std::any_of(loaded.begin(), loaded.end(),
                     [&d](const TruckKnowledgeCard& existing) {
