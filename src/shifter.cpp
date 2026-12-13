@@ -678,6 +678,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !manual_brake_active &&
         !engine_brake_active &&
         !speed_limit_hold &&
+        load_downshift_upshift_block_updates_ == 0 &&
         exact_landing_ok &&
         r >= adaptive_floor &&
         cruise_economy_cooldown_updates_ == 0 &&
