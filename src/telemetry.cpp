@@ -974,11 +974,28 @@ void Telemetry::on_frame_end()
                 const bool force_restore =
                     driver_exit || brake_exit || cruise_demand_exit ||
                     cruise_cancel_exit || overspeed_exit;
+
+                const char* restore_reason = nullptr;
+                if (driver_exit)
+                    restore_reason = "driver pedal request";
+                else if (brake_exit)
+                    restore_reason = "brake/retarder safety exit";
+                else if (cruise_demand_exit)
+                    restore_reason = "cruise-control torque demand";
+                else if (cruise_cancel_exit)
+                    restore_reason = "cruise control cancelled";
+                else if (overspeed_exit)
+                    restore_reason = "cruise overspeed safety threshold";
+                else if (speed_abs <= cruise_target + CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS)
+                    restore_reason = "saved cruise-speed recovery threshold";
+                else
+                    restore_reason = "low-speed safety threshold";
+
                 coasting_.start_restore_if_needed(
                     input_device_, current_gear, speed_abs, driver_throttle,
                     cruise_active(), manual_driver_wants_drive(), shift_prog,
                     min_gear, max_gear, config_, logger, context,
-                    force_restore, resume_cruise);
+                    force_restore, resume_cruise, restore_reason);
             }
         }
         else if (coasting_.should_restore_from_neutral(
