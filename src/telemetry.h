@@ -112,6 +112,7 @@ private:
     void retry_pending_learning_saves(bool force = false);
     void load_truck_knowledge_catalog();
     void save_truck_knowledge_catalog();
+    void flush_active_truck_card();
 
     InputDevice& input_device_;
     std::string config_path_;
