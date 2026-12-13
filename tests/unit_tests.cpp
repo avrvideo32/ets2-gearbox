@@ -7,6 +7,8 @@
 #include "trip_tracker.h"
 #include "telemetry_registration.h"
 #include "telemetry.h"
+#include "scssdk_input.h"
+#include "scssdk_telemetry.h"
 
 #include <chrono>
 #include <cmath>
@@ -254,6 +256,10 @@ struct FakeSCSHost
     std::vector<FakeSCSChannelSubscription> channels;
     std::vector<FakeSCSEventSubscription> events;
     std::vector<std::string> log_messages;
+    std::string fail_channel_name;
+    scs_result_t channel_failure_result = SCS_RESULT_unsupported_type;
+    scs_event_t fail_event = SCS_TELEMETRY_EVENT_invalid;
+    scs_result_t event_failure_result = SCS_RESULT_not_now;
 
     bool emit_float(const char* name, float sample)
     {
@@ -306,6 +312,8 @@ SCSAPI_RESULT fake_host_register_channel(
 {
     if (!g_fake_scs_host || !name || !callback)
         return SCS_RESULT_invalid_parameter;
+    if (g_fake_scs_host->fail_channel_name == name)
+        return g_fake_scs_host->channel_failure_result;
     g_fake_scs_host->channels.push_back({ name, index, type, callback, context });
     return SCS_RESULT_ok;
 }
@@ -333,6 +341,8 @@ SCSAPI_RESULT fake_host_register_event(
 {
     if (!g_fake_scs_host || !callback)
         return SCS_RESULT_invalid_parameter;
+    if (g_fake_scs_host->fail_event == event)
+        return g_fake_scs_host->event_failure_result;
     g_fake_scs_host->events.push_back({ event, callback, context });
     return SCS_RESULT_ok;
 }
@@ -360,6 +370,7 @@ struct FakeSCSInputHost
 {
     scs_input_device_t device{};
     bool registered = false;
+    scs_result_t registration_result = SCS_RESULT_ok;
 
     void set_active(bool active) const
     {
@@ -381,6 +392,8 @@ SCSAPI_RESULT fake_input_register_device(const scs_input_device_t* const device)
 {
     if (!g_fake_scs_input_host || !device)
         return SCS_RESULT_invalid_parameter;
+    if (g_fake_scs_input_host->registration_result != SCS_RESULT_ok)
+        return g_fake_scs_input_host->registration_result;
     g_fake_scs_input_host->device = *device;
     g_fake_scs_input_host->registered = true;
     return SCS_RESULT_ok;
@@ -434,6 +447,144 @@ struct TelemetryIntegrationFixture
         CHECK(host.emit_float("truck.effective.clutch", clutch));
     }
 };
+}
+
+
+TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitialization)
+{
+    FakeSCSHost host;
+    FakeSCSInputHost input_host;
+    g_fake_scs_host = &host;
+    g_fake_scs_input_host = &input_host;
+
+    scs_input_init_params_v100_t input_params{};
+    input_params.common.game_name = "Euro Truck Simulator 2";
+    input_params.common.game_id = "eurotrucks2";
+    input_params.common.game_version = 1;
+    input_params.common.log = fake_host_log;
+    input_params.register_device = fake_input_register_device;
+
+    // Input registration failure must not latch the device as registered;
+    // a later successful SCS init can retry on the same plugin object.
+    input_host.registration_result = SCS_RESULT_not_now;
+    CHECK_EQ(
+        scs_input_init(SCS_INPUT_VERSION_1_00, &input_params),
+        SCS_RESULT_not_now);
+    CHECK(!input_host.registered);
+    input_host.registration_result = SCS_RESULT_ok;
+    CHECK_EQ(
+        scs_input_init(SCS_INPUT_VERSION_1_00, &input_params),
+        SCS_RESULT_ok);
+    CHECK(input_host.registered);
+    input_host.set_active(true);
+
+    scs_telemetry_init_params_v100_t telemetry_params{};
+    telemetry_params.common.game_name = "Euro Truck Simulator 2";
+    telemetry_params.common.game_id = "eurotrucks2";
+    telemetry_params.common.game_version = 1;
+    telemetry_params.common.log = fake_host_log;
+    telemetry_params.register_for_channel = fake_host_register_channel;
+    telemetry_params.unregister_from_channel = fake_host_unregister_channel;
+    telemetry_params.register_for_event = fake_host_register_event;
+    telemetry_params.unregister_from_event = fake_host_unregister_event;
+
+    // Required channel failure after several successful registrations must
+    // roll them all back, clear the telemetry logger, and allow retry.
+    host.fail_channel_name = "truck.input.brake";
+    CHECK_EQ(
+        scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
+        SCS_RESULT_unsupported_type);
+    CHECK(host.channels.empty());
+    CHECK(host.events.empty());
+    scs_telemetry_shutdown();
+    scs_telemetry_shutdown();
+
+    host.fail_channel_name.clear();
+    CHECK_EQ(
+        scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
+        SCS_RESULT_ok);
+    CHECK_EQ(host.channels.size(), 15u);
+    CHECK_EQ(host.events.size(), 2u);
+    CHECK_EQ(
+        scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
+        SCS_RESULT_already_registered);
+    CHECK_EQ(host.channels.size(), 15u);
+    CHECK_EQ(host.events.size(), 2u);
+
+    const auto emit_required = [&host](
+        float rpm, float speed, float effective_throttle,
+        float driver_throttle, float brake, int gear, float clutch)
+    {
+        CHECK(host.emit_float("truck.engine.rpm", rpm));
+        CHECK(host.emit_float("truck.speed", speed));
+        CHECK(host.emit_float("truck.effective.throttle", effective_throttle));
+        CHECK(host.emit_float("truck.input.throttle", driver_throttle));
+        CHECK(host.emit_float("truck.input.brake", brake));
+        CHECK(host.emit_s32("truck.engine.gear", gear));
+        CHECK(host.emit_float("truck.effective.clutch", clutch));
+    };
+
+    // Exercise the first session, then shut down both SCS APIs. The input
+    // callback must no longer deliver work after its API shutdown.
+    emit_required(1800.0f, 15.0f, 0.65f, 0.65f, 0.0f, 3, 0.0f);
+    CHECK(host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(host.emit_frame_end());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    scs_telemetry_shutdown();
+    scs_telemetry_shutdown();
+    CHECK(host.channels.empty());
+    CHECK(host.events.empty());
+    scs_input_shutdown();
+    scs_input_shutdown();
+    CHECK_EQ(
+        input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Reinitialization must not reuse the previous session's fresh timestamps
+    // or throttle request. The first frame without new channel samples must
+    // pause instead of issuing a gear shift based on old data.
+    input_host.registered = false;
+    CHECK_EQ(
+        scs_input_init(SCS_INPUT_VERSION_1_00, &input_params),
+        SCS_RESULT_ok);
+    input_host.set_active(true);
+    CHECK_EQ(
+        scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
+        SCS_RESULT_ok);
+    CHECK(host.emit_frame_end());
+    CHECK_EQ(
+        input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK(std::any_of(
+        host.log_messages.begin(), host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("required telemetry is missing or stale") != std::string::npos;
+        }));
+
+    // Fresh idle samples establish a new baseline without issuing a shift.
+    emit_required(1000.0f, 0.1f, 0.0f, 0.0f, 0.0f, 0, 0.0f);
+    CHECK(host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(host.emit_frame_end());
+    CHECK_EQ(
+        input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    scs_telemetry_shutdown();
+    scs_input_shutdown();
+    CHECK(host.channels.empty());
+    CHECK(host.events.empty());
+    g_fake_scs_host = nullptr;
+    g_fake_scs_input_host = nullptr;
 }
 
 // -----------------------------------------------------------------------------
