@@ -138,8 +138,8 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 
     const TelemetryEventRegistration events[] =
     {
-        { SCS_TELEMETRY_EVENT_configuration, "configuration", false },
-        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true }
+        { SCS_TELEMETRY_EVENT_configuration, "configuration", false, telemetry_configuration_callback },
+        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true, telemetry_frame_end_callback }
     };
 
     const scs_result_t registration_result = register_telemetry_callbacks(
@@ -152,7 +152,6 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         events,
         sizeof(events) / sizeof(events[0]),
         telemetry_channel_callback,
-        telemetry_frame_end_callback,
         this,
         registration_state_,
         [this](const char* message) { this->log(message); });
