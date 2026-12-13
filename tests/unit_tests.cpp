@@ -242,6 +242,7 @@ struct FakeSCSChannelSubscription
     scs_value_type_t type = SCS_VALUE_TYPE_INVALID;
     scs_telemetry_channel_callback_t callback = nullptr;
     scs_context_t context = nullptr;
+    scs_u32_t flags = SCS_TELEMETRY_CHANNEL_FLAG_none;
 };
 
 struct FakeSCSEventSubscription
@@ -321,7 +322,7 @@ FakeSCSHost* g_fake_scs_host = nullptr;
 
 SCSAPI_RESULT fake_host_register_channel(
     const scs_string_t name, const scs_u32_t index,
-    const scs_value_type_t type, const scs_u32_t,
+    const scs_value_type_t type, const scs_u32_t flags,
     const scs_telemetry_channel_callback_t callback,
     const scs_context_t context)
 {
@@ -329,7 +330,7 @@ SCSAPI_RESULT fake_host_register_channel(
         return SCS_RESULT_invalid_parameter;
     if (g_fake_scs_host->fail_channel_name == name)
         return g_fake_scs_host->channel_failure_result;
-    g_fake_scs_host->channels.push_back({ name, index, type, callback, context });
+    g_fake_scs_host->channels.push_back({ name, index, type, callback, context, flags });
     return SCS_RESULT_ok;
 }
 
@@ -460,7 +461,7 @@ struct TelemetryIntegrationFixture
     void emit_required_samples(
         float rpm, float speed, float effective_throttle,
         float driver_throttle, float brake, int gear, float clutch,
-        bool include_driver_throttle = true)
+        bool include_driver_throttle = true, bool include_clutch = true)
     {
         CHECK(host.emit_float("truck.engine.rpm", rpm));
         CHECK(host.emit_float("truck.speed", speed));
@@ -469,7 +470,8 @@ struct TelemetryIntegrationFixture
             CHECK(host.emit_float("truck.input.throttle", driver_throttle));
         CHECK(host.emit_float("truck.input.brake", brake));
         CHECK(host.emit_s32("truck.engine.gear", gear));
-        CHECK(host.emit_float("truck.effective.clutch", clutch));
+        if (include_clutch)
+            CHECK(host.emit_float("truck.effective.clutch", clutch));
     }
 };
 }
@@ -906,6 +908,74 @@ TEST_CASE(telemetry_intermitent_driver_throttle_callback_uses_last_fresh_physica
         [](const std::string& message) {
             return message.find("driver-throttle telemetry unavailable or stale") != std::string::npos;
         }));
+}
+
+TEST_CASE(telemetry_missing_initial_clutch_sample_pauses_shifting_until_clutch_is_known)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    const auto clutch_channel = std::find_if(
+        fixture.host.channels.begin(), fixture.host.channels.end(),
+        [](const FakeSCSChannelSubscription& channel) {
+            return channel.name == "truck.effective.clutch";
+        });
+    CHECK(clutch_channel != fixture.host.channels.end());
+    if (clutch_channel != fixture.host.channels.end())
+        CHECK((clutch_channel->flags & SCS_TELEMETRY_CHANNEL_FLAG_each_frame) != 0);
+
+    // All other control-critical telemetry is fresh, and throttle requests a
+    // shift. Without a clutch sample, EcoDrive must not assume the clutch is up.
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.65f, 0.0f, 3, 0.0f, true, false);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Once a valid clutch sample arrives, the same fresh drivetrain samples
+    // may safely resume automatic shifting.
+    CHECK(fixture.host.emit_float("truck.effective.clutch", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+}
+
+TEST_CASE(telemetry_stale_clutch_sample_pauses_shifting_until_refreshed)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    fixture.emit_required_samples(
+        1000.0f, 15.0f, 0.0f, 0.0f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    // Let clutch telemetry expire while refreshing every other required
+    // channel. A stale released-clutch value must not authorize a shift.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.65f, 0.0f, 3, 0.0f, true, false);
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    CHECK(fixture.host.emit_float("truck.effective.clutch", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
 }
 
 TEST_CASE(telemetry_frame_end_orchestration_pauses_shifting_when_required_channel_is_missing)
