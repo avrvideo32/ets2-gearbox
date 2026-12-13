@@ -150,9 +150,23 @@ namespace ecodrive
 
     void InputDevice::notify_cruise_active()
     {
-        cruise_resume_pending_.store(false, std::memory_order_release);
-        cruise_resume_attempts_left_.store(0, std::memory_order_release);
-        cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
+        bool cancelled_retries = false;
+        {
+            // Serialize with handle_event so an in-flight retry cannot race
+            // with the telemetry acknowledgement. Keep release_pending_ intact:
+            // a cruise button press already delivered to SCS still needs its
+            // normal next-frame release.
+            std::lock_guard<std::mutex> lock(event_mutex_);
+            cancelled_retries =
+                cruise_resume_pending_.exchange(false, std::memory_order_acq_rel);
+            cancelled_retries =
+                cruise_resume_attempts_left_.exchange(
+                    0, std::memory_order_acq_rel) > 0 || cancelled_retries;
+            cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
+        }
+
+        if (cancelled_retries)
+            log_message("EcoDrive: cruise confirmed active; remaining resume retries cancelled.");
     }
 
     void InputDevice::cancel_pending_commands()
