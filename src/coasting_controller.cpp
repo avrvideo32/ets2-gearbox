@@ -396,7 +396,7 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     else
     {
         restore_target_gear_ = calculate_speed_matched_gear(
-            speed, recovery_minimum, remembered, safe_max, context);
+            speed, recovery_minimum, safe_max, context);
 
         if (restore_target_gear_ < recovery_minimum)
         {
