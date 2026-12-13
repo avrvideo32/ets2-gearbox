@@ -291,6 +291,21 @@ struct FakeSCSHost
         return true;
     }
 
+    bool emit_dplacement(const char* name, const scs_value_dplacement_t& sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_dplacement;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_dplacement;
+        value.value_dplacement = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
     bool emit_frame_end()
     {
         const auto it = std::find_if(events.begin(), events.end(),
@@ -619,6 +634,40 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
 // Configuration defaults, parsing, precedence and validation.
 // -----------------------------------------------------------------------------
 
+
+TEST_CASE(telemetry_grade_estimate_uses_world_pitch_and_ignores_invalid_samples)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    // Longitudinal acceleration is not a grade measurement; only world pitch
+    // should be subscribed for the vehicle pitch-based grade estimate.
+    CHECK(std::none_of(
+        fixture.host.channels.begin(), fixture.host.channels.end(),
+        [](const FakeSCSChannelSubscription& channel) {
+            return channel.name == "truck.local.acceleration.linear";
+        }));
+
+    scs_value_dplacement_t placement{};
+    constexpr float TWO_PI = 6.28318530718f;
+    placement.orientation.pitch = std::atan(0.10f) / TWO_PI; // 10% uphill.
+    for (int i = 0; i < 60; ++i)
+        CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
+    CHECK_NEAR(fixture.telemetry.estimated_grade_percent(), 10.0f, 0.05f);
+
+    placement.orientation.pitch = std::atan(-0.05f) / TWO_PI; // 5% downhill.
+    for (int i = 0; i < 60; ++i)
+        CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
+    CHECK_NEAR(fixture.telemetry.estimated_grade_percent(), -5.0f, 0.05f);
+
+    const float grade_before_invalid_sample = fixture.telemetry.estimated_grade_percent();
+    placement.orientation.pitch = std::numeric_limits<float>::quiet_NaN();
+    CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
+    CHECK_NEAR(
+        fixture.telemetry.estimated_grade_percent(),
+        grade_before_invalid_sample,
+        0.001f);
+}
 
 TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sdk_callbacks)
 {
