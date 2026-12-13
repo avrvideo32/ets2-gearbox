@@ -990,8 +990,15 @@ TEST_CASE(coasting_sends_one_downshift_and_waits_for_gear_confirmation)
         context, 1.0f);
 
     CHECK(!shift_in_progress);
-    CHECK(coasting.is_in_gear_coasting());
+    CHECK(coasting.is_in_gear_coasting()); // completion is applied on the next controller tick
     CHECK_EQ(coasting.coast_target_gear(), 4);
+    coasting.update_gear_coasting(
+        input, 4, 18.0f, context.calculate_engine_rpm(4, 18.0f),
+        1, 6, 0.0f, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates,
+        context, 1.0f);
+    CHECK(!coasting.is_in_gear_coasting());
+    CHECK_EQ(coasting.coast_target_gear(), 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
