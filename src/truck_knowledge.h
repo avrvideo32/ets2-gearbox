@@ -108,7 +108,17 @@ public:
             if (!std::isfinite(ratio) || ratio < 0.0f || ratio > 30.0f ||
                 (ratio > 0.0f && ratio <= 0.001f))
                 return false;
-        return true;
+
+        const bool has_differential = value.differential_ratio > 0.01f;
+        const bool complete_ratios =
+            value.forward_ratios.size() ==
+                static_cast<std::size_t>(value.forward_gears) &&
+            std::all_of(value.forward_ratios.begin(),
+                        value.forward_ratios.end(),
+                        [](float ratio) { return ratio > 0.001f; });
+        // Do not create a reusable card when neither axle nor gear geometry
+        // is known; it would be impossible to distinguish transmissions.
+        return has_differential || complete_ratios;
     }
 
     static TruckKnowledgeMatch compare(
