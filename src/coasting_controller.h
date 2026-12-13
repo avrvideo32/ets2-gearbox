@@ -71,6 +71,13 @@ public:
     }
 
     // FIX: added optional force_restore for safety restoration from neutral.
+    bool should_restore_from_neutral(
+        int current_gear,
+        float driver_throttle,
+        bool driver_wants_drive,
+        bool cruise_active,
+        const Config& config) const;
+
     void start_restore_if_needed(
         InputDevice& input,
         int current_gear,
