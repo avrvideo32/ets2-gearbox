@@ -506,6 +506,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
     std::string truck_message;
     bool truck_metadata_ready = false;
     std::string job_message;
+    float configured_job_cargo_mass_kg = 0.0f;
 
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -652,6 +653,8 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 }
             }
 
+            configured_job_cargo_mass_kg =
+                powertrain_context_.cargo_mass_kg;
             if (powertrain_context_.has_job)
             {
                 char message[128];
@@ -741,6 +744,30 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 truck_brand_, truck_name_, truck_id_, effective_max_gear(), logger);
         }
         trip_tracker_.reset_job();
+        // Look up this delivery's cargo band on the active truck card before
+        // recording the new job. Existing outcomes remain separate from the
+        // base transmission profile; an unseen band starts with no prior.
+        if (active_truck_card_index_ !=
+            TruckKnowledgeCatalog::invalid_index())
+        {
+            const TruckJobKnowledge* prior =
+                truck_knowledge_catalog_.job_history(
+                    active_truck_card_index_, configured_job_cargo_mass_kg);
+            if (prior && prior->observations > 0)
+            {
+                char history_message[192];
+                std::snprintf(
+                    history_message, sizeof(history_message),
+                    "EcoDrive: found prior cargo-band history: %llu observations, average speed loss %.2f m/s.",
+                    static_cast<unsigned long long>(prior->observations),
+                    prior->average_speed_loss);
+                log(history_message);
+            }
+            else
+                log("EcoDrive: no prior outcomes for this cargo band; using conservative load defaults.");
+            truck_knowledge_catalog_.begin_job(
+                active_truck_card_index_, configured_job_cargo_mass_kg);
+        }
         // Job changes do not reset truck learning; persist the catalogue at
         // this boundary so a game crash cannot lose the previous delivery's
         // accumulated calibration metadata.
