@@ -259,7 +259,7 @@ void CoastingController::update_gear_coasting(
     const int next_gear = current_gear - 1;
     const int safe_minimum = std::clamp(minimum_gear, 1, effective_max_gear);
     if (next_gear < safe_minimum ||
-        !coast_downshift_is_safe(next_gear, current_speed, current_rpm, context))
+        !coast_downshift_is_safe(next_gear, current_gear, current_speed, current_rpm, context))
     {
         if (config.shift_logging && logger)
             logger("EcoDrive: in-gear coast stopped; next downshift is not RPM-safe.");
