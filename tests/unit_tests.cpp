@@ -1224,6 +1224,18 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 3);
         CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
 
+        // Also exercise the opposite callback order: truck metadata may arrive
+        // before the job, and the later job callback must populate cargo.
+        scs_named_value_t initial_truck_attributes[2]{};
+        initial_truck_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+        initial_truck_attributes[0].value.type = SCS_VALUE_TYPE_u32;
+        initial_truck_attributes[0].value.value_u32.value = 12;
+        initial_truck_attributes[1].name = nullptr;
+        scs_telemetry_configuration_t initial_truck_configuration{};
+        initial_truck_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+        initial_truck_configuration.attributes = initial_truck_attributes;
+        CHECK(fixture.host.emit_configuration(initial_truck_configuration));
+
         scs_named_value_t cargo_attributes[2]{};
         cargo_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_mass;
         cargo_attributes[0].value.type = SCS_VALUE_TYPE_float;
