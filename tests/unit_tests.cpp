@@ -993,6 +993,56 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.restore_target_gear(), 0);
+
+    // The next input callback releases the held clutch only after target gear
+    // telemetry has confirmed the safe engagement gear.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(1);
+    shifter.set_shift_purpose(ShiftPurpose::restore);
+    for (int i = 0; i < 120; ++i)
+    {
+        shifter.on_gear_update(
+            input, 0, 0, 6, config, coasting, learner, tracker, quiet_log);
+    }
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(shifter.requested_gear(), 0);
 }
 
 TEST_CASE(coasting_recovery_respects_the_configured_engine_rpm_limit)
