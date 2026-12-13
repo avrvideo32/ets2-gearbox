@@ -324,62 +324,146 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
 }
 void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config)
 {
-    if (!config || !config->id || !config->attributes) return;
-    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!config || !config->id || !config->attributes)
+        return;
 
-    if (std::strcmp(config->id, SCS_TELEMETRY_CONFIG_truck) == 0)
+    const bool truck_configuration =
+        std::strcmp(config->id, SCS_TELEMETRY_CONFIG_truck) == 0;
+    const bool job_configuration =
+        std::strcmp(config->id, SCS_TELEMETRY_CONFIG_job) == 0;
+
+    if (!truck_configuration && !job_configuration)
+        return;
+
+    std::string configured_truck_id;
+    std::string truck_message;
+    std::string job_message;
+
     {
-        powertrain_context_.forward_ratios.clear();
-        for (const scs_named_value_t* current = config->attributes; current->name != nullptr; ++current)
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (truck_configuration)
         {
-            if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand) == 0 && current->value.type == SCS_VALUE_TYPE_string)
-                truck_brand_ = current->value.value_string.value;
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_name) == 0 && current->value.type == SCS_VALUE_TYPE_string)
-                truck_name_ = current->value.value_string.value;
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_id) == 0 && current->value.type == SCS_VALUE_TYPE_string)
-                truck_id_ = current->value.value_string.value;
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count) == 0 && current->value.type == SCS_VALUE_TYPE_u32)
-                detected_forward_gears_ = static_cast<int>(current->value.value_u32.value);
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_rpm_limit) == 0 && current->value.type == SCS_VALUE_TYPE_float)
+            powertrain_context_.forward_ratios.clear();
+            powertrain_context_.differential_ratio = 0.0f;
+            powertrain_context_.rpm_limit = 0.0f;
+            detected_forward_gears_ = 0;
+            detected_rpm_limit_ = 0.0f;
+
+            for (const scs_named_value_t* current = config->attributes;
+                 current->name != nullptr; ++current)
             {
-                detected_rpm_limit_ = current->value.value_float.value;
-                powertrain_context_.rpm_limit = detected_rpm_limit_;
+                if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand) == 0 &&
+                    current->value.type == SCS_VALUE_TYPE_string &&
+                    current->value.value_string.value)
+                    truck_brand_ = current->value.value_string.value;
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_name) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_string &&
+                         current->value.value_string.value)
+                    truck_name_ = current->value.value_string.value;
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_id) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_string &&
+                         current->value.value_string.value)
+                    truck_id_ = current->value.value_string.value;
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_u32)
+                    detected_forward_gears_ = static_cast<int>(
+                        std::min<scs_u32_t>(current->value.value_u32.value, 32u));
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_rpm_limit) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_float)
+                {
+                    const float value = current->value.value_float.value;
+                    if (std::isfinite(value) && value >= 500.0f && value <= 20000.0f)
+                    {
+                        detected_rpm_limit_ = value;
+                        powertrain_context_.rpm_limit = value;
+                    }
+                }
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_differential_ratio) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_float)
+                {
+                    const float value = current->value.value_float.value;
+                    if (std::isfinite(value) && value > 0.0f && value <= 20.0f)
+                        powertrain_context_.differential_ratio = value;
+                }
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_ratio) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_float &&
+                         current->index != SCS_U32_NIL &&
+                         current->index < 32)
+                {
+                    const float value = current->value.value_float.value;
+                    if (std::isfinite(value) && value > 0.0f && value <= 30.0f)
+                    {
+                        if (powertrain_context_.forward_ratios.size() <= current->index)
+                            powertrain_context_.forward_ratios.resize(current->index + 1, 0.0f);
+                        powertrain_context_.forward_ratios[current->index] = value;
+                    }
+                }
             }
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_differential_ratio) == 0 && current->value.type == SCS_VALUE_TYPE_float)
-                powertrain_context_.differential_ratio = current->value.value_float.value;
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_ratio) == 0 && current->value.type == SCS_VALUE_TYPE_float && current->index != SCS_U32_NIL)
+
+            configured_truck_id = truck_id_;
+            char message[256];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: Truck detected: %s %s (ID: %s, Forward Gears: %d, Diff: %.2f)",
+                truck_brand_.c_str(), truck_name_.c_str(), truck_id_.c_str(),
+                detected_forward_gears_, powertrain_context_.differential_ratio);
+            truck_message = message;
+        }
+        else
+        {
+            powertrain_context_.has_job = false;
+            powertrain_context_.cargo_mass_kg = 0.0f;
+            for (const scs_named_value_t* current = config->attributes;
+                 current->name != nullptr; ++current)
             {
-                if (powertrain_context_.forward_ratios.size() <= current->index)
-                    powertrain_context_.forward_ratios.resize(current->index + 1, 0.0f);
-                powertrain_context_.forward_ratios[current->index] = current->value.value_float.value;
+                if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_mass) == 0 &&
+                    current->value.type == SCS_VALUE_TYPE_float)
+                {
+                    const float value = current->value.value_float.value;
+                    if (std::isfinite(value) && value >= 0.0f && value <= 1000000.0f)
+                    {
+                        powertrain_context_.cargo_mass_kg = value;
+                        powertrain_context_.has_job = value > 0.1f;
+                    }
+                }
+            }
+
+            if (powertrain_context_.has_job)
+            {
+                char message[128];
+                std::snprintf(message, sizeof(message),
+                    "EcoDrive: Active job cargo mass: %.0f kg",
+                    powertrain_context_.cargo_mass_kg);
+                job_message = message;
             }
         }
-
-        char msg[256];
-        std::snprintf(msg, sizeof(msg), "EcoDrive: Truck detected: %s %s (ID: %s, Forward Gears: %d, Diff: %.2f)", truck_brand_.c_str(), truck_name_.c_str(), truck_id_.c_str(), detected_forward_gears_, powertrain_context_.differential_ratio);
-        log(msg);
     }
-    else if (std::strcmp(config->id, SCS_TELEMETRY_CONFIG_job) == 0)
+
+    if (truck_configuration)
     {
-        powertrain_context_.has_job = false;
-        powertrain_context_.cargo_mass_kg = 0.0f;
-        for (const scs_named_value_t* current = config->attributes; current->name != nullptr; ++current)
+        if (!configured_truck_id.empty())
+            load_learning_for_truck(configured_truck_id);
+        log(truck_message.c_str());
+        minimum_gear_ = calculate_dynamic_takeoff_gear();
+        minimum_gear_locked_ = false;
+    }
+    else
+    {
+        // Each job configuration event starts a new job summary. The session
+        // accumulator remains intact across deliveries and cargo changes.
+        if (trip_tracker_.has_activity())
         {
-            if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_mass) == 0 && current->value.type == SCS_VALUE_TYPE_float)
-            {
-                powertrain_context_.cargo_mass_kg = current->value.value_float.value;
-                powertrain_context_.has_job = powertrain_context_.cargo_mass_kg > 0.1f;
-            }
+            auto logger = [this](const char* message) { this->log(message); };
+            trip_tracker_.log_report(
+                truck_brand_, truck_name_, truck_id_, effective_max_gear(), logger);
         }
-        if (powertrain_context_.has_job)
-        {
-            char msg[128];
-            std::snprintf(msg, sizeof(msg), "EcoDrive: Active job cargo mass: %.0f kg", powertrain_context_.cargo_mass_kg);
-            log(msg);
-        }
+        trip_tracker_.reset_job();
+        if (!job_message.empty())
+            log(job_message.c_str());
+        minimum_gear_ = calculate_dynamic_takeoff_gear();
+        minimum_gear_locked_ = false;
     }
 }
-
 void Telemetry::on_frame_end()
 {
     const auto now = std::chrono::steady_clock::now();
