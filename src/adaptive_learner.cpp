@@ -17,6 +17,7 @@ constexpr unsigned ADAPTIVE_MIN_OBSERVATIONS = 5;
 constexpr float ADAPTIVE_MIN_CONFIDENCE = 0.50f;
 constexpr float ADAPTIVE_CONFIDENCE_SAMPLE_TARGET = 8.0f;
 constexpr float ADAPTIVE_SPEED_LOSS_STABILITY_SCALE = 0.15f;
+constexpr float ADAPTIVE_RPM_STABILITY_SCALE = 150.0f;
 constexpr std::uint64_t ADAPTIVE_CONFIDENCE_HALF_LIFE_SECONDS =
     90ull * 24ull * 60ull * 60ull;
 constexpr float ADAPTIVE_OBSERVATION_UPDATES = 120.0f;
@@ -120,6 +121,35 @@ void AdaptiveLearner::record_shift_acknowledgement_failure()
     if (learning.acknowledgement_failures <
         std::numeric_limits<unsigned>::max())
         ++learning.acknowledgement_failures;
+
+    const float speed_variance = learning.attempts > 1
+        ? learning.speed_loss_m2 / static_cast<float>(learning.attempts - 1)
+        : 0.0f;
+    const float rpm_variance = learning.attempts > 1
+        ? learning.rpm_after_m2 / static_cast<float>(learning.attempts - 1)
+        : 0.0f;
+    const float speed_quality = 1.0f /
+        (1.0f + std::sqrt(std::max(0.0f, speed_variance)) /
+                   ADAPTIVE_SPEED_LOSS_STABILITY_SCALE);
+    const float rpm_quality = 1.0f /
+        (1.0f + std::sqrt(std::max(0.0f, rpm_variance)) /
+                   ADAPTIVE_RPM_STABILITY_SCALE);
+    const float attempts = static_cast<float>(learning.attempts);
+    const float failures = static_cast<float>(learning.acknowledgement_failures);
+    const float acknowledgement_quality =
+        attempts / std::max(1.0f, attempts + failures);
+    learning.sample_quality = learning.attempts == 0
+        ? 0.0f
+        : std::clamp(std::sqrt(speed_quality * rpm_quality) *
+                         acknowledgement_quality,
+                     0.0f, 1.0f);
+    learning.confidence = std::clamp(
+        std::min(1.0f, attempts / ADAPTIVE_CONFIDENCE_SAMPLE_TARGET) *
+            learning.sample_quality,
+        0.0f, 1.0f);
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    learning.last_updated_unix_seconds = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(now).count());
 }
 
 void AdaptiveLearner::cancel_observation()
@@ -284,11 +314,24 @@ void AdaptiveLearner::finish_observation(
     const float speed_loss_stddev = std::sqrt(std::max(0.0f, speed_loss_variance));
     const float stability_quality = 1.0f /
         (1.0f + speed_loss_stddev / ADAPTIVE_SPEED_LOSS_STABILITY_SCALE);
+    const float acknowledgement_attempts =
+        static_cast<float>(learning.attempts);
+    const float acknowledgement_failures =
+        static_cast<float>(learning.acknowledgement_failures);
     const float acknowledgement_quality =
-        static_cast<float>(learning.attempts) /
-        static_cast<float>(learning.attempts + learning.acknowledgement_failures);
+        acknowledgement_attempts /
+        std::max(1.0f, acknowledgement_attempts + acknowledgement_failures);
+    const float rpm_after_variance = learning.attempts > 1
+        ? learning.rpm_after_m2 / static_cast<float>(learning.attempts - 1)
+        : 0.0f;
+    const float rpm_after_stddev =
+        std::sqrt(std::max(0.0f, rpm_after_variance));
+    const float rpm_stability_quality = 1.0f /
+        (1.0f + rpm_after_stddev / ADAPTIVE_RPM_STABILITY_SCALE);
     learning.sample_quality = std::clamp(
-        stability_quality * acknowledgement_quality, 0.0f, 1.0f);
+        std::sqrt(stability_quality * rpm_stability_quality) *
+            acknowledgement_quality,
+        0.0f, 1.0f);
     learning.confidence = std::clamp(
         std::min(1.0f, static_cast<float>(learning.attempts) /
                            ADAPTIVE_CONFIDENCE_SAMPLE_TARGET) *
