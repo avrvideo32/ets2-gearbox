@@ -226,10 +226,25 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     set_defaults();
 
     std::string line;
+    std::size_t line_number = 0;
     bool logging_level_set = false;
+    const auto warn_invalid = [&](const std::string& key)
+    {
+        char message[192];
+        std::snprintf(message, sizeof(message),
+            "EcoDrive: ecodrive.cfg line %zu: invalid value for '%s'; keeping default/current value.",
+            line_number, key.c_str());
+        write_log(log, message);
+    };
+    const auto parse_checked = [&](bool valid, const std::string& key)
+    {
+        if (!valid)
+            warn_invalid(key);
+    };
 
     while (std::getline(stream, line))
     {
+        ++line_number;
         const std::string trimmed = trim(line);
         if (trimmed.empty() ||
             trimmed[0] == '#' ||
@@ -246,32 +261,32 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         const std::string key = trim(trimmed.substr(0, equals));
         const std::string value = trim(trimmed.substr(equals + 1));
 
-        if (key == "upshift_rpm") parse_float(value, upshift_rpm);
-        else if (key == "downshift_rpm") parse_float(value, downshift_rpm);
-        else if (key == "min_upshift_throttle") parse_float(value, min_upshift_throttle);
-        else if (key == "automatic_shift_cooldown_ms") parse_unsigned(value, automatic_shift_cooldown_ms);
-        else if (key == "max_forward_gear") parse_int(value, max_forward_gear);
-        else if (key == "takeoff_gear") parse_int(value, takeoff_gear);
-        else if (key == "multi_upshift_enabled") parse_bool(value, multi_upshift_enabled);
-        else if (key == "multi_upshift_max_gear") parse_int(value, multi_upshift_max_gear);
-        else if (key == "neutral_coasting_enabled") parse_bool(value, neutral_coasting_enabled);
-        else if (key == "coast_zero_throttle_delay_updates") parse_unsigned(value, coast_zero_throttle_delay_updates);
-        else if (key == "restore_throttle") parse_float(value, restore_throttle);
-        else if (key == "restore_wait_updates") parse_unsigned(value, restore_wait_updates);
-        else if (key == "hillclimb_downshift_enabled") parse_bool(value, hillclimb_downshift_enabled);
-        else if (key == "hillclimb_throttle_threshold") parse_float(value, hillclimb_throttle_threshold);
-        else if (key == "hillclimb_rpm_threshold") parse_float(value, hillclimb_rpm_threshold);
-        else if (key == "load_downshift_rpm") parse_float(value, load_downshift_rpm);
-        else if (key == "cruise_economy_enabled") parse_bool(value, cruise_economy_enabled);
-        else if (key == "cruise_economy_min_rpm") parse_float(value, cruise_economy_min_rpm);
-        else if (key == "adaptive_learning_enabled") parse_bool(value, adaptive_learning_enabled);
-        else if (key == "brake_downshift_enabled") parse_bool(value, brake_downshift_enabled);
-        else if (key == "brake_downshift_threshold") parse_float(value, brake_downshift_threshold);
-        else if (key == "grade_detection_enabled") parse_bool(value, grade_detection_enabled);
-        else if (key == "retarder_downshift_enabled") parse_bool(value, retarder_downshift_enabled);
-        else if (key == "load_adaptive_shifting_enabled") parse_bool(value, load_adaptive_shifting_enabled);
-        else if (key == "speed_limit_awareness_enabled") parse_bool(value, speed_limit_awareness_enabled);
-        else if (key == "trip_summary_interval_minutes") parse_unsigned(value, trip_summary_interval_minutes);
+        if (key == "upshift_rpm") parse_checked(parse_float(value, upshift_rpm), key);
+        else if (key == "downshift_rpm") parse_checked(parse_float(value, downshift_rpm), key);
+        else if (key == "min_upshift_throttle") parse_checked(parse_float(value, min_upshift_throttle), key);
+        else if (key == "automatic_shift_cooldown_ms") parse_checked(parse_unsigned(value, automatic_shift_cooldown_ms), key);
+        else if (key == "max_forward_gear") parse_checked(parse_int(value, max_forward_gear), key);
+        else if (key == "takeoff_gear") parse_checked(parse_int(value, takeoff_gear), key);
+        else if (key == "multi_upshift_enabled") parse_checked(parse_bool(value, multi_upshift_enabled), key);
+        else if (key == "multi_upshift_max_gear") parse_checked(parse_int(value, multi_upshift_max_gear), key);
+        else if (key == "neutral_coasting_enabled") parse_checked(parse_bool(value, neutral_coasting_enabled), key);
+        else if (key == "coast_zero_throttle_delay_updates") parse_checked(parse_unsigned(value, coast_zero_throttle_delay_updates), key);
+        else if (key == "restore_throttle") parse_checked(parse_float(value, restore_throttle), key);
+        else if (key == "restore_wait_updates") parse_checked(parse_unsigned(value, restore_wait_updates), key);
+        else if (key == "hillclimb_downshift_enabled") parse_checked(parse_bool(value, hillclimb_downshift_enabled), key);
+        else if (key == "hillclimb_throttle_threshold") parse_checked(parse_float(value, hillclimb_throttle_threshold), key);
+        else if (key == "hillclimb_rpm_threshold") parse_checked(parse_float(value, hillclimb_rpm_threshold), key);
+        else if (key == "load_downshift_rpm") parse_checked(parse_float(value, load_downshift_rpm), key);
+        else if (key == "cruise_economy_enabled") parse_checked(parse_bool(value, cruise_economy_enabled), key);
+        else if (key == "cruise_economy_min_rpm") parse_checked(parse_float(value, cruise_economy_min_rpm), key);
+        else if (key == "adaptive_learning_enabled") parse_checked(parse_bool(value, adaptive_learning_enabled), key);
+        else if (key == "brake_downshift_enabled") parse_checked(parse_bool(value, brake_downshift_enabled), key);
+        else if (key == "brake_downshift_threshold") parse_checked(parse_float(value, brake_downshift_threshold), key);
+        else if (key == "grade_detection_enabled") parse_checked(parse_bool(value, grade_detection_enabled), key);
+        else if (key == "retarder_downshift_enabled") parse_checked(parse_bool(value, retarder_downshift_enabled), key);
+        else if (key == "load_adaptive_shifting_enabled") parse_checked(parse_bool(value, load_adaptive_shifting_enabled), key);
+        else if (key == "speed_limit_awareness_enabled") parse_checked(parse_bool(value, speed_limit_awareness_enabled), key);
+        else if (key == "trip_summary_interval_minutes") parse_checked(parse_unsigned(value, trip_summary_interval_minutes), key);
         else if (key == "logging_level")
         {
             std::string level = value;
@@ -297,14 +312,26 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
                 shift_logging = true;
                 logging_level_set = true;
             }
+            else
+            {
+                parse_checked(false, key);
+            }
         }
         else if (key == "telemetry_logging" && !logging_level_set)
         {
-            parse_bool(value, telemetry_logging);
+            parse_checked(parse_bool(value, telemetry_logging), key);
         }
         else if (key == "shift_logging" && !logging_level_set)
         {
-            parse_bool(value, shift_logging);
+            parse_checked(parse_bool(value, shift_logging), key);
+        }
+        else if (key != "telemetry_logging" && key != "shift_logging")
+        {
+            char message[192];
+            std::snprintf(message, sizeof(message),
+                "EcoDrive: ecodrive.cfg line %zu: unknown setting '%s' ignored.",
+                line_number, key.c_str());
+            write_log(log, message);
         }
     }
 
