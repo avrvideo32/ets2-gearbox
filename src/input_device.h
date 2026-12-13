@@ -84,8 +84,7 @@ namespace ecodrive
         std::atomic<unsigned> cruise_resume_attempts_left_{0};
         std::atomic<std::int64_t> cruise_resume_next_attempt_ns_{0};
 
-        std::atomic<bool> burst_waiting_for_next_frame_{false};
-
+        // Button presses are released on the first callback of the next frame.
         bool release_pending_ = false;
         unsigned release_input_index_ = INPUT_GEAR_UP;
 
