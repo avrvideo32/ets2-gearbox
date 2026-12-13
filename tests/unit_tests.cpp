@@ -2014,6 +2014,158 @@ TEST_CASE(input_device_cruise_resume_blocks_normal_gear_commands)
 // Shifter decision logic, automatic downshift strategies and burst confirmation.
 // -----------------------------------------------------------------------------
 
+
+void simulate_failed_cruise_economy_upshift(
+    Shifter& shifter,
+    InputDevice& input,
+    Config& config,
+    AdaptiveLearner& learner,
+    const PowertrainContext& context,
+    bool cancel_learning_observation = false)
+{
+    TripTracker tracker;
+    constexpr float initial_speed = 20.0f;
+    constexpr float loaded_throttle = 0.25f;
+    const float source_rpm = context.calculate_engine_rpm(4, initial_speed);
+
+    shifter.update_automatic_shifter(
+        input, 4, source_rpm, initial_speed, 0.0f, loaded_throttle, 0.0f,
+        true, initial_speed, true, 1, false, 6,
+        config, *new CoastingController(), learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(shifter.requested_gear(), 5);
+
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, *new CoastingController(), learner,
+        tracker, quiet_log);
+
+    if (cancel_learning_observation)
+    {
+        CHECK(learner.is_observation_pending());
+        learner.cancel_observation();
+    }
+
+    const float target_rpm = context.calculate_engine_rpm(5, 19.8f);
+    shifter.on_speed_sample(
+        19.8f, -0.2f, loaded_throttle, initial_speed, 5, target_rpm,
+        config, learner, quiet_log);
+}
+
+TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_cruise_is_disabled)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    simulate_failed_cruise_economy_upshift(
+        shifter, input, config, learner, context);
+    shifter.on_rpm_tick(25.0f); // Expire only the post-shift cooldown.
+
+    shifter.on_cruise_changed(20.0f, 0.0f, config, quiet_log);
+    shifter.on_cruise_changed(0.0f, 20.0f, config, quiet_log);
+    shifter.update_automatic_shifter(
+        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
+        config, *new CoastingController(), learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+}
+
+TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_target_speed_changes)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    simulate_failed_cruise_economy_upshift(
+        shifter, input, config, learner, context);
+    shifter.on_rpm_tick(25.0f);
+    shifter.on_speed_sample(
+        19.8f, 0.0f, 0.25f, 22.0f, 4,
+        context.calculate_engine_rpm(4, 19.8f),
+        config, learner, quiet_log);
+    shifter.update_automatic_shifter(
+        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        0.0f, 0.25f, 0.0f, true, 22.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+}
+
+TEST_CASE(shifter_cruise_economy_rejection_block_survives_return_downshift_but_clears_when_rejected_gear_is_selected)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    simulate_failed_cruise_economy_upshift(
+        shifter, input, config, learner, context);
+    shifter.on_rpm_tick(25.0f);
+
+    // Returning to the source gear is the expected recovery path. Preserve
+    // the block so the same failed gear is not immediately selected again.
+    shifter.on_gear_update(
+        input, 4, 5, 6, config, coasting, learner, *new TripTracker(), quiet_log);
+    shifter.update_automatic_shifter(
+        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+
+    // A driver-selected move into the rejected gear invalidates that old
+    // block. A later automatic attempt is allowed to try it again.
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, *new TripTracker(), quiet_log);
+    shifter.on_gear_update(
+        input, 4, 5, 6, config, coasting, learner, *new TripTracker(), quiet_log);
+    shifter.update_automatic_shifter(
+        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+}
+
+TEST_CASE(shifter_cruise_economy_rejection_block_is_independent_of_cancelled_learning_observation)
+{
+    Config config;
+    config.adaptive_learning_enabled = true;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    simulate_failed_cruise_economy_upshift(
+        shifter, input, config, learner, context, true);
+    shifter.on_rpm_tick(25.0f);
+    shifter.update_automatic_shifter(
+        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
 {
     Config config;
