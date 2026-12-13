@@ -1060,6 +1060,8 @@ void Shifter::reset()
     cruise_block_updates_ = 0;
     cruise_shift_start_speed_ = 0.0f;
     cruise_shift_from_gear_ = 0;
+    post_neutral_hold_log_updates_ = 0.0f;
+    post_neutral_hold_logged_ = false;
 
     post_shift_drive_grace_updates_ = 0;
 }
