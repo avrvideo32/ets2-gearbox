@@ -41,6 +41,55 @@ constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 constexpr unsigned FILE_LOG_FLUSH_INTERVAL = 1;
 constexpr unsigned TELEMETRY_SNAPSHOT_LOG_INTERVAL = 60;
 constexpr float MAX_SPEED_DELTA_PER_FRAME = 0.5f;
+constexpr float MAX_ELAPSED_TIMER_SECONDS = 0.25f;
+constexpr std::int64_t REQUIRED_TELEMETRY_STALE_NS = 2000000000LL;
+
+std::int64_t monotonic_time_ns()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::string learning_path_for_id(const std::string& id)
+{
+    if (id.empty())
+        return {};
+
+    HMODULE module = GetModuleHandleA("ecodrive.dll");
+    if (!module)
+    {
+        char probe[MAX_PATH]{};
+        if (GetModuleFileNameA(nullptr, probe, MAX_PATH) == 0)
+            return {};
+        module = nullptr;
+        std::string path(probe);
+        const std::size_t slash = path.find_last_of("\\/");
+        if (slash == std::string::npos)
+            return {};
+        path.resize(slash + 1);
+        std::uint64_t hash = 1469598103934665603ULL;
+        for (unsigned char ch : id) { hash ^= ch; hash *= 1099511628211ULL; }
+        char filename[64]{};
+        std::snprintf(filename, sizeof(filename), "ecodrive-learning-%016llx.dat", static_cast<unsigned long long>(hash));
+        return path + filename;
+    }
+
+    char buffer[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameA(module, buffer, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH)
+        return {};
+    std::string path(buffer, length);
+    const std::size_t slash = path.find_last_of("\\/");
+    if (slash == std::string::npos)
+        return {};
+    path.resize(slash + 1);
+
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (unsigned char ch : id) { hash ^= ch; hash *= 1099511628211ULL; }
+    char filename[64]{};
+    std::snprintf(filename, sizeof(filename), "ecodrive-learning-%016llx.dat", static_cast<unsigned long long>(hash));
+    return path + filename;
+}
 }
 
 Telemetry::Telemetry(InputDevice& input_device)
@@ -62,6 +111,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 
     config_.load(log_);
     open_file_log();
+    input_device_.set_logger([this](const char* message) { this->log(message); });
 
     struct ChannelReg { const char* name; scs_value_type_t type; };
     const ChannelReg channels[] =
@@ -125,6 +175,8 @@ void Telemetry::shutdown()
         unregister_from_event_(SCS_TELEMETRY_EVENT_frame_end);
     }
 
+    save_learning_for_current_truck();
+    input_device_.set_logger({});
     close_file_log();
     initialized_ = false;
 }
@@ -150,35 +202,94 @@ SCSAPI_VOID Telemetry::telemetry_frame_end_callback(const scs_event_t, const voi
 
 void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, const scs_value_t* const value)
 {
-    (void)index;
-    if (!name || !value) return;
+    if (!name || !value)
+        return;
 
+    const std::int64_t stamp = monotonic_time_ns();
     if (std::strcmp(name, CHANNEL_RPM) == 0 && value->type == SCS_VALUE_TYPE_float)
-        rpm_.store(std::max(0.0f, value->value_float.value), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 20000.0f)
+        {
+            rpm_.store(sample, std::memory_order_relaxed);
+            last_rpm_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_SPEED) == 0 && value->type == SCS_VALUE_TYPE_float)
-        speed_.store(value->value_float.value, std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && std::fabs(sample) <= 150.0f)
+        {
+            speed_.store(sample, std::memory_order_relaxed);
+            last_speed_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_THROTTLE) == 0 && value->type == SCS_VALUE_TYPE_float)
-        throttle_.store(std::clamp(value->value_float.value, 0.0f, 1.0f), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+        {
+            throttle_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+            last_throttle_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_INPUT_THROTTLE) == 0 && value->type == SCS_VALUE_TYPE_float)
-        input_throttle_.store(std::clamp(value->value_float.value, 0.0f, 1.0f), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+        {
+            input_throttle_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+            last_input_throttle_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_INPUT_BRAKE) == 0 && value->type == SCS_VALUE_TYPE_float)
-        input_brake_.store(std::clamp(value->value_float.value, 0.0f, 1.0f), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+        {
+            input_brake_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+            last_brake_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_GEAR) == 0 && value->type == SCS_VALUE_TYPE_s32)
-        gear_.store(value->value_s32.value, std::memory_order_relaxed);
+    {
+        const int sample = value->value_s32.value;
+        if (sample >= -1 && sample <= 32)
+        {
+            gear_.store(sample, std::memory_order_relaxed);
+            last_gear_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_CLUTCH) == 0 && value->type == SCS_VALUE_TYPE_float)
-        clutch_.store(std::clamp(value->value_float.value, 0.0f, 1.0f), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+            clutch_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
     else if (std::strcmp(name, CHANNEL_CRUISE) == 0 && value->type == SCS_VALUE_TYPE_float)
-        cruise_control_.store(std::max(0.0f, value->value_float.value), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 100.0f)
+            cruise_control_.store(sample, std::memory_order_relaxed);
+    }
     else if (std::strcmp(name, CHANNEL_FUEL) == 0 && value->type == SCS_VALUE_TYPE_float)
-        fuel_.store(std::max(0.0f, value->value_float.value), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 10000.0f)
+            fuel_.store(sample, std::memory_order_relaxed);
+    }
     else if (std::strcmp(name, CHANNEL_LINEAR_ACCEL) == 0 && value->type == SCS_VALUE_TYPE_fvector)
     {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        const float az = value->value_fvector.z;
-        if (std::isfinite(az))
+        const auto& acceleration = value->value_fvector;
+        if (std::isfinite(acceleration.x) &&
+            std::isfinite(acceleration.y) &&
+            std::isfinite(acceleration.z) &&
+            std::fabs(acceleration.z) <= 30.0f)
         {
-            const float grade = -(az / 9.81f) * 100.0f;
-            powertrain_context_.grade_percent = powertrain_context_.grade_percent * 0.90f + grade * 0.10f;
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            const float grade = std::clamp(-(acceleration.z / 9.81f) * 100.0f, -25.0f, 25.0f);
+            powertrain_context_.grade_percent =
+                powertrain_context_.grade_percent * 0.90f + grade * 0.10f;
         }
     }
     else if (std::strcmp(name, CHANNEL_MOTOR_BRAKE) == 0 && value->type == SCS_VALUE_TYPE_bool)
@@ -189,20 +300,28 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
     else if (std::strcmp(name, CHANNEL_RETARDER_LEVEL) == 0 && value->type == SCS_VALUE_TYPE_s32)
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
-        powertrain_context_.retarder_level = value->value_s32.value;
+        powertrain_context_.retarder_level =
+            std::clamp(value->value_s32.value, 0, 20);
     }
     else if (std::strcmp(name, CHANNEL_SPEED_LIMIT) == 0 && value->type == SCS_VALUE_TYPE_float)
     {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        powertrain_context_.speed_limit_mps = std::max(0.0f, value->value_float.value);
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 100.0f)
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            powertrain_context_.speed_limit_mps = sample;
+        }
     }
     else if (std::strcmp(name, CHANNEL_AVG_CONSUMPTION) == 0 && value->type == SCS_VALUE_TYPE_float)
     {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        powertrain_context_.avg_fuel_consumption = std::max(0.0f, value->value_float.value);
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 1000.0f)
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            powertrain_context_.avg_fuel_consumption = sample;
+        }
     }
 }
-
 void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config)
 {
     if (!config || !config->id || !config->attributes) return;
