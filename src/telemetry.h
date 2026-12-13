@@ -63,6 +63,11 @@ public:
         return truck_configuration_incomplete_.load(std::memory_order_acquire);
     }
 
+    bool retarder_channel_available() const noexcept
+    {
+        return retarder_channel_available_.load(std::memory_order_acquire);
+    }
+
 private:
     static SCSAPI_VOID telemetry_channel_callback(
         const scs_string_t name,
@@ -131,6 +136,7 @@ private:
     std::atomic<bool> initialized_{false};
     // An explicit partial SCS callback pauses control until truck metadata is usable.
     std::atomic<bool> truck_configuration_incomplete_{false};
+    std::atomic<bool> retarder_channel_available_{false};
 
     mutable std::mutex state_mutex_;
 
