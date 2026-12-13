@@ -598,6 +598,27 @@ TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity
     CHECK(!fixture.telemetry.truck_configuration_incomplete());
 }
 
+TEST_CASE(retarder_channel_registration_availability_is_explicit)
+{
+    {
+        TelemetryIntegrationFixture fixture;
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+        CHECK(fixture.telemetry.retarder_channel_available());
+    }
+    {
+        TelemetryIntegrationFixture fixture("truck.brake.retarder");
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+        CHECK(!fixture.telemetry.retarder_channel_available());
+        CHECK(std::any_of(
+            fixture.host.log_messages.begin(),
+            fixture.host.log_messages.end(),
+            [](const std::string& message)
+            {
+                return message.find("retarder telemetry unavailable") != std::string::npos;
+            }));
+    }
+}
+
 TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitialization)
 {
     FakeSCSHost host;
