@@ -278,7 +278,7 @@ public:
                 const auto& job = card.load_history[band];
                 if (job.jobs == 0 && job.observations == 0)
                     continue;
-                stream << "JOB " << std::quoted(d.identity) << ' ' << band << ' '
+                stream << "JOB " << (&card - cards_.data()) << ' ' << band << ' '
                        << job.jobs << ' ' << job.observations << ' '
                        << job.average_speed_loss << '\n';
             }
@@ -348,26 +348,22 @@ public:
             }
             else if (type == "JOB")
             {
-                std::string identity, trailing;
+                std::string trailing;
+                std::size_t card_index = 0;
                 std::size_t band = 0;
                 TruckJobKnowledge job;
-                if (!(row >> std::quoted(identity) >> band >> job.jobs >>
+                if (!(row >> card_index >> band >> job.jobs >>
                       job.observations >> job.average_speed_loss) ||
-                    band >= 6 || job.observations == 0 ||
+                    card_index >= loaded.size() || band >= 6 || job.observations == 0 ||
                     !std::isfinite(job.average_speed_loss) ||
                     job.average_speed_loss < 0.0f ||
                     job.average_speed_loss > 200.0f ||
                     (row >> trailing))
                     return false;
-                const auto card = std::find_if(
-                    loaded.begin(), loaded.end(),
-                    [&identity](const TruckKnowledgeCard& value) {
-                        return value.descriptor.identity == identity;
-                    });
-                if (card == loaded.end() ||
-                    card->load_history[band].observations != 0)
+                TruckKnowledgeCard& card = loaded[card_index];
+                if (card.load_history[band].observations != 0)
                     return false;
-                card->load_history[band] = job;
+                card.load_history[band] = job;
             }
             else
                 return false;
