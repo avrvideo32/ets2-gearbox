@@ -6777,6 +6777,7 @@ TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shif
     CHECK_NEAR(learned.average_grade_percent, 3.5f, 0.001f);
     CHECK_NEAR(learned.average_cruise_target_mps, 25.0f, 0.001f);
     CHECK_NEAR(learned.average_retarder_level, 2.0f, 0.001f);
+    CHECK_NEAR(learned.average_motor_brake_active, 1.0f, 0.001f);
     CHECK_NEAR(learned.average_shift_ack_updates, 4.0f, 0.001f);
     CHECK_NEAR(learned.average_post_speed_delta, 0.001f, 0.0001f);
     CHECK(learned.minimum_rpm_after >= 1320.0f);
@@ -6820,6 +6821,7 @@ TEST_CASE(adaptive_learning_tracks_unacknowledged_cruise_shifts_separately)
     CHECK(learner.save_to_stream(saved));
     AdaptiveLearner restored;
     CHECK(restored.load_from_stream(saved));
+    CHECK(restored.has_data());
     CHECK_EQ(restored.learning_for(4, 5, 0.3f, 0.0f).acknowledgement_failures, 1u);
 }
 
