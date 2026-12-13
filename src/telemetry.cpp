@@ -669,6 +669,12 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             load_truck_knowledge_catalog();
             active_truck_card_index_ =
                 truck_knowledge_catalog_.upsert(configured_truck_descriptor);
+            // Existing exact adaptive files remain immediately useful. A new
+            // profile records observations during its warm-up, but its learned
+            // recommendations stay disabled until time and sample thresholds
+            // have both been satisfied.
+            adaptive_learner_.set_recommendations_enabled(
+                adaptive_learner_.has_data());
             last_catalog_observation_count_ =
                 adaptive_learner_.total_observations();
             pending_catalog_observations_ = 0;
@@ -1182,6 +1188,13 @@ void Telemetry::on_frame_end()
                 pending_catalog_observations_);
             pending_catalog_observations_ = 0;
             catalog_driving_seconds_remainder_ -= whole_seconds;
+            if (truck_knowledge_catalog_.training_complete(
+                    active_truck_card_index_) &&
+                !adaptive_learner_.recommendations_enabled())
+            {
+                adaptive_learner_.set_recommendations_enabled(true);
+                log("EcoDrive: new truck profile completed its valid-driving warm-up; learned recommendations enabled.");
+            }
         }
     }
 
