@@ -70,7 +70,8 @@ int find_post_neutral_cruise_gear(
     float cruise_target_speed,
     const PowertrainContext& context)
 {
-    if (!context.has_exact_ratios() ||
+    if (!context.has_ratio_for_gear(current_gear) ||
+        !context.has_exact_ratios() ||
         !std::isfinite(current_speed) ||
         !std::isfinite(cruise_target_speed) ||
         current_speed <= 0.1f ||
