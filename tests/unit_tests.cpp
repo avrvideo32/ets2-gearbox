@@ -2200,6 +2200,102 @@ TEST_CASE(shifter_multi_upshift_selects_safe_destination_and_sends_one_initial_p
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
+TEST_CASE(shifter_partial_ratios_allow_one_step_upshift_without_skipping_unknown_gears)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 6;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios[3] = 0.0f; // Fourth gear ratio is unavailable.
+
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    // Incomplete ratio data must not suppress the ordinary one-step shift,
+    // nor may it authorize a multi-step jump over the unknown fourth gear.
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_partial_ratios_use_safe_one_step_brake_downshift_fallback)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios[3] = 0.0f; // Fourth gear ratio is unavailable.
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    shifter.update_automatic_shifter(
+        input, 5, 1600.0f, 20.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    // With no usable fourth-gear ratio, a conservative adjacent-gear RPM
+    // estimate is allowed, but the selector must not guess a multi-gear target.
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+}
+
+TEST_CASE(coasting_partial_ratios_fall_back_only_one_gear_at_a_time)
+{
+    Config config;
+    config.coast_downshift_gears = 2;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios[4] = 0.0f; // Fifth gear ratio is unavailable.
+
+    CHECK(coasting.start_coasting(
+        6, 18.0f, 1200.0f, 1, 6, config, context, quiet_log));
+    CHECK(coasting.is_in_gear_coasting());
+
+    // Even though fourth gear has a ratio, EcoDrive cannot skip the unknown
+    // fifth gear to reach it. It may use only the adjacent one-step estimate.
+    CHECK_EQ(coasting.coast_target_gear(), 5);
+}
+
+TEST_CASE(coasting_without_ratios_falls_back_to_one_downshift_not_two)
+{
+    Config config;
+    config.coast_downshift_gears = 2;
+    CoastingController coasting;
+
+    CHECK(coasting.start_coasting(
+        6, 18.0f, 1200.0f, 1, 6, config, PowertrainContext{}, quiet_log));
+    CHECK_EQ(coasting.coast_target_gear(), 5);
+}
+
 TEST_CASE(shifter_falls_back_to_single_upshift_without_exact_ratios)
 {
     Config config;
