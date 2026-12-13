@@ -136,25 +136,38 @@ int find_safe_downshift_target(
     if (minimum_landing_rpm >= rpm_limit)
         return 0;
 
-    if (context.has_exact_ratios())
+    // Walk downward from the current gear. Use exact RPM only for the
+    // specific candidate being considered. At the first missing/invalid
+    // ratio, estimate one adjacent step from the last verified RPM and stop;
+    // never skip an unknown intermediate gear.
+    float source_rpm = current_rpm;
+    for (int candidate = current_gear - 1; candidate >= 1; --candidate)
     {
-        for (int candidate = current_gear - 1; candidate >= 1; --candidate)
+        float landing = 0.0f;
+        if (context.has_ratio_for_gear(candidate))
         {
-            const float landing = context.calculate_engine_rpm(candidate, speed);
+            landing = context.calculate_engine_rpm(candidate, speed);
             if (!std::isfinite(landing) || landing <= 0.0f)
-                continue;
-            if (landing > rpm_limit)
                 break;
-            if (landing >= minimum_landing_rpm)
-                return candidate;
         }
-        return 0;
-    }
+        else
+        {
+            if (!std::isfinite(source_rpm) || source_rpm <= 0.0f)
+                return 0;
+            landing = source_rpm * 1.20f;
+            return (landing >= minimum_landing_rpm && landing <= rpm_limit)
+                ? candidate
+                : 0;
+        }
 
-    // Conservative one-gear fallback when transmission ratios are unavailable.
-    const float estimated_landing = current_rpm * 1.20f;
-    return (estimated_landing >= minimum_landing_rpm &&
-            estimated_landing <= rpm_limit) ? current_gear - 1 : 0;
+        if (landing > rpm_limit)
+            break;
+        if (landing >= minimum_landing_rpm)
+            return candidate;
+
+        source_rpm = landing;
+    }
+    return 0;
 }
 
 int find_multi_upshift_target(
@@ -191,9 +204,24 @@ int find_multi_upshift_target(
     if (maximum_landing_rpm <= minimum_landing_rpm)
         return current_gear + 1;
 
-    // Check the tallest gear first; if it would lug the engine, step down.
+    // A multi-step target is usable only when every intermediate gear
+    // has its own ratio. Otherwise fall back to the ordinary one-step shift.
     for (int candidate = last_candidate; candidate > current_gear + 1; --candidate)
     {
+        bool path_has_all_ratios = true;
+        for (int intermediate = current_gear + 1;
+             intermediate <= candidate;
+             ++intermediate)
+        {
+            if (!context.has_ratio_for_gear(intermediate))
+            {
+                path_has_all_ratios = false;
+                break;
+            }
+        }
+        if (!path_has_all_ratios)
+            continue;
+
         const float landing = context.calculate_engine_rpm(candidate, speed);
         if (!std::isfinite(landing) || landing <= 0.0f)
             continue;
@@ -449,7 +477,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             // the next gear is ratio-verified and safe at the current speed.
             const float landing = context.calculate_engine_rpm(g + 1, s);
             const float rpm_ceiling = post_neutral_recovery_rpm_ceiling(context);
-            if (context.has_exact_ratios() &&
+            if (context.has_ratio_for_gear(g + 1) &&
                 std::isfinite(landing) &&
                 landing >= POST_NEUTRAL_RECOVERY_MIN_RPM &&
                 landing <= rpm_ceiling &&
@@ -613,7 +641,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     }
     const float normal_upshift_rpm = std::clamp(config.upshift_rpm + grade_rpm_bias * 0.35f + cargo_rpm_bias, 950.0f, 1550.0f);
     
-    const bool exact_landing_ok = !context.has_exact_ratios() || g >= effective_max_gear || context.calculate_engine_rpm(g + 1, s) >= 850.0f;
+    const bool exact_landing_ok =
+        g >= effective_max_gear ||
+        !context.has_ratio_for_gear(g + 1) ||
+        context.calculate_engine_rpm(g + 1, s) >= 850.0f;
     const auto now = std::chrono::steady_clock::now();
     const auto elapsed_shift_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_automatic_shift_time_).count();
     const bool normal_upshift_allowed = (!cruise || !config.cruise_economy_enabled) && !is_coasting;
