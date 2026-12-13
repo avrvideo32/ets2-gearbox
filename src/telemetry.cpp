@@ -750,8 +750,6 @@ void Telemetry::on_frame_end()
         shifter_.set_requested_gear(req_gear);
         shifter_.set_shift_purpose(purpose);
         shifter_.set_shift_wait_updates(wait_updates);
-        if (purpose == ShiftPurpose::restore && shift_prog)
-            shifter_.set_shift_burst_active(req_gear - current_gear > 1, current_gear);
     }
     else
     {
