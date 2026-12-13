@@ -40,6 +40,24 @@ struct TelemetryRegistrationState
         scs_telemetry_unregister_from_event_t unregister_event,
         const std::function<void(const char*)>& logger)
     {
+        if (unregister_event)
+        {
+            for (auto it = events.rbegin(); it != events.rend(); ++it)
+            {
+                const scs_result_t result = unregister_event(it->event);
+                if (result != SCS_RESULT_ok && logger)
+                {
+                    char message[220];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "EcoDrive: failed to unregister telemetry event %s (result %d).",
+                        it->name, static_cast<int>(result));
+                    logger(message);
+                }
+            }
+        }
+
+
         if (unregister_channel)
         {
             for (auto it = channels.rbegin(); it != channels.rend(); ++it)
@@ -52,23 +70,6 @@ struct TelemetryRegistrationState
                     std::snprintf(
                         message, sizeof(message),
                         "EcoDrive: failed to unregister telemetry channel %s (result %d).",
-                        it->name, static_cast<int>(result));
-                    logger(message);
-                }
-            }
-        }
-
-        if (unregister_event)
-        {
-            for (auto it = events.rbegin(); it != events.rend(); ++it)
-            {
-                const scs_result_t result = unregister_event(it->event);
-                if (result != SCS_RESULT_ok && logger)
-                {
-                    char message[220];
-                    std::snprintf(
-                        message, sizeof(message),
-                        "EcoDrive: failed to unregister telemetry event %s (result %d).",
                         it->name, static_cast<int>(result));
                     logger(message);
                 }
