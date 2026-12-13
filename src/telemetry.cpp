@@ -462,7 +462,16 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
     if (truck_configuration)
     {
         if (!configured_learning_key.empty())
+        {
             load_learning_for_truck(configured_learning_key);
+        }
+        else
+        {
+            save_learning_for_current_truck();
+            adaptive_learner_.reset();
+            learning_truck_id_.clear();
+            learning_file_path_.clear();
+        }
         log(truck_message.c_str());
         minimum_gear_ = calculate_dynamic_takeoff_gear();
         minimum_gear_locked_ = false;
@@ -704,7 +713,8 @@ void Telemetry::on_frame_end()
     if (trip_tracker_.check_periodic_report(now, config_.trip_summary_interval_minutes))
         trip_tracker_.log_report(truck_brand_, truck_name_, truck_id_, max_gear, logger);
 
-    if (adaptive_learner_.has_data() &&
+    if (!learning_file_path_.empty() &&
+        adaptive_learner_.has_data() &&
         (last_learning_save_time_.time_since_epoch().count() == 0 ||
          now - last_learning_save_time_ >= std::chrono::minutes(1)))
     {
