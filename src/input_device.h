@@ -44,6 +44,12 @@ namespace ecodrive
 
     private:
         void log_message(const char* message) const;
+        void log_input_event(unsigned input_index, bool pressed) const;
+        void on_active(scs_u8_t active);
+
+        static SCSAPI_VOID input_active_callback(
+            const scs_u8_t active,
+            const scs_context_t context);
 
         static SCSAPI_RESULT input_event_callback(
             scs_input_event_t* const event_info,
