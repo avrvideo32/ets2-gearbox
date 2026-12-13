@@ -6800,11 +6800,13 @@ TEST_CASE(adaptive_learning_loads_legacy_v1_profiles_with_empty_context)
 {
     std::stringstream legacy;
     legacy << "ECODRIVE_LEARNING 1\n";
-    legacy << "5 2 1 0.12 1450\n";
+    legacy << "424 2 1 0.12 1450\n";
     AdaptiveLearner learner;
     CHECK(learner.load_from_stream(legacy));
     CHECK(learner.has_data());
     CHECK_EQ(learner.total_observations(), 2u);
+    CHECK_NEAR(learner.confidence_at(1, 2, 0.2f, 0.0f, 2000000000ull),
+               0.125f, 0.001f);
 }
 
 
@@ -6908,4 +6910,49 @@ TEST_CASE(adaptive_learning_v3_persists_confidence_variance_and_update_time)
     CHECK_NEAR(after.speed_loss_m2, before.speed_loss_m2, 0.0001f);
     CHECK_NEAR(after.rpm_after_m2, before.rpm_after_m2, 0.0001f);
     CHECK_EQ(after.last_updated_unix_seconds, before.last_updated_unix_seconds);
+}
+
+
+TEST_CASE(adaptive_learning_migrates_v2_context_profiles_to_v3_conservatively)
+{
+    std::stringstream v2;
+    v2 << "ECODRIVE_LEARNING 2\\n";
+    v2 << "424 5 4 0.1 1400 1300 20 0.2 15000 0 2.5 25 0 0 0 0 3 0.01 1300 1500\\n";
+    AdaptiveLearner learner;
+    CHECK(learner.load_from_stream(v2));
+    const auto& value = learner.learning_for(1, 2, 0.2f, 0.0f);
+    CHECK_EQ(value.attempts, 5u);
+    CHECK_NEAR(value.average_grade_percent, 2.5f, 0.001f);
+    CHECK_NEAR(value.average_cargo_mass_kg, 15000.0f, 0.001f);
+    CHECK_NEAR(value.sample_quality, 0.5f, 0.001f);
+    CHECK_NEAR(value.confidence, 0.3125f, 0.001f);
+
+    std::stringstream migrated;
+    CHECK(learner.save_to_stream(migrated));
+    CHECK(migrated.str().find("ECODRIVE_LEARNING 3") == 0);
+}
+
+TEST_CASE(adaptive_learning_failed_acknowledgements_reduce_confidence)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 5; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+    const float initial_confidence =
+        learner.learning_for(5, 6, 0.8f, -0.02f).confidence;
+    for (int i = 0; i < 2; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.record_shift_acknowledgement_failure();
+        learner.cancel_observation();
+    }
+    const auto& updated = learner.learning_for(5, 6, 0.8f, -0.02f);
+    CHECK(updated.acknowledgement_failures == 2u);
+    CHECK(updated.confidence < initial_confidence);
+    CHECK(updated.confidence < 0.5f);
+    CHECK_NEAR(
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1100.0f, 0.001f);
 }
