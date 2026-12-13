@@ -35,18 +35,19 @@ A valid `logging_level` takes precedence over `telemetry_logging` and `shift_log
 
 Multi-upshifts require valid gearbox and differential ratios so EcoDrive can calculate the landing RPM. They are considered only at 75% throttle or higher while speed is increasing. The destination is limited by both the truck's detected forward-gear count and `multi_upshift_max_gear`. Without usable ratio data, EcoDrive falls back to one-gear-at-a-time shifting. Each input pulse is paced across a separate game frame; intermediate gear changes are tracked until the requested destination is reached.
 
-## Neutral coasting and restoration
+## In-gear coasting and neutral recovery
 
 | Key | Default | Clamped range | Current behavior |
-| --- | ---: | ---: | --- |
-| `neutral_coasting_enabled` | `true` | Boolean | Enables automatic neutral coasting. |
-| `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before coasting. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
-| `restore_throttle` | 0.10 | 0.01–1.00 | Driver-throttle threshold used to request restoration from neutral. |
-| `restore_wait_updates` | 2 | 1–100 nominal updates | Delay before the restoration gear-up burst starts. The value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
+| --- | ---: | --- | --- |
+| `in_gear_coasting_enabled` | `true` | Boolean | Enables controlled in-gear coast downshifts. Existing configs using the legacy `neutral_coasting_enabled` key remain supported as an alias when the new key is absent. |
+| `coast_downshift_gears` | 2 | 1–3 | Maximum number of gears to lower during a coasting transition. The controller may choose fewer steps when the predicted landing RPM would be too high. |
+| `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before the coasting transition. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
+| `restore_throttle` | 0.10 | 0.01–1.00 | Driver-throttle threshold retained for recovery from an externally selected neutral. |
+| `restore_wait_updates` | 2 | 1–100 nominal updates | Delay between sequential coasting downshifts and between gear restoration steps. The value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
 
-Coasting is also gated by speed, brake activity, manual driver input, the post-shift grace period, and the estimated uphill grade. The controller restores a gear when the driver requests power, cruise recovery requires it, or speed falls to the low-speed safety threshold.
+In-gear coasting never sends the neutral input. It is suppressed during cruise control, driver throttle, braking, the post-shift grace period, and sufficiently steep uphill grades. Each downshift is sent separately and the next step waits until telemetry confirms the previous gear change. A candidate is rejected when its calculated (or conservative fallback-estimated) landing RPM would exceed the engine RPM limit minus a 200 RPM safety margin. If no safe lower gear is available, no coasting shift is attempted.
 
-When exact gearbox and differential ratios are available, restoration estimates engine RPM at the current speed and chooses a suitable gear. Without usable ratios, it falls back to a speed-based estimate.
+The separate neutral-recovery helper remains for a neutral state entered outside the normal coasting strategy. Exact-ratio recovery selects a gear using the current road speed; otherwise it uses the existing speed-based estimate.
 
 ## Hill climbing and load
 
