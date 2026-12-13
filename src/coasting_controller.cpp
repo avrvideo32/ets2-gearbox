@@ -506,7 +506,7 @@ void CoastingController::on_shift_confirmed(
 {
     if (purpose == ShiftPurpose::neutralize)
     {
-        input.cancel_burst();
+        input.cancel_gear_command();
         input.set_clutch_hold(false);
     }
     else if (purpose == ShiftPurpose::coast_downshift &&
@@ -554,7 +554,7 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
     restore_wait_updates_ = 0;
     post_neutral_recovery_ = false;
     remembered_cruise_speed_ = 0.0f;
-    input.cancel_burst();
+    input.cancel_gear_command();
     input.set_clutch_hold(false);
 
     if (confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
