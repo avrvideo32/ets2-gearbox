@@ -32,6 +32,8 @@ namespace ecodrive
         void cancel_gear_command();
         void cancel_pending_commands();
         void notify_cruise_active();
+        void shutdown();
+        bool is_inactive() const;
 
         void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);
@@ -76,6 +78,10 @@ namespace ecodrive
 
         std::atomic<bool> clutch_hold_{false};
         bool clutch_applied_ = false;
+
+        std::atomic<bool> active_state_known_{false};
+        std::atomic<bool> active_{false};
+        std::atomic<bool> shutdown_{false};
 
         // Cruise resume is intentionally delayed until the callback after the
         // gear-1 restoration pulse. This prevents the resume action from
