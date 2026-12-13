@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 #include <windows.h>
 
 namespace ecodrive
@@ -1061,17 +1062,49 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
         return;
     }
 
-    std::ifstream input(learning_file_path_);
-    if (!input.is_open())
+    bool invalid_file_found = false;
+    const auto try_load = [this, &invalid_file_found](
+        const std::string& path, bool legacy) -> bool
     {
-        log("EcoDrive: no saved adaptive learning for this truck; starting fresh.");
+        if (path.empty())
+            return false;
+
+        std::ifstream input(path);
+        if (!input.is_open())
+            return false;
+
+        if (adaptive_learner_.load_from_stream(input))
+        {
+            log(legacy
+                ? "EcoDrive: loaded legacy adaptive learning data; it will be migrated to the plugin directory."
+                : "EcoDrive: loaded saved adaptive learning for this truck.");
+            return true;
+        }
+
+        invalid_file_found = true;
+        adaptive_learner_.reset();
+        return false;
+    };
+
+    if (try_load(learning_file_path_, false))
         return;
+
+    // Earlier versions wrote with a truncated FNV offset beside the plugin
+    // DLL, or beside the game executable when the DLL name was not found.
+    // Read those locations as a fallback, but always save to the new stable
+    // module-relative path.
+    for (const std::string& legacy_path : legacy_learning_paths_for_id(truck_id))
+    {
+        if (legacy_path == learning_file_path_)
+            continue;
+        if (try_load(legacy_path, true))
+            return;
     }
 
-    if (adaptive_learner_.load_from_stream(input))
-        log("EcoDrive: loaded saved adaptive learning for this truck.");
-    else
+    if (invalid_file_found)
         log("EcoDrive: saved adaptive learning data was invalid; starting fresh.");
+    else
+        log("EcoDrive: no saved adaptive learning for this truck; starting fresh.");
 }
 
 void Telemetry::save_learning_for_current_truck()
