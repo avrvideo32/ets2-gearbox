@@ -51,6 +51,7 @@ private:
     void handle_configuration(const scs_telemetry_configuration_t* config);
 
     void on_frame_end();
+    void reset_runtime_state();
 
     bool cruise_active() const;
     bool driver_wants_drive() const;
@@ -88,7 +89,7 @@ private:
     std::string file_log_path_;
     unsigned file_log_flush_counter_ = 0;
 
-    bool initialized_ = false;
+    std::atomic<bool> initialized_{false};
 
     mutable std::mutex state_mutex_;
 
