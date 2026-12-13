@@ -70,18 +70,21 @@ void TripTracker::on_shift_confirmed(
     int previous_gear,
     int current_gear)
 {
-    ++metrics_.total_shifts;
+    const unsigned gear_steps = static_cast<unsigned>(
+        std::max(1, std::abs(current_gear - previous_gear)));
+
+    metrics_.total_shifts += gear_steps;
 
     if (purpose == ShiftPurpose::automatic)
     {
         if (current_gear > previous_gear)
-            ++metrics_.automatic_upshifts;
+            metrics_.automatic_upshifts += gear_steps;
         else
-            ++metrics_.automatic_downshifts;
+            metrics_.automatic_downshifts += gear_steps;
     }
     else if (purpose == ShiftPurpose::cruise_economy)
     {
-        ++metrics_.cruise_economy_shifts;
+        metrics_.cruise_economy_shifts += gear_steps;
     }
     else if (purpose == ShiftPurpose::neutralize)
     {
@@ -89,12 +92,13 @@ void TripTracker::on_shift_confirmed(
     }
     else if (purpose == ShiftPurpose::restore)
     {
-        ++metrics_.restore_shifts;
+        metrics_.restore_shifts += gear_steps;
     }
-    else if (purpose == ShiftPurpose::load_downshift ||
+    else if (purpose == ShiftPurpose::brake_downshift ||
+             purpose == ShiftPurpose::load_downshift ||
              purpose == ShiftPurpose::retarder_downshift)
     {
-        ++metrics_.automatic_downshifts;
+        metrics_.automatic_downshifts += gear_steps;
     }
 }
 
