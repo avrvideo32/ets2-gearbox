@@ -62,6 +62,27 @@ Cruise sailing starts only while cruise is engaged, both physical and effective 
 
 The optional grade estimate is derived from the Euler pitch in `truck.world.placement`, converted from SCS turn units to radians and then to slope percentage with `tan(pitch) * 100`. EcoDrive rejects non-finite or implausible pitch samples, clamps the estimate to +/-25%, and applies a 90/10 low-pass filter. The old local-acceleration proxy is not used. Grade-based shift bias remains disabled by default (`grade_detection_enabled=false`) until flat-road acceleration/braking and steady uphill/downhill runs have been compared in-game across representative trucks; vehicle pitch can still reflect suspension movement and other vehicle-attitude changes.
 
+## Persistent truck knowledge and progressive learning
+
+EcoDrive currently stores adaptive shift buckets in a separate file for each exact truck/transmission key. The key includes truck identity, forward-gear count, differential ratio, and the reported forward ratios. These files are loaded when a valid truck configuration callback arrives and saved approximately once per minute, on a truck/configuration switch, and at shutdown. This is an exact-match cache, not yet a searchable truck catalogue: it does not retain a structured copy of the truck configuration, it cannot select a similar profile, and calibrated wheel radius currently remains runtime-only.
+
+The planned truck knowledge base should be a versioned local catalogue (the user-facing concept is a "truck card") with two related record types:
+
+- **Truck/transmission card:** stable identity (SCS truck ID, falling back to brand/model), forward-gear count, exact reported gear ratios, differential ratio, RPM limit, calibrated wheel radius plus sample/confidence count, profile schema version, last-used time, valid driving time, and adaptive shift statistics. SCS-reported ratios and limits remain authoritative; observed values must never overwrite them.
+- **Job/load history:** associated with a truck/transmission card and a coarse cargo-mass band. Keep load-sensitive outcomes separate from the base gearbox calibration. At a new job, prefer the exact truck card and cargo band; if absent, use a conservative nearby load band as a low-confidence starting point. Do not mix unrelated cargo histories into the base gearbox profile.
+
+### Training and promotion policy
+
+A genuinely new truck/transmission configuration should enter a provisional learning stage of about three minutes of **valid moving/engaged driving**, not three minutes of wall-clock time. Exclude menus/pauses, standstill, neutral sailing, stale telemetry, braking, gear-change transitions, invalid RPM/speed, and other samples that cannot describe steady powertrain behaviour. Continue collecting observations during this period, but keep the controller on conservative defaults until the minimum training duration and minimum sample counts are met. Time alone must not promote a profile if the observations are poor or too sparse.
+
+An exact existing card should load immediately and should not repeat the full warm-up. A similar card may provide a prior, but it must be marked lower confidence and should receive a short verification period before its learned recommendations are trusted. Similarity must be based on stable identity and validated transmission geometry (gear count, ratio pattern and differential ratio); do not borrow a profile merely because two trucks have the same number of gears. Use exact gear-ratio matches first. If ratios differ materially, only reuse generic engine/truck priors, not gear-specific shift outcomes.
+
+After promotion, update the card incrementally from accepted observations and atomically save the catalogue about once per minute, plus on job start/end, truck/configuration change, and shutdown. Retain the last valid file if serialization or replacement fails. Track sample counts and confidence so one unusual trip cannot rapidly overwrite years of accumulated knowledge. A profile should be easy to inspect, reset, export and back up.
+
+### Job-start lookup
+
+A job callback should trigger a lookup against the current truck card and the cargo-mass band, not reset gearbox knowledge. Job-specific data may bias takeoff/load decisions only when there are enough samples for that load band. The base transmission calibration remains shared across jobs. A new job with no matching history starts with conservative load defaults while adding observations to its own band.
+
 ## State and timing considerations
 
 - Channel values such as RPM, speed, throttle, brake, clutch, gear, cruise and fuel are atomic.
