@@ -1113,7 +1113,6 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK(shift_in_progress);
     CHECK_EQ(requested_gear, 1);
     CHECK_EQ(purpose, ShiftPurpose::restore);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
 
     // Clutch engagement is emitted before the first gear-up input pulse.
     CHECK_EQ(
@@ -1161,7 +1160,6 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
         CHECK(shift_in_progress);
         CHECK_EQ(requested_gear, next_gear);
         CHECK_EQ(purpose, ShiftPurpose::restore);
-        CHECK_EQ(input.pending_gear_up_burst(), 0u);
         CHECK(input.is_clutch_held());
 
         // Exactly one gear-up press and release for each acknowledged step.
@@ -1280,7 +1278,6 @@ TEST_CASE(coasting_recovery_defers_when_no_ratio_backed_gear_is_safe)
 
     CHECK(!coasting.is_restore_in_progress());
     CHECK_EQ(coasting.restore_target_gear(), 0);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
 }
 
 TEST_CASE(config_new_coasting_key_overrides_the_legacy_alias)
@@ -1439,7 +1436,7 @@ TEST_CASE(coasting_sends_one_downshift_and_waits_for_gear_confirmation)
 }
 
 // -----------------------------------------------------------------------------
-// SCS input command queue and per-frame multi-step burst delivery.
+// SCS input command queue and single-step priority recovery delivery.
 // -----------------------------------------------------------------------------
 
 TEST_CASE(input_device_logs_semantic_gearup_press_and_release)
@@ -1452,7 +1449,7 @@ TEST_CASE(input_device_logs_semantic_gearup_press_and_release)
         messages.emplace_back(message);
     });
 
-    input.request_gear_up_burst(1);
+    CHECK(input.request_command(InputDevice::Command::gear_up));
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -1490,98 +1487,6 @@ TEST_CASE(input_device_releases_each_single_command)
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
-    CHECK_EQ(event.value_bool.value, 0);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-}
-
-TEST_CASE(input_device_sends_one_full_frame_press_per_burst_step)
-{
-    InputDevice input;
-    scs_input_event_t event{};
-    input.request_gear_up_burst(3);
-
-    CHECK_EQ(input.pending_gear_up_burst(), 3u);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(input.pending_gear_up_burst(), 2u);
-
-    // Further polling in this frame must not release the press.
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-
-    // Next frame: release the first press, then send the next press.
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(input.pending_gear_up_burst(), 1u);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-
-    // Repeat for the third step.
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-
-    // Final release occurs on the following frame.
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-}
-
-TEST_CASE(input_device_delivers_downshift_bursts_and_replaces_opposite_bursts)
-{
-    InputDevice input;
-    scs_input_event_t event{};
-
-    input.request_gear_up_burst(2);
-    input.request_gear_down_burst(2);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
-
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK_EQ(event.value_bool.value, 1);
-}
-
-TEST_CASE(input_device_cancel_burst_clears_pending_steps_after_releasing_current_press)
-{
-    InputDevice input;
-    scs_input_event_t event{};
-    input.request_gear_up_burst(3);
-
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(input.pending_gear_up_burst(), 2u);
-
-    input.cancel_burst();
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
-
-    // The currently active pulse is released at the start of the next frame.
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
@@ -1844,7 +1749,6 @@ TEST_CASE(shifter_falls_back_to_single_upshift_without_exact_ratios)
 
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 4);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
 }
 
 TEST_CASE(shifter_respects_multi_upshift_destination_gear_limit)
@@ -1864,7 +1768,6 @@ TEST_CASE(shifter_respects_multi_upshift_destination_gear_limit)
 
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 4);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
 }
 
 TEST_CASE(shifter_multi_step_upshift_queues_next_pulse_only_after_gear_ack)
@@ -1880,7 +1783,7 @@ TEST_CASE(shifter_multi_step_upshift_queues_next_pulse_only_after_gear_ack)
     shifter.set_shift_in_progress(true);
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::automatic);
-    shifter.set_shift_burst_active(true, 3);
+    shifter.set_multi_shift_active(true, 3);
     CHECK(input.request_command(InputDevice::Command::gear_up));
 
     // The first one-step command is consumed and released.
@@ -2043,7 +1946,7 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     shifter.set_shift_in_progress(true);
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::automatic);
-    shifter.set_shift_burst_active(true, 3);
+    shifter.set_multi_shift_active(true, 3);
     CHECK(input.request_command(InputDevice::Command::gear_up));
 
     for (int i = 0; i < 40; ++i)
@@ -2104,7 +2007,6 @@ TEST_CASE(shifter_coast_downshift_timeout_aborts_coasting_without_retry)
     CHECK(!shifter.is_shift_in_progress());
     CHECK(!coasting.is_in_gear_coasting());
     CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(input.pending_gear_up_burst(), 0u);
 }
 
 TEST_CASE(shifter_restore_timeout_allows_slow_neutral_engagement)
@@ -2167,7 +2069,7 @@ TEST_CASE(shifter_manual_override_cancels_multi_step_and_remembers_actual_gear)
     shifter.set_shift_in_progress(true);
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::automatic);
-    shifter.set_shift_burst_active(true, 3);
+    shifter.set_multi_shift_active(true, 3);
     CHECK(input.request_command(InputDevice::Command::gear_up));
 
     shifter.on_gear_update(
