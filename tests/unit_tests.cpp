@@ -6649,6 +6649,12 @@ TEST_CASE(truck_knowledge_preserves_incomplete_ratio_metadata_without_unsafe_reu
         TruckKnowledgeCatalog::compare(incomplete, incomplete),
         TruckKnowledgeMatch::exact);
 
+    TruckKnowledgeDescriptor changed_diff = incomplete;
+    changed_diff.differential_ratio = 3.03f;
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(incomplete, changed_diff),
+        TruckKnowledgeMatch::none);
+
     TruckKnowledgeDescriptor different_missing_pattern = incomplete;
     different_missing_pattern.forward_ratios = {3.0f, 2.0f};
     CHECK_EQ(
