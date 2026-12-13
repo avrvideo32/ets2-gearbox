@@ -609,6 +609,7 @@ void Telemetry::on_frame_end()
     {
         if (engine_was_running)
         {
+            input_device_.cancel_pending_commands();
             coasting_.reset();
             shifter_.reset();
             adaptive_learner_.cancel_observation();
