@@ -840,6 +840,63 @@ TEST_CASE(coasting_exact_ratio_recovery_selects_a_safe_landing_rpm)
     CHECK(landing_rpm <= 1700.0f);
 }
 
+TEST_CASE(coasting_keeps_manual_neutral_without_a_drive_request)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+
+    CHECK(!coasting.should_restore_from_neutral(
+        0, 0.0f, false, false, config));
+
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, false, false, false,
+        1, 6, config, quiet_log, standard_powertrain());
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 0);
+    CHECK(!input.is_clutch_held());
+}
+
+TEST_CASE(coasting_recovers_external_neutral_on_rolling_driver_throttle)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_remembered_gear(6);
+
+    CHECK(coasting.should_restore_from_neutral(
+        0, 0.25f, false, false, config));
+
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.25f, false, true, false,
+        1, 6, config, quiet_log, context);
+
+    CHECK(coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 6);
+    CHECK(input.is_clutch_held());
+}
+
+TEST_CASE(coasting_recovers_external_neutral_on_rolling_active_cruise)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.should_restore_from_neutral(
+        0, 0.0f, true, true, config));
+
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    CHECK(coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 6);
+    CHECK(input.is_clutch_held());
+}
+
 TEST_CASE(coasting_cruise_recovery_uses_speed_matched_gear_when_moving)
 {
     Config config;
