@@ -132,6 +132,29 @@ public:
         float& shift_wait_updates,
         float elapsed_updates = 1.0f);
 
+    // A restore shift timeout is not a driver override. Keep the saved
+    // cruise/recovery state and clutch hold, then retry only after a bounded
+    // delay and a fresh effective-clutch readback.
+    void on_restore_step_timeout(
+        InputDevice& input,
+        int actual_gear,
+        int requested_gear,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
+    // A gear readback arriving after the command timed out may still be its
+    // delayed acknowledgement. Accept only the exact pending restore gear.
+    bool accept_late_restore_step_acknowledgement(
+        int confirmed_gear,
+        int effective_max_gear,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
+    bool is_restore_retry_exhausted() const
+    {
+        return restore_retry_exhausted_;
+    }
+
     void on_shift_confirmed(
         InputDevice& input,
         ShiftPurpose purpose,
@@ -209,6 +232,11 @@ private:
     bool restore_in_progress_ = false;
     bool post_neutral_recovery_ = false;
     bool restore_clutch_wait_logged_ = false;
+    bool restore_retry_exhausted_ = false;
+
+    unsigned restore_failure_count_ = 0;
+    int restore_pending_gear_ = 0;
+    float restore_retry_delay_updates_ = 0.0f;
 
     float effective_clutch_readback_ = 0.0f;
     std::uint64_t clutch_sample_sequence_ = 0;
