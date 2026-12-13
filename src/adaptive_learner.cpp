@@ -88,7 +88,8 @@ void AdaptiveLearner::on_speed_update(
     int current_gear,
     bool logging_enabled,
     const std::function<void(const char*)>& logger,
-    float elapsed_updates)
+    float elapsed_updates,
+    float maximum_rpm)
 {
     if (!learning_observation_pending_)
         return;
@@ -107,17 +108,24 @@ void AdaptiveLearner::on_speed_update(
         if (learning_observation_updates_ >= ADAPTIVE_OBSERVATION_UPDATES)
         {
             finish_observation(
-                new_speed, current_rpm, false, logging_enabled, logger);
+                new_speed, current_rpm, false, logging_enabled, logger,
+                maximum_rpm);
         }
     }
 }
 
-void AdaptiveLearner::finish_observation(float observed_speed, float observed_rpm, bool left_gear_early, bool logging_enabled, const std::function<void(const char*)>& logger)
+void AdaptiveLearner::finish_observation(
+    float observed_speed, float observed_rpm, bool left_gear_early,
+    bool logging_enabled, const std::function<void(const char*)>& logger,
+    float maximum_rpm)
 {
     if (!std::isfinite(observed_speed) ||
         !std::isfinite(observed_rpm) ||
         observed_speed < 0.0f ||
-        observed_rpm < 0.0f)
+        observed_rpm < 0.0f ||
+        !std::isfinite(maximum_rpm) ||
+        maximum_rpm < 500.0f ||
+        observed_rpm > maximum_rpm)
     {
         cancel_observation();
         return;
@@ -146,6 +154,23 @@ void AdaptiveLearner::finish_observation(float observed_speed, float observed_rp
         logger(b);
     }
     cancel_observation();
+}
+
+std::size_t AdaptiveLearner::discard_observations_above_rpm(float maximum_rpm)
+{
+    if (!std::isfinite(maximum_rpm) || maximum_rpm < 500.0f)
+        return 0;
+
+    std::size_t discarded = 0;
+    for (ShiftLearning& learning : shift_learning_)
+    {
+        if (learning.attempts > 0 && learning.average_rpm_after > maximum_rpm)
+        {
+            learning = {};
+            ++discarded;
+        }
+    }
+    return discarded;
 }
 
 float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_delta, float throttle, float base_floor_rpm) const
