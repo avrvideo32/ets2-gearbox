@@ -2,7 +2,7 @@
 
 EcoDrive reads `ecodrive.cfg` from the directory containing `ecodrive.dll`. If the file does not exist, the plugin creates it with the defaults below. Changes are checked periodically and loaded without restarting the game.
 
-Values are clamped when the file is loaded. Unknown keys and malformed values are currently ignored without a useful line-specific warning, so check spelling and numeric formats carefully.
+Values are clamped when the file is loaded. Unknown keys and malformed values are ignored, with line-numbered warnings written to the SCS log. File changes are applied live; enabling logging after starting with logging disabled also opens the file logger.
 
 ## Logging
 
@@ -40,9 +40,9 @@ Multi-upshifts require valid gearbox and differential ratios so EcoDrive can cal
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
 | `neutral_coasting_enabled` | `true` | Boolean | Enables automatic neutral coasting. |
-| `coast_zero_throttle_delay_updates` | 60 | 5–300 updates | Number of consecutive telemetry updates with effectively zero throttle required before coasting can begin. This is update-based, not a fixed duration in seconds. |
+| `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before coasting. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time.
 | `restore_throttle` | 0.10 | 0.01–1.00 | Driver-throttle threshold used to request restoration from neutral. |
-| `restore_wait_updates` | 2 | 1–100 updates | Delay before the restoration gear-up burst starts. |
+| `restore_wait_updates` | 2 | 1–100 nominal updates | Delay before the restoration gear-up burst starts. The value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time.
 
 Coasting is also gated by speed, brake activity, manual driver input, the post-shift grace period, and the estimated uphill grade. The controller restores a gear when the driver requests power, cruise recovery requires it, or speed falls to the low-speed safety threshold.
 
@@ -68,7 +68,7 @@ Cargo adaptation currently uses simple mass bands rather than a continuous engin
 | `cruise_economy_min_rpm` | 1050 | 600–2200 RPM | Base cruise-economy RPM floor. The adaptive learner further constrains its result to 950–1200 RPM. |
 | `adaptive_learning_enabled` | `true` | Boolean | Enables recording outcomes for cruise-economy upshifts and adjusting the RPM floor using those observations. |
 
-The learner groups observations by source/target gear, throttle band, and speed trend. It uses observed speed loss and the success ratio to adjust the next cruise-economy RPM floor. Its table is held in memory and is lost when the plugin is unloaded or the game process exits.
+The learner groups observations by source/target gear, throttle band, and speed trend. It uses observed speed loss and the success ratio to adjust the next cruise-economy RPM floor. The table is saved in a versioned file beside the DLL, with a separate file for each truck and transmission-ratio configuration. It is loaded when that truck configuration is detected and saved periodically and during plugin shutdown. You can reset a truck's learning by deleting its corresponding `ecodrive-learning-*.dat` file (the filenames are hashed, so remove all such files to reset all learning).
 
 ## Braking, grade and speed limit
 
@@ -87,4 +87,5 @@ Brake and retarder downshifts use exact gearbox ratios when available to choose 
 - Boolean values accept `true/false`, `1/0`, `yes/no`, and `on/off` (case-insensitive).
 - RPM values are revolutions per minute; throttle and brake values are normalized from 0 to 1.
 - Speeds used internally are metres per second; cargo mass is kilograms; grade is a percentage.
-- Update-count settings are tied to callback/update frequency and are not guaranteed to represent the same number of seconds at different frame rates.
+- Timer settings ending in `_updates` are retained for backward compatibility. Their thresholds are treated as nominal 60 Hz updates and scaled using a monotonic elapsed-time measurement, so their duration is broadly consistent across frame rates. Large pauses are capped so timers do not all expire when the game resumes.
+- Required RPM, speed, throttle, brake and gear telemetry is requested every frame. Automatic control pauses and cancels queued commands if any required channel is missing or stale for more than two seconds.
