@@ -276,9 +276,10 @@ public:
         std::size_t index, float cargo_mass_kg,
         float speed_loss, std::uint64_t observations)
     {
-        if (index >= cards_.size() || !std::isfinite(speed_loss) ||
-            speed_loss < 0.0f || speed_loss > 200.0f ||
-            observations == 0)
+        if (index >= cards_.size() || !std::isfinite(cargo_mass_kg) ||
+            cargo_mass_kg < 0.0f || cargo_mass_kg > 1000000.0f ||
+            !std::isfinite(speed_loss) || speed_loss < 0.0f ||
+            speed_loss > 200.0f || observations == 0)
             return false;
         TruckJobKnowledge& job =
             cards_[index].load_history[load_band(cargo_mass_kg)];
