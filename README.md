@@ -15,11 +15,11 @@ EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro
 - **Retarder/engine-brake downshifts** when the retarder or motor brake is active, with a higher target landing RPM for engine braking.
 - **Cruise-economy upshifts** that try to keep engine speed in an economy band while maintaining speed. Failed gears are temporarily blocked until the cruise target changes or the retry timer expires.
 - **Multi-gear upshifts** during strong acceleration when exact transmission ratios indicate that the landing RPM will remain safe. The SCS input API exposes gear-up/gear-down actions rather than a direct gear-number setter, so this is a rapid, paced sequence through the intermediate gears—not an instantaneous jump. Intermediate changes are tracked as one requested shift.
-- **Adaptive shift observations** that record the speed and RPM outcome of cruise-economy upshifts. Learning data is currently kept in memory for the lifetime of the plugin; it is not saved between game launches.
+- **Adaptive shift observations** that record the speed and RPM outcome of cruise-economy upshifts. Learning data is saved separately for each truck and transmission configuration, and restored on the next launch.
 - **Neutral coasting** after the throttle has been released for a configurable number of telemetry updates. Coasting is suppressed while braking, during the post-shift grace period, and on sufficiently steep uphill grades.
 - **Coasting recovery** that selects a re-engagement gear using transmission ratios when available, with a speed-based fallback. Cruise recovery stages through the takeoff gear and then requests cruise resume.
 - **Powertrain awareness** using detected forward-gear count, gearbox ratios, differential ratio, a calibrated wheel-radius estimate, cargo mass, and a filtered grade estimate.
-- **Efficiency summaries** containing distance, drive/coast time, shift counts, average RPM, and estimated fuel consumption.
+- **Job and session efficiency summaries** containing distance, drive/coast time, shift counts, average RPM, and estimated fuel consumption. Job totals reset when a new job configuration arrives; session totals remain cumulative until the plugin unloads.
 
 Multi-gear upshifts require valid gearbox and differential ratios, at least 75% throttle, and increasing speed. `multi_upshift_max_gear` is the maximum destination gear (default 5). Trucks without usable ratios fall back to one-gear-at-a-time shifting.
 
@@ -97,7 +97,7 @@ cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-The test suite covers configuration parsing and clamping, powertrain RPM calculations, wheel-radius calibration, adaptive-learning observations, trip/fuel statistics, coasting safety gates, recovery gear selection, SCS input press/release scheduling, automatic shift decisions, burst progression, manual overrides, and shift timeouts.
+The test suite covers configuration parsing and clamping, powertrain RPM calculations, wheel-radius calibration, adaptive-learning observations and persistence, job/session statistics, trip/fuel metrics, coasting safety gates, recovery gear selection, SCS input press/release scheduling, automatic shift decisions, burst progression, manual overrides, and elapsed-time shift/debounce behavior.
 
 These are component-level tests. They do not replace in-game validation of telemetry channel semantics, actual transmission behavior, or the SCS plugin lifecycle.
 
@@ -121,9 +121,10 @@ For the callback flow and design notes, read **[docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Known limitations
 
-- The adaptive learner is heuristic and in-memory; it does not persist per-truck learning.
-- The periodic efficiency report is cumulative for the plugin session. It is not reset automatically at job completion.
-- Timing thresholds expressed in telemetry updates vary in real time with the game's update rate.
+- The adaptive learner is heuristic; observations are persisted per truck/transmission configuration in `ecodrive-learning-*.dat` files beside the DLL.
+- Session efficiency totals are cumulative for the current plugin session and reset when the game/plugin session ends.
+- Settings whose names end in `_updates` are retained for config compatibility, but timer thresholds are interpreted as 60 Hz-equivalent updates and scaled using measured elapsed time.
+- Automatic shifting pauses if required RPM, speed, throttle, brake, or gear telemetry has not updated for two seconds. Those channels use per-frame delivery to distinguish steady values from missing telemetry.
 - The unit tests simulate SCS input callback flags, but do not load ETS2/ATS or validate real game telemetry. In-game testing is still needed for behavior that depends on SCS callback timing and vehicle-specific transmission data.
 
 ## Contributing
