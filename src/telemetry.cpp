@@ -166,6 +166,7 @@ void Telemetry::reset_runtime_state()
     gear_.store(0, std::memory_order_relaxed);
     cruise_control_.store(0.0f, std::memory_order_relaxed);
     fuel_.store(-1.0f, std::memory_order_relaxed);
+    trip_tracker_.reset_fuel_baseline();
 
     last_rpm_update_ns_.store(0, std::memory_order_relaxed);
     last_speed_update_ns_.store(0, std::memory_order_relaxed);
