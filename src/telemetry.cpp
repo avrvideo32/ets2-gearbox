@@ -1045,6 +1045,21 @@ void Telemetry::on_frame_end()
         adaptive_learner_,
         trip_tracker_,
         logger, elapsed_updates);
+    // Attribute each completed shift observation to the cargo mass that was
+    // active when the observation began, even if a job callback arrived later.
+    for (const AdaptiveLearner::CompletedObservation& observation :
+         adaptive_learner_.take_completed_observations())
+    {
+        if (active_truck_card_index_ !=
+            TruckKnowledgeCatalog::invalid_index())
+        {
+            truck_knowledge_catalog_.record_job(
+                active_truck_card_index_,
+                observation.cargo_mass_kg,
+                observation.speed_loss,
+                1);
+        }
+    }
     previous_gear_ = current_gear;
     coasting_.observe_cruise_state(cruise_active());
     if (cruise_active())
