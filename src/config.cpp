@@ -160,6 +160,8 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "logging_level=shifts\n"
          << "trip_summary_interval_minutes=5\n";
     file.close();
+    if (!file)
+        return false;
     write_log(log, "EcoDrive: created default ecodrive.cfg");
     return true;
 }
@@ -183,25 +185,37 @@ bool Config::check_and_reload_if_modified(scs_log_t log)
 
 bool Config::load(scs_log_t log)
 {
-    set_defaults();
-
     const std::string path = get_config_path();
     if (path.empty())
     {
-        write_log(log, "EcoDrive: could not determine DLL directory; using defaults");
+        write_log(log, "EcoDrive: could not determine DLL directory; keeping current settings");
         return false;
     }
 
-    std::ifstream file(path);
-    if (!file.is_open())
+    return load_from_path(path, log);
+}
+
+bool Config::load_from_path(const std::string& path, scs_log_t log)
+{
+    if (path.empty())
+        return false;
+
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    const bool file_exists =
+        GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr) != 0;
+
+    if (!file_exists)
     {
+        // Do not discard the active configuration unless the default file was
+        // actually created. A failed path or write must leave live settings
+        // untouched.
         if (!write_default_file(path.c_str(), log))
         {
-            write_log(log, "EcoDrive: could not create ecodrive.cfg; using defaults");
+            write_log(log, "EcoDrive: could not create ecodrive.cfg; keeping current settings");
             return false;
         }
 
-        WIN32_FILE_ATTRIBUTE_DATA attr{};
+        set_defaults();
         if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
         {
             last_file_write_time_ =
@@ -211,7 +225,24 @@ bool Config::load(scs_log_t log)
         return true;
     }
 
-    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    if ((attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+    {
+        write_log(log, "EcoDrive: config path is a directory; keeping current settings");
+        return false;
+    }
+
+    std::ifstream file(path);
+    if (!file.is_open())
+    {
+        write_log(log, "EcoDrive: could not open ecodrive.cfg; keeping current settings");
+        return false;
+    }
+
+    // Parsing is transactional: load_from_stream restores the previous
+    // configuration if reading fails partway through the file.
+    if (!load_from_stream(file, log))
+        return false;
+
     if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
     {
         last_file_write_time_ =
@@ -219,7 +250,7 @@ bool Config::load(scs_log_t log)
             static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
     }
 
-    return load_from_stream(file, log);
+    return true;
 }
 
 bool Config::load_from_stream(std::istream& stream, scs_log_t log)
@@ -227,6 +258,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     if (!stream.good() && !stream.eof())
         return false;
 
+    const Config previous = *this;
     set_defaults();
 
     std::string line;
@@ -366,7 +398,11 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     }
 
     if (stream.bad())
+    {
+        *this = previous;
+        write_log(log, "EcoDrive: config read failed before end of file; keeping current settings");
         return false;
+    }
 
     // Preserve existing user configs while preferring the new, explicit key
     // whenever both names are present.

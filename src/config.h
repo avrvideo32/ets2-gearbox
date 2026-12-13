@@ -2,6 +2,7 @@
 #include "scssdk.h"
 #include <cstdint>
 #include <iosfwd>
+#include <string>
 
 namespace ecodrive
 {
@@ -12,6 +13,7 @@ public:
     Config();
 
     bool load(scs_log_t log);
+    bool load_from_path(const std::string& path, scs_log_t log = nullptr);
     bool load_from_stream(std::istream& stream, scs_log_t log = nullptr);
     bool check_and_reload_if_modified(scs_log_t log);
 

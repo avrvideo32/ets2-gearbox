@@ -12,12 +12,15 @@
 #include "scssdk_telemetry.h"
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <cmath>
 #include <functional>
 #include <exception>
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <thread>
 #include <vector>
@@ -148,6 +151,38 @@ scs_result_t poll_input(
     scs_u32_t flags = 0)
 {
     return input.handle_event(&event, flags);
+}
+
+class FailingReadBuffer final : public std::streambuf
+{
+public:
+    FailingReadBuffer(std::string content, std::size_t fail_after)
+        : content_(std::move(content)), fail_after_(fail_after)
+    {
+    }
+
+protected:
+    int_type underflow() override
+    {
+        if (gptr() != nullptr && gptr() < egptr())
+            return traits_type::to_int_type(*gptr());
+
+        if (position_ >= fail_after_)
+            throw std::runtime_error("simulated partial config-file read");
+
+        if (position_ >= content_.size())
+            return traits_type::eof();
+
+        current_ = content_[position_++];
+        setg(&current_, &current_, &current_ + 1);
+        return traits_type::to_int_type(current_);
+    }
+
+private:
+    std::string content_;
+    std::size_t fail_after_ = 0;
+    std::size_t position_ = 0;
+    char current_ = 0;
 }
 }
 
@@ -1292,6 +1327,132 @@ TEST_CASE(telemetry_registration_requires_unregister_functions_for_rollback_safe
 }
 
 
+
+TEST_CASE(config_load_from_stream_rolls_back_after_a_partial_read_failure)
+{
+    Config config;
+    config.upshift_rpm = 1880.0f;
+    config.downshift_rpm = 760.0f;
+    config.takeoff_gear = 4;
+    config.load_adaptive_shifting_enabled = false;
+    config.shift_logging = false;
+
+    const std::string first_line = "upshift_rpm=1750\\n";
+    FailingReadBuffer buffer(
+        first_line + "min_upshift_throttle=0.8\\n",
+        first_line.size() + 5);
+    std::istream broken_stream(&buffer);
+
+    CHECK(!config.load_from_stream(broken_stream, quiet_log));
+    CHECK(broken_stream.bad());
+    CHECK_NEAR(config.upshift_rpm, 1880.0f, 0.001f);
+    CHECK_NEAR(config.downshift_rpm, 760.0f, 0.001f);
+    CHECK_EQ(config.takeoff_gear, 4);
+    CHECK(!config.load_adaptive_shifting_enabled);
+    CHECK(!config.shift_logging);
+}
+
+TEST_CASE(config_repeated_stream_loads_reset_omitted_values_to_defaults)
+{
+    Config config;
+    std::stringstream first(
+        "upshift_rpm=1750\\n"
+        "takeoff_gear=4\\n"
+        "load_adaptive_shifting_enabled=false\\n");
+    CHECK(config.load_from_stream(first, quiet_log));
+    CHECK_NEAR(config.upshift_rpm, 1750.0f, 0.001f);
+    CHECK_EQ(config.takeoff_gear, 4);
+    CHECK(!config.load_adaptive_shifting_enabled);
+
+    std::stringstream second("shift_logging=false\\n");
+    CHECK(config.load_from_stream(second, quiet_log));
+    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
+    CHECK_EQ(config.takeoff_gear, 1);
+    CHECK(config.load_adaptive_shifting_enabled);
+    CHECK(!config.shift_logging);
+}
+
+TEST_CASE(config_load_from_path_creates_missing_file_with_defaults)
+{
+    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() /
+        ("ecodrive_config_missing_" + std::to_string(unique));
+    const std::filesystem::path path = directory / "ecodrive.cfg";
+    std::filesystem::create_directories(directory);
+
+    Config config;
+    config.upshift_rpm = 1900.0f;
+    config.takeoff_gear = 5;
+    CHECK(config.load_from_path(path.string(), quiet_log));
+    CHECK(std::filesystem::exists(path));
+    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
+    CHECK_EQ(config.takeoff_gear, 1);
+
+    std::ifstream generated(path);
+    const std::string contents(
+        (std::istreambuf_iterator<char>(generated)),
+        std::istreambuf_iterator<char>());
+    CHECK(contents.find("takeoff_gear=1") != std::string::npos);
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE(config_failed_path_load_preserves_existing_runtime_settings)
+{
+    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() /
+        ("ecodrive_config_unwritable_" + std::to_string(unique));
+    const std::filesystem::path path = root / "missing-parent" / "ecodrive.cfg";
+    std::filesystem::remove_all(root);
+
+    Config config;
+    config.upshift_rpm = 1880.0f;
+    config.downshift_rpm = 760.0f;
+    config.takeoff_gear = 4;
+    config.shift_logging = false;
+
+    CHECK(!config.load_from_path(path.string(), quiet_log));
+    CHECK_NEAR(config.upshift_rpm, 1880.0f, 0.001f);
+    CHECK_NEAR(config.downshift_rpm, 760.0f, 0.001f);
+    CHECK_EQ(config.takeoff_gear, 4);
+    CHECK(!config.shift_logging);
+}
+
+TEST_CASE(config_path_reload_applies_new_values_and_resets_omitted_settings)
+{
+    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() /
+        ("ecodrive_config_reload_" + std::to_string(unique));
+    const std::filesystem::path path = directory / "ecodrive.cfg";
+    std::filesystem::create_directories(directory);
+
+    {
+        std::ofstream first(path);
+        first << "upshift_rpm=1750\\n"
+              << "takeoff_gear=4\\n"
+              << "load_adaptive_shifting_enabled=false\\n";
+    }
+
+    Config config;
+    CHECK(config.load_from_path(path.string(), quiet_log));
+    CHECK_NEAR(config.upshift_rpm, 1750.0f, 0.001f);
+    CHECK_EQ(config.takeoff_gear, 4);
+    CHECK(!config.load_adaptive_shifting_enabled);
+
+    {
+        std::ofstream second(path, std::ios::trunc);
+        second << "shift_logging=false\\n";
+    }
+
+    CHECK(config.load_from_path(path.string(), quiet_log));
+    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
+    CHECK_EQ(config.takeoff_gear, 1);
+    CHECK(config.load_adaptive_shifting_enabled);
+    CHECK(!config.shift_logging);
+    std::filesystem::remove_all(directory);
+}
 
 TEST_CASE(config_defaults_match_the_documented_baseline)
 {
