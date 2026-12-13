@@ -377,7 +377,6 @@ bool CoastingController::should_start_cruise_sailing(
     const Config& config, const PowertrainContext& context) const
 {
     constexpr float MIN_SAILING_SPEED_MPS = 8.0f;
-    constexpr float START_OVERSPEED_MPS = 0.75f;
 
     if (!config.cruise_sailing_enabled || shift_in_progress ||
         in_gear_coasting_ || cruise_sailing_pending_ || cruise_sailing_active_ ||
@@ -390,8 +389,13 @@ bool CoastingController::should_start_cruise_sailing(
         return false;
 
     const float speed = std::fabs(current_speed);
+    const float overspeed = speed - cruise_target_speed;
+    // Enter only in a window separated from both restore exits by 0.5 m/s.
+    // Outside this window, remain in gear rather than immediately selecting
+    // neutral only to request restoration on the next telemetry frame.
     if (current_gear <= 1 || speed < MIN_SAILING_SPEED_MPS ||
-        speed < cruise_target_speed + START_OVERSPEED_MPS)
+        overspeed < CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS ||
+        overspeed > CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS)
         return false;
 
     if (drive_grace_updates > 0.0f || brake_active ||
@@ -413,8 +417,15 @@ bool CoastingController::start_cruise_sailing(
         !std::isfinite(current_speed) || !std::isfinite(current_rpm) ||
         !std::isfinite(cruise_target_speed) || std::fabs(current_speed) < 8.0f ||
         cruise_target_speed <= 0.1f || cruise_sailing_pending_ ||
-        cruise_sailing_active_ || restore_in_progress_ ||
-        !input.request_command(InputDevice::Command::neutral))
+        cruise_sailing_active_ || restore_in_progress_)
+        return false;
+
+    const float entry_overspeed = std::fabs(current_speed) - cruise_target_speed;
+    if (entry_overspeed < CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS ||
+        entry_overspeed > CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS)
+        return false;
+
+    if (!input.request_command(InputDevice::Command::neutral))
         return false;
 
     remembered_gear_ = current_gear;
@@ -520,7 +531,7 @@ void CoastingController::observe_effective_clutch(
     clutch_sample_sequence_ = sample_sequence;
 }
 
-void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore, bool resume_cruise_on_forced_restore)
+void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore, bool resume_cruise_on_forced_restore, const char* restore_reason)
 {
     if (shift_in_progress || restore_in_progress_ || current_gear != 0)
         return;
@@ -603,8 +614,23 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
 
     if (config.shift_logging && logger)
     {
-        char b[280];
-        std::snprintf(b, sizeof(b), "EcoDrive: neutral -> FAST restoring gear %d (remembered %d, speed %.2f m/s%s%s)", restore_target_gear_, remembered, abs_speed, cruise_restore_needed ? ", cruise speed threshold reached" : "", force_restore ? ", forced safety restore" : "");
+        const char* reason = restore_reason;
+        if (!reason || !reason[0])
+        {
+            if (force_restore)
+                reason = "forced safety restore";
+            else if (cruise_restore_needed)
+                reason = "saved cruise speed threshold";
+            else if (driver_restore_needed || standstill_takeoff_request)
+                reason = "driver/cruise drive request";
+            else
+                reason = "low-speed safety restore";
+        }
+        char b[320];
+        std::snprintf(
+            b, sizeof(b),
+            "EcoDrive: neutral -> FAST restoring gear %d (remembered %d, speed %.2f m/s) | reason: %s",
+            restore_target_gear_, remembered, abs_speed, reason);
         logger(b);
     }
 }
