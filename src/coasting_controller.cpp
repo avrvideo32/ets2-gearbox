@@ -528,6 +528,11 @@ void CoastingController::on_shift_confirmed(
                 logger("EcoDrive: gear restoration complete.");
             }
         }
+        else
+        {
+            // The next one-step command must wait for this gear acknowledgement.
+            restore_wait_updates_ = 0.0f;
+        }
     }
 }
 
