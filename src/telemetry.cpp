@@ -102,7 +102,8 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 {
     if (initialized_)
         return SCS_RESULT_already_registered;
-    if (!params.register_for_channel || !params.register_for_event)
+    if (!params.register_for_channel || !params.unregister_from_channel ||
+        !params.register_for_event || !params.unregister_from_event)
         return SCS_RESULT_invalid_parameter;
 
     log_ = params.common.log;
@@ -113,43 +114,59 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     open_file_log();
     input_device_.set_logger([this](const char* message) { this->log(message); });
 
-    struct ChannelReg
+    // Control-critical telemetry must be available before automatic shifting is
+    // enabled. Optional channels only disable the feature that depends on them.
+    const TelemetryChannelRegistration channels[] =
     {
-        const char* name;
-        scs_value_type_t type;
-        scs_u32_t flags;
-    };
-    const ChannelReg channels[] =
-    {
-        // These channels drive automatic control and freshness checks. Ask
-        // SCS for each-frame callbacks even when a value remains unchanged.
-        { CHANNEL_RPM, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
-        { CHANNEL_SPEED, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
-        { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
-        { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
-        { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
-        { CHANNEL_GEAR, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
-        { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
-        { CHANNEL_CRUISE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
-        { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
-        { CHANNEL_LINEAR_ACCEL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_none },
-        { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none },
-        { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none },
-        { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_none },
-        { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
-        { CHANNEL_AVG_CONSUMPTION, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none }
+        { CHANNEL_RPM, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_SPEED, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_GEAR, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, true },
+
+        { CHANNEL_CRUISE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_LINEAR_ACCEL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_AVG_CONSUMPTION, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false }
     };
 
-    for (const auto& ch : channels)
+    const TelemetryEventRegistration events[] =
     {
-        params.register_for_channel(ch.name, SCS_U32_NIL, ch.type,
-            ch.flags, telemetry_channel_callback, this);
+        { SCS_TELEMETRY_EVENT_configuration, "configuration", false },
+        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true }
+    };
+
+    const scs_result_t registration_result = register_telemetry_callbacks(
+        params.register_for_channel,
+        params.unregister_from_channel,
+        params.register_for_event,
+        params.unregister_from_event,
+        channels,
+        sizeof(channels) / sizeof(channels[0]),
+        events,
+        sizeof(events) / sizeof(events[0]),
+        telemetry_channel_callback,
+        telemetry_frame_end_callback,
+        this,
+        registration_state_,
+        [this](const char* message) { this->log(message); });
+
+    if (registration_result != SCS_RESULT_ok)
+    {
+        log("EcoDrive: telemetry initialization aborted; successfully registered callbacks were rolled back.");
+        input_device_.set_logger({});
+        close_file_log();
+        log_ = nullptr;
+        unregister_from_channel_ = nullptr;
+        unregister_from_event_ = nullptr;
+        return registration_result;
     }
-
-    params.register_for_event(SCS_TELEMETRY_EVENT_configuration,
-        telemetry_configuration_callback, this);
-    params.register_for_event(SCS_TELEMETRY_EVENT_frame_end,
-        telemetry_frame_end_callback, this);
 
     initialized_ = true;
     minimum_gear_ = calculate_dynamic_takeoff_gear();
@@ -159,33 +176,21 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 
 void Telemetry::shutdown()
 {
-    if (!initialized_)
+    if (!initialized_ && registration_state_.empty() && !file_log_.is_open())
         return;
 
-    if (unregister_from_channel_)
-    {
-        const char* const channel_names[] =
-        {
-            CHANNEL_RPM, CHANNEL_SPEED, CHANNEL_THROTTLE, CHANNEL_INPUT_THROTTLE,
-            CHANNEL_INPUT_BRAKE, CHANNEL_GEAR, CHANNEL_CLUTCH, CHANNEL_CRUISE,
-            CHANNEL_FUEL, CHANNEL_LINEAR_ACCEL, CHANNEL_WORLD_PLACEMENT,
-            CHANNEL_MOTOR_BRAKE, CHANNEL_RETARDER_LEVEL, CHANNEL_SPEED_LIMIT,
-            CHANNEL_AVG_CONSUMPTION
-        };
-        for (const char* name : channel_names)
-            unregister_from_channel_(name, SCS_U32_NIL, SCS_VALUE_TYPE_INVALID);
-    }
-
-    if (unregister_from_event_)
-    {
-        unregister_from_event_(SCS_TELEMETRY_EVENT_configuration);
-        unregister_from_event_(SCS_TELEMETRY_EVENT_frame_end);
-    }
+    registration_state_.unregister_all(
+        unregister_from_channel_,
+        unregister_from_event_,
+        [this](const char* message) { this->log(message); });
 
     save_learning_for_current_truck();
     input_device_.cancel_pending_commands();
     input_device_.set_logger({});
     close_file_log();
+    unregister_from_channel_ = nullptr;
+    unregister_from_event_ = nullptr;
+    log_ = nullptr;
     initialized_ = false;
 }
 
