@@ -146,25 +146,6 @@ namespace ecodrive
 
         priority_gear_command_.store(
             static_cast<int>(Command::none), std::memory_order_release);
-        cancel_burst();
-    }
-
-    void InputDevice::request_gear_up_burst(unsigned count)
-    {
-        gear_down_burst_count_.store(0, std::memory_order_release);
-        gear_up_burst_count_.store(count, std::memory_order_release);
-    }
-
-    void InputDevice::request_gear_down_burst(unsigned count)
-    {
-        gear_up_burst_count_.store(0, std::memory_order_release);
-        gear_down_burst_count_.store(count, std::memory_order_release);
-    }
-
-    void InputDevice::cancel_burst()
-    {
-        gear_up_burst_count_.store(0, std::memory_order_release);
-        gear_down_burst_count_.store(0, std::memory_order_release);
     }
 
     void InputDevice::cancel_pending_commands()
@@ -176,13 +157,7 @@ namespace ecodrive
         cruise_resume_pending_.store(false, std::memory_order_release);
         cruise_resume_attempts_left_.store(0, std::memory_order_release);
         cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
-        cancel_burst();
         set_clutch_hold(false);
-    }
-
-    unsigned InputDevice::pending_gear_up_burst() const
-    {
-        return gear_up_burst_count_.load(std::memory_order_acquire);
     }
 
     void InputDevice::set_logger(std::function<void(const char*)> logger)
@@ -305,30 +280,6 @@ namespace ecodrive
             release_input_index_ = input_index;
             release_pending_ = true;
             log_input_event(input_index, true);
-            return SCS_RESULT_ok;
-        }
-
-        unsigned burst_up = gear_up_burst_count_.load(std::memory_order_relaxed);
-        if (burst_up > 0)
-        {
-            gear_up_burst_count_.store(burst_up - 1, std::memory_order_relaxed);
-            event_info->input_index = static_cast<scs_u32_t>(INPUT_GEAR_UP);
-            event_info->value_bool.value = 1;
-            release_input_index_ = INPUT_GEAR_UP;
-            release_pending_ = true;
-            log_input_event(INPUT_GEAR_UP, true);
-            return SCS_RESULT_ok;
-        }
-
-        unsigned burst_down = gear_down_burst_count_.load(std::memory_order_relaxed);
-        if (burst_down > 0)
-        {
-            gear_down_burst_count_.store(burst_down - 1, std::memory_order_relaxed);
-            event_info->input_index = static_cast<scs_u32_t>(INPUT_GEAR_DOWN);
-            event_info->value_bool.value = 1;
-            release_input_index_ = INPUT_GEAR_DOWN;
-            release_pending_ = true;
-            log_input_event(INPUT_GEAR_DOWN, true);
             return SCS_RESULT_ok;
         }
 
