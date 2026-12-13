@@ -213,12 +213,13 @@ void TripTracker::log_report(
 
         std::snprintf(
             line, sizeof(line),
-            "EcoDrive: Shifts: %u total (%u up, %u down, %u cruise-eco, %u coasts) | Avg RPM: %.0f",
+            "EcoDrive: Shifts: %u total (%u up, %u down, %u cruise-eco, %u coasts, %u restore) | Avg RPM: %.0f",
             metrics_.total_shifts,
             metrics_.automatic_upshifts,
             metrics_.automatic_downshifts,
             metrics_.cruise_economy_shifts,
             metrics_.neutral_coasts,
+            metrics_.restore_shifts,
             avg_rpm);
         logger(line);
 
@@ -249,8 +250,9 @@ void TripTracker::log_report(
         char session_line[320];
         std::snprintf(
             session_line, sizeof(session_line),
-            "EcoDrive Session: %.1f km | %.1f%% coasting | %u shifts | %.2f L fuel (%.1f L/100km)",
+            "EcoDrive Session: %.1f km | %.1f%% coasting | %u shifts (%u restore) | %.2f L fuel (%.1f L/100km)",
             session_distance_km, session_coast_pct, session_metrics_.total_shifts,
+            session_metrics_.restore_shifts,
             session_metrics_.fuel_consumed, session_l_per_100km);
         logger(session_line);
     }

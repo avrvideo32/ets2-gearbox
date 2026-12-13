@@ -1877,6 +1877,28 @@ TEST_CASE(trip_tracker_counts_multi_step_shift_purposes)
     CHECK_EQ(metrics.cruise_economy_shifts, 1u);
     CHECK_EQ(metrics.neutral_coasts, 1u);
     CHECK_EQ(metrics.restore_shifts, 1u);
+
+    std::vector<std::string> messages;
+    tracker.log_report("Brand", "Truck", "id", 12,
+        [&](const char* message) { messages.emplace_back(message); });
+
+    const auto job_restore_line = std::find_if(
+        messages.begin(), messages.end(),
+        [](const std::string& message) {
+            return message.find("EcoDrive: Shifts:") != std::string::npos;
+        });
+    CHECK(job_restore_line != messages.end());
+    if (job_restore_line != messages.end())
+        CHECK(job_restore_line->find("1 restore") != std::string::npos);
+
+    const auto session_restore_line = std::find_if(
+        messages.begin(), messages.end(),
+        [](const std::string& message) {
+            return message.find("EcoDrive Session:") != std::string::npos;
+        });
+    CHECK(session_restore_line != messages.end());
+    if (session_restore_line != messages.end())
+        CHECK(session_restore_line->find("(1 restore)") != std::string::npos);
 }
 
 TEST_CASE(trip_tracker_counts_coast_downshifts_as_automatic_downshifts)
