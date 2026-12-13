@@ -41,6 +41,55 @@ constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 constexpr unsigned FILE_LOG_FLUSH_INTERVAL = 1;
 constexpr unsigned TELEMETRY_SNAPSHOT_LOG_INTERVAL = 60;
 constexpr float MAX_SPEED_DELTA_PER_FRAME = 0.5f;
+constexpr float MAX_ELAPSED_TIMER_SECONDS = 0.25f;
+constexpr std::int64_t REQUIRED_TELEMETRY_STALE_NS = 2000000000LL;
+
+std::int64_t monotonic_time_ns()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::string learning_path_for_id(const std::string& id)
+{
+    if (id.empty())
+        return {};
+
+    HMODULE module = GetModuleHandleA("ecodrive.dll");
+    if (!module)
+    {
+        char probe[MAX_PATH]{};
+        if (GetModuleFileNameA(nullptr, probe, MAX_PATH) == 0)
+            return {};
+        module = nullptr;
+        std::string path(probe);
+        const std::size_t slash = path.find_last_of("\\/");
+        if (slash == std::string::npos)
+            return {};
+        path.resize(slash + 1);
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (unsigned char ch : id) { hash ^= ch; hash *= 1099511628211ULL; }
+        char filename[64]{};
+        std::snprintf(filename, sizeof(filename), "ecodrive-learning-%016llx.dat", static_cast<unsigned long long>(hash));
+        return path + filename;
+    }
+
+    char buffer[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameA(module, buffer, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH)
+        return {};
+    std::string path(buffer, length);
+    const std::size_t slash = path.find_last_of("\\/");
+    if (slash == std::string::npos)
+        return {};
+    path.resize(slash + 1);
+
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (unsigned char ch : id) { hash ^= ch; hash *= 1099511628211ULL; }
+    char filename[64]{};
+    std::snprintf(filename, sizeof(filename), "ecodrive-learning-%016llx.dat", static_cast<unsigned long long>(hash));
+    return path + filename;
+}
 }
 
 Telemetry::Telemetry(InputDevice& input_device)
@@ -62,31 +111,39 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 
     config_.load(log_);
     open_file_log();
+    input_device_.set_logger([this](const char* message) { this->log(message); });
 
-    struct ChannelReg { const char* name; scs_value_type_t type; };
+    struct ChannelReg
+    {
+        const char* name;
+        scs_value_type_t type;
+        scs_u32_t flags;
+    };
     const ChannelReg channels[] =
     {
-        { CHANNEL_RPM, SCS_VALUE_TYPE_float },
-        { CHANNEL_SPEED, SCS_VALUE_TYPE_float },
-        { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float },
-        { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float },
-        { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float },
-        { CHANNEL_GEAR, SCS_VALUE_TYPE_s32 },
-        { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float },
-        { CHANNEL_CRUISE, SCS_VALUE_TYPE_float },
-        { CHANNEL_FUEL, SCS_VALUE_TYPE_float },
-        { CHANNEL_LINEAR_ACCEL, SCS_VALUE_TYPE_fvector },
-        { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement },
-        { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool },
-        { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32 },
-        { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float },
-        { CHANNEL_AVG_CONSUMPTION, SCS_VALUE_TYPE_float }
+        // These channels drive automatic control and freshness checks. Ask
+        // SCS for each-frame callbacks even when a value remains unchanged.
+        { CHANNEL_RPM, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_SPEED, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_GEAR, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_CRUISE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_LINEAR_ACCEL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_AVG_CONSUMPTION, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none }
     };
 
     for (const auto& ch : channels)
     {
         params.register_for_channel(ch.name, SCS_U32_NIL, ch.type,
-            SCS_TELEMETRY_CHANNEL_FLAG_none, telemetry_channel_callback, this);
+            ch.flags, telemetry_channel_callback, this);
     }
 
     params.register_for_event(SCS_TELEMETRY_EVENT_configuration,
@@ -125,6 +182,9 @@ void Telemetry::shutdown()
         unregister_from_event_(SCS_TELEMETRY_EVENT_frame_end);
     }
 
+    save_learning_for_current_truck();
+    input_device_.cancel_pending_commands();
+    input_device_.set_logger({});
     close_file_log();
     initialized_ = false;
 }
@@ -150,35 +210,94 @@ SCSAPI_VOID Telemetry::telemetry_frame_end_callback(const scs_event_t, const voi
 
 void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, const scs_value_t* const value)
 {
-    (void)index;
-    if (!name || !value) return;
+    if (!name || !value)
+        return;
 
+    const std::int64_t stamp = monotonic_time_ns();
     if (std::strcmp(name, CHANNEL_RPM) == 0 && value->type == SCS_VALUE_TYPE_float)
-        rpm_.store(std::max(0.0f, value->value_float.value), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 20000.0f)
+        {
+            rpm_.store(sample, std::memory_order_relaxed);
+            last_rpm_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_SPEED) == 0 && value->type == SCS_VALUE_TYPE_float)
-        speed_.store(value->value_float.value, std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && std::fabs(sample) <= 150.0f)
+        {
+            speed_.store(sample, std::memory_order_relaxed);
+            last_speed_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_THROTTLE) == 0 && value->type == SCS_VALUE_TYPE_float)
-        throttle_.store(std::clamp(value->value_float.value, 0.0f, 1.0f), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+        {
+            throttle_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+            last_throttle_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_INPUT_THROTTLE) == 0 && value->type == SCS_VALUE_TYPE_float)
-        input_throttle_.store(std::clamp(value->value_float.value, 0.0f, 1.0f), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+        {
+            input_throttle_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+            last_input_throttle_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_INPUT_BRAKE) == 0 && value->type == SCS_VALUE_TYPE_float)
-        input_brake_.store(std::clamp(value->value_float.value, 0.0f, 1.0f), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+        {
+            input_brake_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+            last_brake_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_GEAR) == 0 && value->type == SCS_VALUE_TYPE_s32)
-        gear_.store(value->value_s32.value, std::memory_order_relaxed);
+    {
+        const int sample = value->value_s32.value;
+        if (sample >= -32 && sample <= 32)
+        {
+            gear_.store(sample, std::memory_order_relaxed);
+            last_gear_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
     else if (std::strcmp(name, CHANNEL_CLUTCH) == 0 && value->type == SCS_VALUE_TYPE_float)
-        clutch_.store(std::clamp(value->value_float.value, 0.0f, 1.0f), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+            clutch_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
     else if (std::strcmp(name, CHANNEL_CRUISE) == 0 && value->type == SCS_VALUE_TYPE_float)
-        cruise_control_.store(std::max(0.0f, value->value_float.value), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 100.0f)
+            cruise_control_.store(sample, std::memory_order_relaxed);
+    }
     else if (std::strcmp(name, CHANNEL_FUEL) == 0 && value->type == SCS_VALUE_TYPE_float)
-        fuel_.store(std::max(0.0f, value->value_float.value), std::memory_order_relaxed);
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 10000.0f)
+            fuel_.store(sample, std::memory_order_relaxed);
+    }
     else if (std::strcmp(name, CHANNEL_LINEAR_ACCEL) == 0 && value->type == SCS_VALUE_TYPE_fvector)
     {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        const float az = value->value_fvector.z;
-        if (std::isfinite(az))
+        const auto& acceleration = value->value_fvector;
+        if (std::isfinite(acceleration.x) &&
+            std::isfinite(acceleration.y) &&
+            std::isfinite(acceleration.z) &&
+            std::fabs(acceleration.z) <= 30.0f)
         {
-            const float grade = -(az / 9.81f) * 100.0f;
-            powertrain_context_.grade_percent = powertrain_context_.grade_percent * 0.90f + grade * 0.10f;
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            const float grade = std::clamp(-(acceleration.z / 9.81f) * 100.0f, -25.0f, 25.0f);
+            powertrain_context_.grade_percent =
+                powertrain_context_.grade_percent * 0.90f + grade * 0.10f;
         }
     }
     else if (std::strcmp(name, CHANNEL_MOTOR_BRAKE) == 0 && value->type == SCS_VALUE_TYPE_bool)
@@ -189,78 +308,200 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
     else if (std::strcmp(name, CHANNEL_RETARDER_LEVEL) == 0 && value->type == SCS_VALUE_TYPE_s32)
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
-        powertrain_context_.retarder_level = value->value_s32.value;
+        powertrain_context_.retarder_level =
+            std::clamp(value->value_s32.value, 0, 20);
     }
     else if (std::strcmp(name, CHANNEL_SPEED_LIMIT) == 0 && value->type == SCS_VALUE_TYPE_float)
     {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        powertrain_context_.speed_limit_mps = std::max(0.0f, value->value_float.value);
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 100.0f)
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            powertrain_context_.speed_limit_mps = sample;
+        }
     }
     else if (std::strcmp(name, CHANNEL_AVG_CONSUMPTION) == 0 && value->type == SCS_VALUE_TYPE_float)
     {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        powertrain_context_.avg_fuel_consumption = std::max(0.0f, value->value_float.value);
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= 0.0f && sample <= 1000.0f)
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            powertrain_context_.avg_fuel_consumption = sample;
+        }
     }
 }
-
 void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config)
 {
-    if (!config || !config->id || !config->attributes) return;
-    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!config || !config->id || !config->attributes)
+        return;
 
-    if (std::strcmp(config->id, SCS_TELEMETRY_CONFIG_truck) == 0)
+    const bool truck_configuration =
+        std::strcmp(config->id, SCS_TELEMETRY_CONFIG_truck) == 0;
+    const bool job_configuration =
+        std::strcmp(config->id, SCS_TELEMETRY_CONFIG_job) == 0;
+
+    if (!truck_configuration && !job_configuration)
+        return;
+
+    std::string configured_learning_key;
+    std::string truck_message;
+    std::string job_message;
+
     {
-        powertrain_context_.forward_ratios.clear();
-        for (const scs_named_value_t* current = config->attributes; current->name != nullptr; ++current)
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (truck_configuration)
         {
-            if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand) == 0 && current->value.type == SCS_VALUE_TYPE_string)
-                truck_brand_ = current->value.value_string.value;
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_name) == 0 && current->value.type == SCS_VALUE_TYPE_string)
-                truck_name_ = current->value.value_string.value;
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_id) == 0 && current->value.type == SCS_VALUE_TYPE_string)
-                truck_id_ = current->value.value_string.value;
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count) == 0 && current->value.type == SCS_VALUE_TYPE_u32)
-                detected_forward_gears_ = static_cast<int>(current->value.value_u32.value);
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_rpm_limit) == 0 && current->value.type == SCS_VALUE_TYPE_float)
+            truck_brand_.clear();
+            truck_name_.clear();
+            truck_id_.clear();
+            powertrain_context_.forward_ratios.clear();
+            powertrain_context_.differential_ratio = 0.0f;
+            powertrain_context_.wheel_radius = 0.51f;
+            powertrain_context_.wheel_radius_calibrated = false;
+            powertrain_context_.rpm_limit = 2300.0f;
+            powertrain_context_.grade_percent = 0.0f;
+            powertrain_context_.cargo_mass_kg = 0.0f;
+            powertrain_context_.has_job = false;
+            powertrain_context_.motor_brake_active = false;
+            powertrain_context_.retarder_level = 0;
+            powertrain_context_.speed_limit_mps = 0.0f;
+            powertrain_context_.avg_fuel_consumption = 0.0f;
+            detected_forward_gears_ = 0;
+            detected_rpm_limit_ = 2300.0f;
+
+            for (const scs_named_value_t* current = config->attributes;
+                 current->name != nullptr; ++current)
             {
-                detected_rpm_limit_ = current->value.value_float.value;
-                powertrain_context_.rpm_limit = detected_rpm_limit_;
+                if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand) == 0 &&
+                    current->value.type == SCS_VALUE_TYPE_string &&
+                    current->value.value_string.value)
+                    truck_brand_ = current->value.value_string.value;
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_name) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_string &&
+                         current->value.value_string.value)
+                    truck_name_ = current->value.value_string.value;
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_id) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_string &&
+                         current->value.value_string.value)
+                    truck_id_ = current->value.value_string.value;
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_u32)
+                    detected_forward_gears_ = static_cast<int>(
+                        std::min<scs_u32_t>(current->value.value_u32.value, 32u));
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_rpm_limit) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_float)
+                {
+                    const float value = current->value.value_float.value;
+                    if (std::isfinite(value) && value >= 500.0f && value <= 20000.0f)
+                    {
+                        detected_rpm_limit_ = value;
+                        powertrain_context_.rpm_limit = value;
+                    }
+                }
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_differential_ratio) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_float)
+                {
+                    const float value = current->value.value_float.value;
+                    if (std::isfinite(value) && value > 0.0f && value <= 20.0f)
+                        powertrain_context_.differential_ratio = value;
+                }
+                else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_ratio) == 0 &&
+                         current->value.type == SCS_VALUE_TYPE_float &&
+                         current->index != SCS_U32_NIL &&
+                         current->index < 32)
+                {
+                    const float value = current->value.value_float.value;
+                    if (std::isfinite(value) && value > 0.0f && value <= 30.0f)
+                    {
+                        if (powertrain_context_.forward_ratios.size() <= current->index)
+                            powertrain_context_.forward_ratios.resize(current->index + 1, 0.0f);
+                        powertrain_context_.forward_ratios[current->index] = value;
+                    }
+                }
             }
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_differential_ratio) == 0 && current->value.type == SCS_VALUE_TYPE_float)
-                powertrain_context_.differential_ratio = current->value.value_float.value;
-            else if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_ratio) == 0 && current->value.type == SCS_VALUE_TYPE_float && current->index != SCS_U32_NIL)
+
+            const std::string truck_identity = !truck_id_.empty()
+                ? truck_id_
+                : truck_brand_ + "|" + truck_name_;
+            if (!truck_identity.empty())
             {
-                if (powertrain_context_.forward_ratios.size() <= current->index)
-                    powertrain_context_.forward_ratios.resize(current->index + 1, 0.0f);
-                powertrain_context_.forward_ratios[current->index] = current->value.value_float.value;
+                configured_learning_key = truck_identity + "|gears=" + std::to_string(detected_forward_gears_) +
+                    "|diff=" + std::to_string(powertrain_context_.differential_ratio);
+            }
+            for (float ratio : powertrain_context_.forward_ratios)
+                configured_learning_key += "|" + std::to_string(ratio);
+            char message[256];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: Truck detected: %s %s (ID: %s, Forward Gears: %d, Diff: %.2f)",
+                truck_brand_.c_str(), truck_name_.c_str(), truck_id_.c_str(),
+                detected_forward_gears_, powertrain_context_.differential_ratio);
+            truck_message = message;
+        }
+        else
+        {
+            powertrain_context_.has_job = false;
+            powertrain_context_.cargo_mass_kg = 0.0f;
+            for (const scs_named_value_t* current = config->attributes;
+                 current->name != nullptr; ++current)
+            {
+                if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_mass) == 0 &&
+                    current->value.type == SCS_VALUE_TYPE_float)
+                {
+                    const float value = current->value.value_float.value;
+                    if (std::isfinite(value) && value >= 0.0f && value <= 1000000.0f)
+                    {
+                        powertrain_context_.cargo_mass_kg = value;
+                        powertrain_context_.has_job = value > 0.1f;
+                    }
+                }
+            }
+
+            if (powertrain_context_.has_job)
+            {
+                char message[128];
+                std::snprintf(message, sizeof(message),
+                    "EcoDrive: Active job cargo mass: %.0f kg",
+                    powertrain_context_.cargo_mass_kg);
+                job_message = message;
             }
         }
-
-        char msg[256];
-        std::snprintf(msg, sizeof(msg), "EcoDrive: Truck detected: %s %s (ID: %s, Forward Gears: %d, Diff: %.2f)", truck_brand_.c_str(), truck_name_.c_str(), truck_id_.c_str(), detected_forward_gears_, powertrain_context_.differential_ratio);
-        log(msg);
     }
-    else if (std::strcmp(config->id, SCS_TELEMETRY_CONFIG_job) == 0)
+
+    if (truck_configuration)
     {
-        powertrain_context_.has_job = false;
-        powertrain_context_.cargo_mass_kg = 0.0f;
-        for (const scs_named_value_t* current = config->attributes; current->name != nullptr; ++current)
+        if (!configured_learning_key.empty())
         {
-            if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_mass) == 0 && current->value.type == SCS_VALUE_TYPE_float)
-            {
-                powertrain_context_.cargo_mass_kg = current->value.value_float.value;
-                powertrain_context_.has_job = powertrain_context_.cargo_mass_kg > 0.1f;
-            }
+            load_learning_for_truck(configured_learning_key);
         }
-        if (powertrain_context_.has_job)
+        else
         {
-            char msg[128];
-            std::snprintf(msg, sizeof(msg), "EcoDrive: Active job cargo mass: %.0f kg", powertrain_context_.cargo_mass_kg);
-            log(msg);
+            save_learning_for_current_truck();
+            adaptive_learner_.reset();
+            learning_truck_id_.clear();
+            learning_file_path_.clear();
         }
+        log(truck_message.c_str());
+        minimum_gear_ = calculate_dynamic_takeoff_gear();
+        minimum_gear_locked_ = false;
+    }
+    else
+    {
+        // Each job configuration event starts a new job summary. The session
+        // accumulator remains intact across deliveries and cargo changes.
+        if (trip_tracker_.has_activity())
+        {
+            auto logger = [this](const char* message) { this->log(message); };
+            trip_tracker_.log_report(
+                truck_brand_, truck_name_, truck_id_, effective_max_gear(), logger);
+        }
+        trip_tracker_.reset_job();
+        if (!job_message.empty())
+            log(job_message.c_str());
+        minimum_gear_ = calculate_dynamic_takeoff_gear();
+        minimum_gear_locked_ = false;
     }
 }
-
 void Telemetry::on_frame_end()
 {
     const auto now = std::chrono::steady_clock::now();
@@ -268,8 +509,65 @@ void Telemetry::on_frame_end()
     if (last_frame_time_.time_since_epoch().count() > 0)
         dt = std::chrono::duration<float>(now - last_frame_time_).count();
     last_frame_time_ = now;
+    // Legacy tuning thresholds are expressed in 60 Hz update-equivalents.
+    // Scale them using actual frame time so behavior remains stable at other
+    // frame rates; cap long pauses to avoid timers expiring on resume.
+    const float elapsed_updates =
+        std::clamp(dt, 0.0f, MAX_ELAPSED_TIMER_SECONDS) * 60.0f;
 
-    config_.check_and_reload_if_modified(log_);
+    if (config_.check_and_reload_if_modified(log_))
+    {
+        if (!config_.telemetry_logging && !config_.shift_logging)
+            close_file_log();
+        else
+            open_file_log();
+    }
+
+    const std::int64_t now_ns = monotonic_time_ns();
+    const auto fresh = [now_ns](const std::atomic<std::int64_t>& updated)
+    {
+        const std::int64_t stamp = updated.load(std::memory_order_relaxed);
+        return stamp > 0 && now_ns >= stamp &&
+               now_ns - stamp <= REQUIRED_TELEMETRY_STALE_NS;
+    };
+
+    const bool telemetry_ready =
+        fresh(last_rpm_update_ns_) &&
+        fresh(last_speed_update_ns_) &&
+        fresh(last_throttle_update_ns_) &&
+        fresh(last_input_throttle_update_ns_) &&
+        fresh(last_brake_update_ns_) &&
+        fresh(last_gear_update_ns_);
+
+    if (!telemetry_ready)
+    {
+        if (!telemetry_stale_warning_active_)
+        {
+            log("EcoDrive: required telemetry is missing or stale; automatic control paused.");
+            telemetry_stale_warning_active_ = true;
+        }
+
+        input_device_.cancel_pending_commands();
+        shifter_.reset();
+        coasting_.reset();
+        adaptive_learner_.cancel_observation();
+
+        // Re-establish sample baselines while paused, so the first recovered
+        // frame does not look like a sudden acceleration or gear transition.
+        previous_speed_ = std::fabs(speed_.load(std::memory_order_relaxed));
+        previous_gear_ = gear_.load(std::memory_order_relaxed);
+        previous_cruise_ = cruise_control_.load(std::memory_order_relaxed);
+        speed_delta_ = 0.0f;
+        throttle_active_ = false;
+        throttle_active_updates_ = 0.0f;
+        throttle_inactive_updates_ = 0.0f;
+        return;
+    }
+    if (telemetry_stale_warning_active_)
+    {
+        log("EcoDrive: telemetry is current again; automatic control resumed.");
+        telemetry_stale_warning_active_ = false;
+    }
 
     const float rpm = rpm_.load(std::memory_order_relaxed);
     const float raw_speed = speed_.load(std::memory_order_relaxed);
@@ -283,7 +581,10 @@ void Telemetry::on_frame_end()
     const float speed_abs = std::fabs(raw_speed);
 
     const float raw_delta = speed_abs - previous_speed_;
-    speed_delta_ = std::clamp(raw_delta, -MAX_SPEED_DELTA_PER_FRAME, MAX_SPEED_DELTA_PER_FRAME);
+    speed_delta_ = elapsed_updates > 0.001f
+        ? std::clamp(raw_delta / elapsed_updates,
+                     -MAX_SPEED_DELTA_PER_FRAME, MAX_SPEED_DELTA_PER_FRAME)
+        : 0.0f;
     previous_speed_ = speed_abs;
 
     const bool engine_was_running = engine_running_;
@@ -293,13 +594,13 @@ void Telemetry::on_frame_end()
 
     if (driver_throttle >= THROTTLE_ACTIVE_THRESHOLD)
     {
-        ++throttle_active_updates_;
+        throttle_active_updates_ += elapsed_updates;
         throttle_inactive_updates_ = 0;
         if (throttle_active_updates_ >= THROTTLE_DEBOUNCE_UPDATES) throttle_active_ = true;
     }
     else if (driver_throttle <= THROTTLE_RELEASE_THRESHOLD)
     {
-        ++throttle_inactive_updates_;
+        throttle_inactive_updates_ += elapsed_updates;
         throttle_active_updates_ = 0;
         if (throttle_inactive_updates_ >= THROTTLE_DEBOUNCE_DOWN_UPDATES) throttle_active_ = false;
     }
@@ -335,21 +636,24 @@ void Telemetry::on_frame_end()
         context = powertrain_context_;
     }
 
-    shifter_.on_rpm_tick();
+    shifter_.on_rpm_tick(elapsed_updates);
     if (cruise != previous_cruise_)
     {
         shifter_.on_cruise_changed(previous_cruise_, cruise, config_, logger);
         previous_cruise_ = cruise;
     }
 
-    shifter_.on_brake_sample(brake, config_);
-    shifter_.on_speed_sample(speed_abs, speed_delta_, sim_throttle, cruise, current_gear, rpm, config_, adaptive_learner_, logger);
+    shifter_.on_brake_sample(brake, config_, elapsed_updates);
+    shifter_.on_speed_sample(
+        speed_abs, speed_delta_, sim_throttle, cruise, current_gear, rpm,
+        config_, adaptive_learner_, logger, elapsed_updates);
     context.calibrate_wheel_radius(current_gear, speed_abs, rpm);
     trip_tracker_.on_rpm_sample(rpm, speed_abs, current_gear, dt);
     trip_tracker_.on_fuel_sample(fuel);
 
-    coasting_.on_speed_sample(speed_abs);
-    coasting_.on_throttle_sample(sim_throttle, driver_throttle, current_gear, shifter_.is_shift_in_progress(), config_);
+    coasting_.on_throttle_sample(
+        sim_throttle, driver_throttle, current_gear,
+        shifter_.is_shift_in_progress(), config_, elapsed_updates);
 
     if (coasting_.should_start_coasting(manual_driver_wants_drive(), shifter_.post_shift_drive_grace_updates(), shifter_.is_brake_active(), sim_throttle, current_gear, speed_abs, config_, context))
     {
@@ -366,13 +670,13 @@ void Telemetry::on_frame_end()
         coasting_,
         adaptive_learner_,
         trip_tracker_,
-        logger);
+        logger, elapsed_updates);
     previous_gear_ = current_gear;
 
     bool shift_prog = shifter_.is_shift_in_progress();
     int req_gear = shifter_.requested_gear();
     ShiftPurpose purpose = shifter_.shift_purpose();
-    unsigned wait_updates = shifter_.shift_wait_updates();
+    float wait_updates = shifter_.shift_wait_updates();
 
     if (coasting_.is_neutral_in_progress())
     {
@@ -393,7 +697,10 @@ void Telemetry::on_frame_end()
             coasting_.start_restore_if_needed(input_device_, current_gear, speed_abs, driver_throttle, cruise_active(), true, shift_prog, minimum_gear_, max_gear, config_, logger, context, false);
         }
 
-        coasting_.update_restore_logic(input_device_, current_gear, driver_wants_drive(), max_gear, config_, logger, shift_prog, req_gear, purpose, wait_updates);
+        coasting_.update_restore_logic(
+            input_device_, current_gear, driver_wants_drive(), max_gear,
+            config_, logger, shift_prog, req_gear, purpose, wait_updates,
+            elapsed_updates);
         shifter_.set_shift_in_progress(shift_prog);
         shifter_.set_requested_gear(req_gear);
         shifter_.set_shift_purpose(purpose);
@@ -414,6 +721,14 @@ void Telemetry::on_frame_end()
 
     if (trip_tracker_.check_periodic_report(now, config_.trip_summary_interval_minutes))
         trip_tracker_.log_report(truck_brand_, truck_name_, truck_id_, max_gear, logger);
+
+    if (!learning_file_path_.empty() &&
+        adaptive_learner_.has_data() &&
+        (last_learning_save_time_.time_since_epoch().count() == 0 ||
+         now - last_learning_save_time_ >= std::chrono::minutes(1)))
+    {
+        save_learning_for_current_truck();
+    }
 
     if (config_.telemetry_logging && ++telemetry_log_counter_ >= TELEMETRY_SNAPSHOT_LOG_INTERVAL)
     {
@@ -465,6 +780,76 @@ int Telemetry::calculate_dynamic_takeoff_gear() const
         else if (powertrain_context_.cargo_mass_kg > 15000.0f && base_takeoff > 2) base_takeoff = 2;
     }
     return base_takeoff;
+}
+
+void Telemetry::load_learning_for_truck(const std::string& truck_id)
+{
+    if (truck_id.empty() || truck_id == learning_truck_id_)
+        return;
+
+    save_learning_for_current_truck();
+    adaptive_learner_.reset();
+    last_learning_save_time_ = std::chrono::steady_clock::now();
+    learning_truck_id_ = truck_id;
+    learning_file_path_ = learning_path_for_id(truck_id);
+
+    if (learning_file_path_.empty())
+    {
+        log("EcoDrive: could not determine a path for adaptive learning data.");
+        return;
+    }
+
+    std::ifstream input(learning_file_path_);
+    if (!input.is_open())
+    {
+        log("EcoDrive: no saved adaptive learning for this truck; starting fresh.");
+        return;
+    }
+
+    if (adaptive_learner_.load_from_stream(input))
+        log("EcoDrive: loaded saved adaptive learning for this truck.");
+    else
+        log("EcoDrive: saved adaptive learning data was invalid; starting fresh.");
+}
+
+void Telemetry::save_learning_for_current_truck()
+{
+    if (learning_file_path_.empty() || !adaptive_learner_.has_data())
+        return;
+
+    // Throttle retries too: a read-only plugin directory must not cause a
+    // failed file write and log message on every telemetry frame.
+    last_learning_save_time_ = std::chrono::steady_clock::now();
+    const std::string temporary_path = learning_file_path_ + ".tmp";
+    {
+        std::ofstream output(temporary_path, std::ios::out | std::ios::trunc);
+        if (!output.is_open() || !adaptive_learner_.save_to_stream(output))
+        {
+            log("EcoDrive: failed to write adaptive learning data.");
+            output.close();
+            DeleteFileA(temporary_path.c_str());
+            return;
+        }
+        output.flush();
+        if (!output.good())
+        {
+            log("EcoDrive: failed to flush adaptive learning data.");
+            output.close();
+            DeleteFileA(temporary_path.c_str());
+            return;
+        }
+    }
+
+    if (!MoveFileExA(temporary_path.c_str(), learning_file_path_.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    {
+        log("EcoDrive: failed to replace saved adaptive learning data.");
+        DeleteFileA(temporary_path.c_str());
+        return;
+    }
+
+    last_learning_save_time_ = std::chrono::steady_clock::now();
+    log("EcoDrive: saved adaptive learning for this truck.");
 }
 
 void Telemetry::log(const char* message)

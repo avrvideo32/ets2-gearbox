@@ -2,7 +2,6 @@
 #include "shift_types.h"
 #include "config.h"
 #include "input_device.h"
-#include <array>
 #include <chrono>
 #include <functional>
 
@@ -18,7 +17,7 @@ class Shifter
 public:
     Shifter() = default;
 
-    void on_rpm_tick();
+    void on_rpm_tick(float elapsed_updates = 1.0f);
 
     void on_speed_sample(
         float new_speed,
@@ -29,9 +28,10 @@ public:
         float current_rpm,
         const Config& config,
         AdaptiveLearner& learner,
-        const std::function<void(const char*)>& logger);
+        const std::function<void(const char*)>& logger,
+        float elapsed_updates = 1.0f);
 
-    void on_brake_sample(float brake, const Config& config);
+    void on_brake_sample(float brake, const Config& config, float elapsed_updates = 1.0f);
 
     void on_cruise_changed(
         float old_cruise,
@@ -68,7 +68,8 @@ public:
         CoastingController& coasting,
         AdaptiveLearner& learner,
         TripTracker& tracker,
-        const std::function<void(const char*)>& logger);
+        const std::function<void(const char*)>& logger,
+        float elapsed_updates = 1.0f);
 
     void set_shift_burst_active(bool active, int start_gear);
 
@@ -102,22 +103,22 @@ public:
         shift_purpose_ = p;
     }
 
-    unsigned shift_wait_updates() const
+    float shift_wait_updates() const
     {
         return shift_wait_updates_;
     }
 
-    void set_shift_wait_updates(unsigned u)
+    void set_shift_wait_updates(float u)
     {
         shift_wait_updates_ = u;
     }
 
-    unsigned post_shift_drive_grace_updates() const
+    float post_shift_drive_grace_updates() const
     {
         return post_shift_drive_grace_updates_;
     }
 
-    void set_post_shift_drive_grace_updates(unsigned u)
+    void set_post_shift_drive_grace_updates(float u)
     {
         post_shift_drive_grace_updates_ = u;
     }
@@ -127,53 +128,42 @@ public:
     void reset();
 
 private:
-    static constexpr std::size_t GEAR_COUNT = 33;
 
     bool shift_in_progress_ = false;
     bool burst_shift_active_ = false;
     int burst_start_gear_ = 0;
     int requested_gear_ = 0;
     ShiftPurpose shift_purpose_ = ShiftPurpose::none;
-    unsigned shift_wait_updates_ = 0;
+    float shift_wait_updates_ = 0.0f;
 
     std::chrono::steady_clock::time_point last_automatic_shift_time_{};
 
-    int multi_upshift_target_gear_ = 0;
-    unsigned multi_upshift_wait_updates_ = 0;
 
-    int multi_downshift_target_gear_ = 0;
-    unsigned multi_downshift_wait_updates_ = 0;
 
-    unsigned load_downshift_cooldown_updates_ = 0;
-    unsigned retarder_downshift_cooldown_updates_ = 0;
-    unsigned load_downshift_upshift_block_updates_ = 0;
-    float load_downshift_start_speed_ = 0.0f;
+    float load_downshift_cooldown_updates_ = 0.0f;
+    float retarder_downshift_cooldown_updates_ = 0.0f;
+    float load_downshift_upshift_block_updates_ = 0.0f;
 
-    std::array<unsigned, GEAR_COUNT> gear_upshift_block_updates_{};
 
-    unsigned brake_active_updates_ = 0;
-    bool brake_downshift_triggered_ = false;
+    float brake_active_updates_ = 0.0f;
 
     // FIX: store actual brake value for correct logging.
-    float last_brake_value_ = 0.0f;
 
-    unsigned load_downshift_stable_updates_ = 0;
-    unsigned hillclimb_downshift_stable_updates_ = 0;
-    unsigned normal_downshift_stable_updates_ = 0;
+    float load_downshift_stable_updates_ = 0.0f;
+    float hillclimb_downshift_stable_updates_ = 0.0f;
+    float normal_downshift_stable_updates_ = 0.0f;
 
     float hillclimb_reference_speed_ = 0.0f;
 
-    unsigned cruise_economy_cooldown_updates_ = 0;
+    float cruise_economy_cooldown_updates_ = 0.0f;
     int cruise_blocked_upshift_gear_ = 0;
     float cruise_blocked_target_speed_ = 0.0f;
-    unsigned cruise_block_updates_ = 0;
+    float cruise_block_updates_ = 0.0f;
 
     float cruise_shift_start_speed_ = 0.0f;
     int cruise_shift_from_gear_ = 0;
-    float cruise_shift_throttle_ = 0.0f;
-    float cruise_shift_speed_delta_ = 0.0f;
 
-    unsigned post_shift_drive_grace_updates_ = 0;
+    float post_shift_drive_grace_updates_ = 0.0f;
 };
 
 }

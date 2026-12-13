@@ -3,6 +3,10 @@
 #include "scssdk_input_device.h"
 
 #include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <mutex>
 
 namespace ecodrive
 {
@@ -27,8 +31,10 @@ namespace ecodrive
         void request_gear_up_burst(unsigned count);
         void request_gear_down_burst(unsigned count);
         void cancel_burst();
+        void cancel_pending_commands();
         unsigned pending_gear_up_burst() const;
 
+        void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);
         bool is_clutch_held() const;
 
@@ -37,6 +43,8 @@ namespace ecodrive
             scs_u32_t flags);
 
     private:
+        void log_message(const char* message) const;
+
         static SCSAPI_RESULT input_event_callback(
             scs_input_event_t* const event_info,
             const scs_u32_t flags,
@@ -67,9 +75,8 @@ namespace ecodrive
         // Cruise resume is intentionally delayed until the callback after the
         // gear-1 restoration pulse. This prevents the resume action from
         // colliding with the final gear pulse/release seen by ETS2.
-        unsigned cruise_resume_delay_updates_ = 0;
         std::atomic<unsigned> cruise_resume_attempts_left_{0};
-        unsigned cruise_resume_cooldown_updates_ = 0;
+        std::atomic<std::int64_t> cruise_resume_next_attempt_ns_{0};
 
         std::atomic<bool> burst_waiting_for_next_frame_{false};
 
@@ -77,5 +84,8 @@ namespace ecodrive
         unsigned release_input_index_ = INPUT_GEAR_UP;
 
         bool registered_ = false;
+        mutable std::mutex event_mutex_;
+        mutable std::mutex logger_mutex_;
+        std::function<void(const char*)> logger_;
     };
 }

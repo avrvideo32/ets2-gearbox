@@ -23,27 +23,29 @@ void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
     if (!std::isfinite(dt) || dt <= 0.0f || dt >= 1.0f || !std::isfinite(speed))
         return;
 
-    // FIX: use absolute speed so reverse distance is not lost.
     const float abs_speed = std::fabs(speed);
+    auto update = [&](Metrics& metrics)
+    {
+        if (abs_speed > 0.1f)
+            metrics.distance_meters += abs_speed * dt;
 
-    if (abs_speed > 0.1f)
-    {
-        metrics_.distance_meters += abs_speed * dt;
-    }
-
-    if (gear == 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
-    {
-        metrics_.coast_time_seconds += dt;
-    }
-    else if (gear > 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
-    {
-        metrics_.drive_time_seconds += dt;
-        if (std::isfinite(rpm) && rpm >= 0.0f)
+        if (gear == 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
         {
-            metrics_.rpm_sample_sum += rpm;
-            ++metrics_.rpm_sample_count;
+            metrics.coast_time_seconds += dt;
         }
-    }
+        else if (gear > 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
+        {
+            metrics.drive_time_seconds += dt;
+            if (std::isfinite(rpm) && rpm >= 0.0f)
+            {
+                metrics.rpm_sample_sum += rpm;
+                ++metrics.rpm_sample_count;
+            }
+        }
+    };
+
+    update(metrics_);
+    update(session_metrics_);
 }
 
 void TripTracker::on_fuel_sample(float fuel_amount)
@@ -51,25 +53,30 @@ void TripTracker::on_fuel_sample(float fuel_amount)
     if (!std::isfinite(fuel_amount) || fuel_amount < 0.0f)
         return;
 
-    if (metrics_.initial_fuel < 0.0f)
+    auto update = [&](Metrics& metrics)
     {
-        metrics_.initial_fuel = fuel_amount;
-        metrics_.current_fuel = fuel_amount;
-        return;
-    }
+        if (metrics.initial_fuel < 0.0f)
+        {
+            metrics.initial_fuel = fuel_amount;
+            metrics.current_fuel = fuel_amount;
+            return;
+        }
 
-    const float delta = metrics_.current_fuel - fuel_amount;
+        const float delta = metrics.current_fuel - fuel_amount;
+        if (delta > FUEL_MAX_DROP_PER_SAMPLE)
+        {
+            // Likely telemetry glitch/refuel snap. Resync but do not consume.
+        }
+        else if (delta > FUEL_NOISE_THRESHOLD)
+        {
+            metrics.fuel_consumed += delta;
+        }
 
-    if (delta > FUEL_MAX_DROP_PER_SAMPLE)
-    {
-        // Likely telemetry glitch/refuel snap. Resync but do not consume.
-    }
-    else if (delta > FUEL_NOISE_THRESHOLD)
-    {
-        metrics_.fuel_consumed += delta;
-    }
+        metrics.current_fuel = fuel_amount;
+    };
 
-    metrics_.current_fuel = fuel_amount;
+    update(metrics_);
+    update(session_metrics_);
 }
 
 void TripTracker::on_shift_confirmed(
@@ -77,43 +84,39 @@ void TripTracker::on_shift_confirmed(
     int previous_gear,
     int current_gear)
 {
-    // Failed/no-op commands must not inflate trip statistics.
     if (purpose == ShiftPurpose::none || current_gear == previous_gear)
         return;
 
-    const unsigned gear_steps =
-        purpose == ShiftPurpose::neutralize
-            ? 1u
-            : static_cast<unsigned>(
-                  std::max(1, std::abs(current_gear - previous_gear)));
+    auto update = [&](Metrics& metrics)
+    {
+        const unsigned gear_steps =
+            purpose == ShiftPurpose::neutralize
+                ? 1u
+                : static_cast<unsigned>(
+                      std::max(1, std::abs(current_gear - previous_gear)));
 
-    metrics_.total_shifts += gear_steps;
+        metrics.total_shifts += gear_steps;
+        if (purpose == ShiftPurpose::automatic)
+        {
+            if (current_gear > previous_gear)
+                metrics.automatic_upshifts += gear_steps;
+            else
+                metrics.automatic_downshifts += gear_steps;
+        }
+        else if (purpose == ShiftPurpose::cruise_economy)
+            metrics.cruise_economy_shifts += gear_steps;
+        else if (purpose == ShiftPurpose::neutralize)
+            ++metrics.neutral_coasts;
+        else if (purpose == ShiftPurpose::restore)
+            metrics.restore_shifts += gear_steps;
+        else if (purpose == ShiftPurpose::brake_downshift ||
+                 purpose == ShiftPurpose::load_downshift ||
+                 purpose == ShiftPurpose::retarder_downshift)
+            metrics.automatic_downshifts += gear_steps;
+    };
 
-    if (purpose == ShiftPurpose::automatic)
-    {
-        if (current_gear > previous_gear)
-            metrics_.automatic_upshifts += gear_steps;
-        else
-            metrics_.automatic_downshifts += gear_steps;
-    }
-    else if (purpose == ShiftPurpose::cruise_economy)
-    {
-        metrics_.cruise_economy_shifts += gear_steps;
-    }
-    else if (purpose == ShiftPurpose::neutralize)
-    {
-        ++metrics_.neutral_coasts;
-    }
-    else if (purpose == ShiftPurpose::restore)
-    {
-        metrics_.restore_shifts += gear_steps;
-    }
-    else if (purpose == ShiftPurpose::brake_downshift ||
-             purpose == ShiftPurpose::load_downshift ||
-             purpose == ShiftPurpose::retarder_downshift)
-    {
-        metrics_.automatic_downshifts += gear_steps;
-    }
+    update(metrics_);
+    update(session_metrics_);
 }
 
 bool TripTracker::check_periodic_report(
@@ -150,99 +153,120 @@ void TripTracker::log_report(
     if (!logger)
         return;
 
-    const float total_time =
-        metrics_.drive_time_seconds + metrics_.coast_time_seconds;
+    const bool job_activity = has_activity();
+    const float session_total_time =
+        session_metrics_.drive_time_seconds + session_metrics_.coast_time_seconds;
+    const bool session_activity =
+        session_metrics_.distance_meters > 1.0f ||
+        session_total_time > 1.0f ||
+        session_metrics_.total_shifts > 0 ||
+        session_metrics_.fuel_consumed > 0.0f;
 
-    if (total_time < 5.0f && metrics_.distance_meters < 50.0f)
+    if (!job_activity && !session_activity)
         return;
 
-    const float coast_pct =
-        total_time > 0.0f
-            ? (metrics_.coast_time_seconds / total_time * 100.0f)
+    if (job_activity)
+    {
+        const float total_time =
+            metrics_.drive_time_seconds + metrics_.coast_time_seconds;
+        const float coast_pct = total_time > 0.0f
+            ? metrics_.coast_time_seconds / total_time * 100.0f
             : 0.0f;
-
-    const float distance_km = metrics_.distance_meters / 1000.0f;
-
-    const float avg_rpm =
-        metrics_.rpm_sample_count > 0
+        const float distance_km = metrics_.distance_meters / 1000.0f;
+        const float avg_rpm = metrics_.rpm_sample_count > 0
             ? static_cast<float>(
                   metrics_.rpm_sample_sum /
                   static_cast<double>(metrics_.rpm_sample_count))
             : 0.0f;
+        const float l_per_100km =
+            distance_km > 1.0f && metrics_.fuel_consumed > 0.0f
+                ? metrics_.fuel_consumed / distance_km * 100.0f
+                : 0.0f;
 
-    const float l_per_100km =
-        (distance_km > 1.0f && metrics_.fuel_consumed > 0.0f)
-            ? (metrics_.fuel_consumed / distance_km * 100.0f)
-            : 0.0f;
+        const unsigned drive_m =
+            static_cast<unsigned>(metrics_.drive_time_seconds) / 60;
+        const unsigned drive_s =
+            static_cast<unsigned>(metrics_.drive_time_seconds) % 60;
+        const unsigned coast_m =
+            static_cast<unsigned>(metrics_.coast_time_seconds) / 60;
+        const unsigned coast_s =
+            static_cast<unsigned>(metrics_.coast_time_seconds) % 60;
 
-    const unsigned drive_m =
-        static_cast<unsigned>(metrics_.drive_time_seconds) / 60;
-
-    const unsigned drive_s =
-        static_cast<unsigned>(metrics_.drive_time_seconds) % 60;
-
-    const unsigned coast_m =
-        static_cast<unsigned>(metrics_.coast_time_seconds) / 60;
-
-    const unsigned coast_s =
-        static_cast<unsigned>(metrics_.coast_time_seconds) % 60;
-
-    char b1[320];
-    char b2[320];
-    char b3[320];
-
-    logger(
-        "================== [EcoDrive Trip Efficiency Report] ==================");
-
-    std::snprintf(
-        b1,
-        sizeof(b1),
-        "EcoDrive: Vehicle: %s %s (%d gears) | Distance: %.1f km | Drive: %um %02us | Coast: %um %02us (%.1f%% coasting)",
-        brand.empty() ? "Truck" : brand.c_str(),
-        name.empty() ? id.c_str() : name.c_str(),
-        max_gears,
-        distance_km,
-        drive_m,
-        drive_s,
-        coast_m,
-        coast_s,
-        coast_pct);
-
-    logger(b1);
-
-    std::snprintf(
-        b2,
-        sizeof(b2),
-        "EcoDrive: Shifts: %u total (%u up, %u down, %u cruise-eco, %u coasts) | Avg RPM: %.0f",
-        metrics_.total_shifts,
-        metrics_.automatic_upshifts,
-        metrics_.automatic_downshifts,
-        metrics_.cruise_economy_shifts,
-        metrics_.neutral_coasts,
-        avg_rpm);
-
-    logger(b2);
-
-    if (metrics_.fuel_consumed > 0.0f)
-    {
+        char line[320];
+        logger(
+            "================== [EcoDrive Job Efficiency Report] ==================");
         std::snprintf(
-            b3,
-            sizeof(b3),
-            "EcoDrive: Fuel Consumed: %.2f L (avg %.1f L/100km)",
-            metrics_.fuel_consumed,
-            l_per_100km);
+            line, sizeof(line),
+            "EcoDrive: Vehicle: %s %s (%d gears) | Distance: %.1f km | Drive: %um %02us | Coast: %um %02us (%.1f%% coasting)",
+            brand.empty() ? "Truck" : brand.c_str(),
+            name.empty() ? id.c_str() : name.c_str(),
+            max_gears, distance_km, drive_m, drive_s, coast_m, coast_s, coast_pct);
+        logger(line);
 
-        logger(b3);
+        std::snprintf(
+            line, sizeof(line),
+            "EcoDrive: Shifts: %u total (%u up, %u down, %u cruise-eco, %u coasts) | Avg RPM: %.0f",
+            metrics_.total_shifts,
+            metrics_.automatic_upshifts,
+            metrics_.automatic_downshifts,
+            metrics_.cruise_economy_shifts,
+            metrics_.neutral_coasts,
+            avg_rpm);
+        logger(line);
+
+        if (metrics_.fuel_consumed > 0.0f)
+        {
+            std::snprintf(
+                line, sizeof(line),
+                "EcoDrive: Fuel Consumed: %.2f L (avg %.1f L/100km)",
+                metrics_.fuel_consumed, l_per_100km);
+            logger(line);
+        }
+        logger(
+            "=======================================================================");
     }
 
-    logger(
-        "=======================================================================");
+    if (session_activity)
+    {
+        const float session_distance_km =
+            session_metrics_.distance_meters / 1000.0f;
+        const float session_coast_pct = session_total_time > 0.0f
+            ? session_metrics_.coast_time_seconds / session_total_time * 100.0f
+            : 0.0f;
+        const float session_l_per_100km =
+            session_distance_km > 1.0f && session_metrics_.fuel_consumed > 0.0f
+                ? session_metrics_.fuel_consumed / session_distance_km * 100.0f
+                : 0.0f;
+
+        char session_line[320];
+        std::snprintf(
+            session_line, sizeof(session_line),
+            "EcoDrive Session: %.1f km | %.1f%% coasting | %u shifts | %.2f L fuel (%.1f L/100km)",
+            session_distance_km, session_coast_pct, session_metrics_.total_shifts,
+            session_metrics_.fuel_consumed, session_l_per_100km);
+        logger(session_line);
+    }
+}
+
+void TripTracker::reset_job()
+{
+    metrics_ = {};
+    last_periodic_summary_time_ = {};
+}
+
+bool TripTracker::has_activity() const
+{
+    return metrics_.distance_meters > 1.0f ||
+           metrics_.drive_time_seconds > 1.0f ||
+           metrics_.coast_time_seconds > 1.0f ||
+           metrics_.total_shifts > 0 ||
+           metrics_.fuel_consumed > 0.0f;
 }
 
 void TripTracker::reset()
 {
-    metrics_ = {};
-    last_periodic_summary_time_ = {};
+    reset_job();
+    session_metrics_ = {};
 }
 
 }

@@ -38,10 +38,14 @@ namespace ecodrive
         void log_report(const std::string& brand, const std::string& name, const std::string& id, int max_gears, const std::function<void(const char*)>& logger);
 
         void reset();
+        void reset_job();
+        bool has_activity() const;
         const Metrics& metrics() const { return metrics_; }
+        const Metrics& session_metrics() const { return session_metrics_; }
 
     private:
         Metrics metrics_{};
+        Metrics session_metrics_{};
         std::chrono::steady_clock::time_point last_periodic_summary_time_{};
     };
 }

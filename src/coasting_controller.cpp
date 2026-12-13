@@ -11,7 +11,7 @@ constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 constexpr float NEUTRAL_COASTING_MIN_SPEED = 4.5f;
 constexpr float NEUTRAL_COASTING_RESTORE_SPEED = 2.5f;
-constexpr unsigned RESTORE_THROTTLE_DEBOUNCE_UPDATES = 4;
+constexpr float RESTORE_THROTTLE_DEBOUNCE_UPDATES = 4.0f;
 constexpr unsigned MAX_RECOVERY_BURST = 16;
 
 int rolling_recovery_min_gear(float speed, int takeoff_gear, int effective_max_gear)
@@ -30,28 +30,24 @@ int rolling_recovery_min_gear(float speed, int takeoff_gear, int effective_max_g
 }
 }
 
-void CoastingController::on_throttle_sample(float sim_throttle, float driver_throttle, int current_gear, bool shift_in_progress, const Config& config)
+void CoastingController::on_throttle_sample(float sim_throttle, float driver_throttle, int current_gear, bool shift_in_progress, const Config& config, float elapsed_updates)
 {
+    const float elapsed = std::max(0.0f, elapsed_updates);
     if (sim_throttle > THROTTLE_RELEASE_THRESHOLD)
-        effective_throttle_zero_updates_ = 0;
+        effective_throttle_zero_updates_ = 0.0f;
 
     if (driver_throttle >= config.restore_throttle && !shift_in_progress)
-        ++restore_throttle_updates_;
+        restore_throttle_updates_ += elapsed;
     else if (driver_throttle < config.restore_throttle)
         restore_throttle_updates_ = 0;
 
     if (sim_throttle <= THROTTLE_RELEASE_THRESHOLD && driver_throttle <= THROTTLE_RELEASE_THRESHOLD && !shift_in_progress && current_gear > 0)
-        ++effective_throttle_zero_updates_;
+        effective_throttle_zero_updates_ += elapsed;
     else
         effective_throttle_zero_updates_ = 0;
 }
 
-void CoastingController::on_speed_sample(float speed)
-{
-    (void)speed;
-}
-
-bool CoastingController::should_start_coasting(bool manual_driver_wants_drive, unsigned grace_updates, bool brake_active, float sim_throttle, int current_gear, float current_speed, const Config& config, const PowertrainContext& context) const
+bool CoastingController::should_start_coasting(bool manual_driver_wants_drive, float grace_updates, bool brake_active, float sim_throttle, int current_gear, float current_speed, const Config& config, const PowertrainContext& context) const
 {
     if (!config.neutral_coasting_enabled)
         return false;
@@ -204,7 +200,7 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     }
 }
 
-void CoastingController::update_neutral_logic(InputDevice& input, int current_gear, float speed, float speed_delta, float driver_throttle, bool cruise_active, bool driver_wants_drive, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, bool& shift_in_progress, int& requested_gear, ShiftPurpose& shift_purpose, unsigned& shift_wait_updates, const PowertrainContext& context)
+void CoastingController::update_neutral_logic(InputDevice& input, int current_gear, float speed, float speed_delta, float driver_throttle, bool cruise_active, bool driver_wants_drive, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, bool& shift_in_progress, int& requested_gear, ShiftPurpose& shift_purpose, float& shift_wait_updates, const PowertrainContext& context)
 {
     (void)speed_delta;
     const float abs_speed = std::fabs(speed);
@@ -249,7 +245,7 @@ void CoastingController::update_neutral_logic(InputDevice& input, int current_ge
     }
 }
 
-void CoastingController::update_restore_logic(InputDevice& input, int current_gear, bool driver_wants_drive, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, bool& shift_in_progress, int& requested_gear, ShiftPurpose& shift_purpose, unsigned& shift_wait_updates)
+void CoastingController::update_restore_logic(InputDevice& input, int current_gear, bool driver_wants_drive, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, bool& shift_in_progress, int& requested_gear, ShiftPurpose& shift_purpose, float& shift_wait_updates, float elapsed_updates)
 {
     if (!restore_in_progress_)
         return;
@@ -290,11 +286,9 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
     if (shift_in_progress)
         return;
 
-    if (restore_wait_updates_ < config.restore_wait_updates)
-    {
-        ++restore_wait_updates_;
+    restore_wait_updates_ += std::max(0.0f, elapsed_updates);
+    if (restore_wait_updates_ < static_cast<float>(config.restore_wait_updates))
         return;
-    }
 
     if (current_gear >= effective_max_gear)
         return;
