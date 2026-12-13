@@ -134,20 +134,20 @@ int find_multi_upshift_target(
 
 bool Shifter::is_brake_active() const { return brake_active_updates_ >= MANUAL_BRAKE_STABLE_UPDATES_REQUIRED; }
 
-void Shifter::set_shift_burst_active(bool active, int start_gear, bool priority)
+void Shifter::set_multi_shift_active(bool active, int start_gear, bool priority)
 {
     if (active)
     {
-        if (!burst_shift_active_)
-            burst_start_gear_ = start_gear;
-        burst_shift_active_ = true;
-        burst_priority_ = priority;
+        if (!multi_shift_active_)
+            multi_shift_start_gear_ = start_gear;
+        multi_shift_active_ = true;
+        multi_shift_priority_ = priority;
     }
     else
     {
-        burst_shift_active_ = false;
-        burst_start_gear_ = 0;
-        burst_priority_ = false;
+        multi_shift_active_ = false;
+        multi_shift_start_gear_ = 0;
+        multi_shift_priority_ = false;
     }
 }
 
@@ -335,7 +335,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 requested_gear_ = target;
                 shift_purpose_ = ShiftPurpose::automatic;
                 shift_wait_updates_ = 0;
-                set_shift_burst_active(steps > 1, g, steps > 1);
+                set_multi_shift_active(steps > 1, g, steps > 1);
                 if (config.shift_logging && logger) { char b[260]; std::snprintf(b, sizeof(b), "EcoDrive: CRUISE RECOVERY speed-match %d -> %d | speed %.2f | current RPM %.0f | landing RPM %.0f", g, target, s, r, landing_target); logger(b); }
                 return;
             }
@@ -380,7 +380,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         shift_purpose_ = purpose;
         shift_wait_updates_ = 0;
         load_downshift_cooldown_updates_ = cooldown_updates;
-        set_shift_burst_active(steps > 1, g);
+        set_multi_shift_active(steps > 1, g);
 
         if (block_upshifts)
             load_downshift_upshift_block_updates_ = LOAD_DOWNSHIFT_UPSHIFT_BLOCK_UPDATES;
@@ -517,7 +517,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             shift_purpose_ = ShiftPurpose::automatic;
             shift_wait_updates_ = 0;
             last_automatic_shift_time_ = now;
-            set_shift_burst_active(steps > 1, g);
+            set_multi_shift_active(steps > 1, g);
 
             if (config.shift_logging && logger)
             {
@@ -539,7 +539,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             requested_gear_ = g + 1;
             shift_purpose_ = ShiftPurpose::automatic;
             shift_wait_updates_ = 0;
-            set_shift_burst_active(false, 0);
+            set_multi_shift_active(false, 0);
         }
         return;
     }
@@ -578,24 +578,24 @@ void Shifter::on_gear_update(
 
     if (plugin_shift && g != requested_gear_ && g != previous_gear)
     {
-        const bool burst_progress =
-            burst_shift_active_ &&
-            ((requested_gear_ > burst_start_gear_ &&
+        const bool multi_shift_progress =
+            multi_shift_active_ &&
+            ((requested_gear_ > multi_shift_start_gear_ &&
               g > previous_gear &&
-              g > burst_start_gear_ &&
+              g > multi_shift_start_gear_ &&
               g < requested_gear_) ||
-             (requested_gear_ < burst_start_gear_ &&
+             (requested_gear_ < multi_shift_start_gear_ &&
               g < previous_gear &&
-              g < burst_start_gear_ &&
+              g < multi_shift_start_gear_ &&
               g > requested_gear_));
 
-        if (burst_progress)
+        if (multi_shift_progress)
         {
-            const bool shifting_up = requested_gear_ > burst_start_gear_;
+            const bool shifting_up = requested_gear_ > multi_shift_start_gear_;
             const InputDevice::Command next_command = shifting_up
                 ? InputDevice::Command::gear_up
                 : InputDevice::Command::gear_down;
-            const bool queued = burst_priority_
+            const bool queued = multi_shift_priority_
                 ? input.request_priority_gear_step(next_command)
                 : input.request_command(next_command);
 
@@ -608,7 +608,7 @@ void Shifter::on_gear_update(
                 requested_gear_ = 0;
                 shift_purpose_ = ShiftPurpose::none;
                 shift_wait_updates_ = 0;
-                set_shift_burst_active(false, 0);
+                set_multi_shift_active(false, 0);
                 coasting.set_remembered_gear(g);
                 learner.cancel_observation();
                 return;
@@ -642,7 +642,7 @@ void Shifter::on_gear_update(
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
         shift_wait_updates_ = 0;
-        set_shift_burst_active(false, 0);
+        set_multi_shift_active(false, 0);
         coasting.on_manual_override(input, g, effective_max_gear, config, logger);
         learner.cancel_observation();
         return;
@@ -652,13 +652,13 @@ void Shifter::on_gear_update(
     {
         const ShiftPurpose purpose = shift_purpose_;
         const int shift_origin =
-            burst_shift_active_ ? burst_start_gear_ : previous_gear;
+            multi_shift_active_ ? multi_shift_start_gear_ : previous_gear;
 
         shift_in_progress_ = false;
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
         shift_wait_updates_ = 0;
-        set_shift_burst_active(false, 0);
+        set_multi_shift_active(false, 0);
 
         if (config.shift_logging && logger)
         {
@@ -712,7 +712,7 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0;
-            set_shift_burst_active(false, 0);
+            set_multi_shift_active(false, 0);
         }
     }
     else if (g >= 1 && g <= effective_max_gear && g != previous_gear)
@@ -738,7 +738,7 @@ void Shifter::reset()
     requested_gear_ = 0;
     shift_purpose_ = ShiftPurpose::none;
     shift_wait_updates_ = 0;
-    set_shift_burst_active(false, 0);
+    set_multi_shift_active(false, 0);
     last_automatic_shift_time_ = {};
 
     load_downshift_cooldown_updates_ = 0;
