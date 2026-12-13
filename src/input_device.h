@@ -3,6 +3,7 @@
 #include "scssdk_input_device.h"
 
 #include <atomic>
+#include <functional>
 
 namespace ecodrive
 {
@@ -29,6 +30,7 @@ namespace ecodrive
         void cancel_burst();
         unsigned pending_gear_up_burst() const;
 
+        void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);
         bool is_clutch_held() const;
 
@@ -77,5 +79,6 @@ namespace ecodrive
         unsigned release_input_index_ = INPUT_GEAR_UP;
 
         bool registered_ = false;
+        std::function<void(const char*)> logger_;
     };
 }
