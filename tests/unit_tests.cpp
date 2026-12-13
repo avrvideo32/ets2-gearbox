@@ -4109,6 +4109,68 @@ TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_exp
     CHECK_EQ(event.value_bool.value, 1);
 }
 
+
+TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
+{
+    const PowertrainContext context = standard_powertrain();
+    auto prepare_hillclimb = [&](Shifter& shifter, Config& config,
+                                 AdaptiveLearner& learner) {
+        // Six decreasing-speed samples establish the hillclimb condition.
+        // RPM remains above the separate low-RPM/load threshold so this test
+        // isolates hillclimb_downshift_enabled.
+        for (int i = 0; i < 6; ++i)
+        {
+            const float speed = 20.0f - 0.05f * static_cast<float>(i);
+            shifter.on_speed_sample(
+                speed, -0.05f, 0.80f, 0.0f, 6, 1000.0f,
+                config, learner, quiet_log);
+        }
+    };
+
+    Config disabled_config;
+    disabled_config.hillclimb_downshift_enabled = false;
+    Shifter disabled_shifter;
+    InputDevice disabled_input;
+    CoastingController disabled_coasting;
+    AdaptiveLearner disabled_learner;
+    prepare_hillclimb(disabled_shifter, disabled_config, disabled_learner);
+
+    disabled_shifter.update_automatic_shifter(
+        disabled_input, 6, 1000.0f, 19.70f, -0.05f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        disabled_config, disabled_coasting, disabled_learner,
+        quiet_log, context);
+
+    CHECK(!disabled_shifter.is_shift_in_progress());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(disabled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    Config enabled_config;
+    enabled_config.hillclimb_downshift_enabled = true;
+    Shifter enabled_shifter;
+    InputDevice enabled_input;
+    CoastingController enabled_coasting;
+    AdaptiveLearner enabled_learner;
+    prepare_hillclimb(enabled_shifter, enabled_config, enabled_learner);
+
+    enabled_shifter.update_automatic_shifter(
+        enabled_input, 6, 1000.0f, 19.70f, -0.05f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        enabled_config, enabled_coasting, enabled_learner,
+        quiet_log, context);
+
+    CHECK(enabled_shifter.is_shift_in_progress());
+    CHECK_EQ(enabled_shifter.requested_gear(), 5);
+    CHECK_EQ(enabled_shifter.shift_purpose(), ShiftPurpose::load_downshift);
+    CHECK_EQ(
+        poll_input(enabled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+}
+
 TEST_CASE(shifter_requests_general_low_rpm_downshift_after_stable_samples)
 {
     Config config;
