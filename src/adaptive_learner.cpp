@@ -187,6 +187,11 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
     else if (speed_delta < -0.015f || throttle >= 0.70f)
         floor = std::min(ECONOMY_FLOOR_MAX_RPM, floor + 50.0f);
 
+    // Keep collecting observations during a new-truck warm-up, but do not
+    // let a tiny or borrowed sample set alter live shift recommendations.
+    if (!recommendations_enabled_)
+        return floor;
+
     if (current_gear + 1 < static_cast<int>(LEARNING_GEAR_COUNT))
     {
         const std::size_t bucket = learning_bucket_index(current_gear, current_gear + 1, throttle, speed_delta);
