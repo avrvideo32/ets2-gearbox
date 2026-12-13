@@ -56,6 +56,7 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(ecodrive_unit_tests
         tests/unit_tests.cpp
+        src/plugin.cpp
         src/telemetry.cpp
         src/config.cpp
         src/input_device.cpp
