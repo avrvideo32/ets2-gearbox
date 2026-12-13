@@ -1185,12 +1185,19 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
         {
             CHECK(input.is_clutch_held());
             CHECK(coasting.is_restore_in_progress());
+
+            // A normal gear command is still accepted: cruise resume has not
+            // been queued before the speed-safe restoration target is reached.
+            CHECK(input.request_command(InputDevice::Command::gear_up));
+            input.cancel_gear_command();
         }
     }
 
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.restore_target_gear(), 0);
+    // Cruise resume is queued only after the final safe gear acknowledgement.
+    CHECK(!input.request_command(InputDevice::Command::gear_up));
 
     // The next input callback releases the held clutch only after target gear
     // telemetry has confirmed the safe engagement gear.
@@ -1932,6 +1939,124 @@ TEST_CASE(shifter_post_neutral_cruise_recovery_uses_priority_single_steps)
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_checks_current_and_target_speed)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_post_neutral_recovery(true);
+
+    shifter.update_automatic_shifter(
+        input, 3, 1700.0f, 12.0f, 0.0f, 0.0f, 0.0f,
+        true, 18.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    // Gear 5 is safe at both 12 m/s and the 18 m/s cruise target. Gear 4
+    // would exceed the safe ceiling at the cruise target; gear 6 would lug
+    // below the minimum recovery RPM at the current speed.
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_respects_engine_rpm_limit)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.rpm_limit = 1250.0f;
+    coasting.set_post_neutral_recovery(true);
+
+    shifter.update_automatic_shifter(
+        input, 3, 1500.0f, 15.0f, 0.0f, 0.0f, 0.0f,
+        true, 15.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    // The safe ceiling is 1100 RPM (engine limit minus 150). Fifth gear
+    // would land around 1303 RPM, so sixth is the only acceptable target.
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_defers_when_target_speed_has_no_safe_gear)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_post_neutral_recovery(true);
+
+    shifter.update_automatic_shifter(
+        input, 3, 1700.0f, 12.0f, 0.0f, 0.0f, 0.0f,
+        true, 22.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK(coasting.is_post_neutral_recovery());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_defers_without_exact_ratios)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    coasting.set_post_neutral_recovery(true);
+
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 15.0f, 0.0f, 0.0f, 0.0f,
+        true, 18.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, PowertrainContext{});
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK(coasting.is_post_neutral_recovery());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_post_neutral_non_cruise_recovery_checks_next_gear_rpm_limit)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_post_neutral_recovery(true);
+
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 15.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    // Fourth gear is predicted at about 1705 RPM, just above the 1700-RPM
+    // recovery ceiling, so the high-RPM fallback must not request it.
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
