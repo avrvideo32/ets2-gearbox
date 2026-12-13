@@ -261,7 +261,20 @@ namespace ecodrive
             if (next_attempt_ns > 0 && current_time_ns < next_attempt_ns)
                 return SCS_RESULT_not_found;
 
-            attempts_left = cruise_resume_attempts_left_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+            // Cancellation can race with the input callback. Use a CAS
+            // loop so a concurrent reset cannot underflow the attempt counter.
+            attempts_left = cruise_resume_attempts_left_.load(std::memory_order_acquire);
+            while (attempts_left > 0 &&
+                   !cruise_resume_attempts_left_.compare_exchange_weak(
+                       attempts_left, attempts_left - 1,
+                       std::memory_order_acq_rel,
+                       std::memory_order_acquire))
+            {
+            }
+            if (attempts_left == 0)
+                return SCS_RESULT_not_found;
+
+            --attempts_left;
             cruise_resume_next_attempt_ns_.store(
                 current_time_ns + CRUISE_RESUME_RETRY_COOLDOWN_NS,
                 std::memory_order_release);
