@@ -1004,6 +1004,8 @@ void Shifter::on_gear_update(
             }
 
             input.cancel_gear_command();
+            if (shift_purpose_ == ShiftPurpose::cruise_economy)
+                learner.record_shift_acknowledgement_failure();
             learner.cancel_observation();
             if (shift_purpose_ == ShiftPurpose::coast_downshift)
                 coasting.stop_gear_coasting();
