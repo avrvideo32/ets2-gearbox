@@ -180,7 +180,7 @@ void complete_restore_with_fresh_clutch_readback(
     coasting.update_restore_logic(
         input, confirmed_gear, false, effective_max_gear, config, logger,
         shift_in_progress, requested_gear, shift_purpose, shift_wait_updates,
-        static_cast<float>(std::max(1, config.restore_wait_updates)));
+        static_cast<float>(config.restore_wait_updates) + 1.0f);
 }
 
 class FailingReadBuffer final : public std::streambuf
