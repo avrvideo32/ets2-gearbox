@@ -561,11 +561,9 @@ TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity
     TelemetryIntegrationFixture fixture;
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
 
-    scs_named_value_t incomplete_attributes[1]{};
-    incomplete_attributes[0].name = nullptr;
     scs_telemetry_configuration_t incomplete_configuration{};
     incomplete_configuration.id = SCS_TELEMETRY_CONFIG_truck;
-    incomplete_configuration.attributes = incomplete_attributes;
+    incomplete_configuration.attributes = nullptr;
     CHECK(fixture.host.emit_configuration(incomplete_configuration));
     CHECK(fixture.telemetry.truck_configuration_incomplete());
 
