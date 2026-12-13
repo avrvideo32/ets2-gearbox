@@ -113,30 +113,37 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     open_file_log();
     input_device_.set_logger([this](const char* message) { this->log(message); });
 
-    struct ChannelReg { const char* name; scs_value_type_t type; };
+    struct ChannelReg
+    {
+        const char* name;
+        scs_value_type_t type;
+        scs_u32_t flags;
+    };
     const ChannelReg channels[] =
     {
-        { CHANNEL_RPM, SCS_VALUE_TYPE_float },
-        { CHANNEL_SPEED, SCS_VALUE_TYPE_float },
-        { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float },
-        { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float },
-        { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float },
-        { CHANNEL_GEAR, SCS_VALUE_TYPE_s32 },
-        { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float },
-        { CHANNEL_CRUISE, SCS_VALUE_TYPE_float },
-        { CHANNEL_FUEL, SCS_VALUE_TYPE_float },
-        { CHANNEL_LINEAR_ACCEL, SCS_VALUE_TYPE_fvector },
-        { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement },
-        { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool },
-        { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32 },
-        { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float },
-        { CHANNEL_AVG_CONSUMPTION, SCS_VALUE_TYPE_float }
+        // These channels drive automatic control and freshness checks. Ask
+        // SCS for each-frame callbacks even when a value remains unchanged.
+        { CHANNEL_RPM, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_SPEED, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_GEAR, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_each_frame },
+        { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_CRUISE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_LINEAR_ACCEL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none },
+        { CHANNEL_AVG_CONSUMPTION, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none }
     };
 
     for (const auto& ch : channels)
     {
         params.register_for_channel(ch.name, SCS_U32_NIL, ch.type,
-            SCS_TELEMETRY_CHANNEL_FLAG_none, telemetry_channel_callback, this);
+            ch.flags, telemetry_channel_callback, this);
     }
 
     params.register_for_event(SCS_TELEMETRY_EVENT_configuration,
