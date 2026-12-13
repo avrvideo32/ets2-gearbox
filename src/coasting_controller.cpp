@@ -56,6 +56,9 @@ bool CoastingController::should_start_coasting(bool manual_driver_wants_drive, u
     if (!config.neutral_coasting_enabled)
         return false;
 
+    if (!std::isfinite(current_speed) || !std::isfinite(sim_throttle))
+        return false;
+
     const float abs_speed = std::fabs(current_speed);
     if (abs_speed < NEUTRAL_COASTING_MIN_SPEED)
         return false;
@@ -71,7 +74,7 @@ bool CoastingController::should_start_coasting(bool manual_driver_wants_drive, u
 
 void CoastingController::start_coasting(int current_gear, float current_speed, float current_cruise, const Config& config, const std::function<void(const char*)>& logger)
 {
-    if (current_gear <= 0)
+    if (current_gear <= 0 || !std::isfinite(current_speed) || !std::isfinite(current_cruise))
     {
         neutral_in_progress_ = false;
         return;
@@ -98,11 +101,20 @@ void CoastingController::start_coasting(int current_gear, float current_speed, f
 
 int CoastingController::calculate_speed_matched_gear(float speed, int takeoff_gear, int remembered, int effective_max_gear, const PowertrainContext& context) const
 {
+    // Normalize caller-supplied limits before using std::clamp; clamp requires
+    // its lower bound to be no greater than its upper bound.
+    const int maximum_gear = std::clamp(effective_max_gear, 1, 32);
+    const int safe_takeoff_gear = std::clamp(takeoff_gear, 1, maximum_gear);
+
+    if (!std::isfinite(speed))
+        return safe_takeoff_gear;
+
     const float abs_speed = std::fabs(speed);
     if (abs_speed <= STANDSTILL_SPEED_THRESHOLD)
-        return takeoff_gear;
+        return safe_takeoff_gear;
 
-    const int rolling_minimum = rolling_recovery_min_gear(abs_speed, takeoff_gear, effective_max_gear);
+    const int rolling_minimum =
+        rolling_recovery_min_gear(abs_speed, safe_takeoff_gear, maximum_gear);
 
     if (context.has_exact_ratios())
     {
@@ -110,7 +122,7 @@ int CoastingController::calculate_speed_matched_gear(float speed, int takeoff_ge
         float best_diff = 99999.0f;
         constexpr float TARGET_REENGAGE_RPM = 1250.0f;
 
-        for (int g = effective_max_gear; g >= rolling_minimum; --g)
+        for (int g = maximum_gear; g >= rolling_minimum; --g)
         {
             const float landing_rpm = context.calculate_engine_rpm(g, abs_speed);
             if (landing_rpm >= 1050.0f && landing_rpm <= 1700.0f)
@@ -125,22 +137,22 @@ int CoastingController::calculate_speed_matched_gear(float speed, int takeoff_ge
         }
 
         if (best_diff < 90000.0f)
-            return std::clamp(best_gear, rolling_minimum, effective_max_gear);
+            return std::clamp(best_gear, rolling_minimum, maximum_gear);
     }
 
     const float max_speed_reference = 25.0f;
-    const float speed_per_gear = max_speed_reference / static_cast<float>(std::max(1, effective_max_gear));
+    const float speed_per_gear = max_speed_reference / static_cast<float>(maximum_gear);
     int speed_gear = static_cast<int>(std::round(abs_speed / speed_per_gear));
-    speed_gear = std::clamp(speed_gear, rolling_minimum, effective_max_gear);
+    speed_gear = std::clamp(speed_gear, rolling_minimum, maximum_gear);
 
-    if (remembered >= takeoff_gear && remembered <= effective_max_gear && coasting_start_speed_ > STANDSTILL_SPEED_THRESHOLD)
+    if (remembered >= safe_takeoff_gear && remembered <= maximum_gear && coasting_start_speed_ > STANDSTILL_SPEED_THRESHOLD)
     {
         const float speed_ratio = std::clamp(abs_speed / coasting_start_speed_, 0.20f, 1.05f);
         const int scaled_gear = std::clamp(static_cast<int>(std::round(remembered * speed_ratio)), rolling_minimum, remembered);
         speed_gear = std::max(speed_gear, scaled_gear);
     }
 
-    return std::clamp(speed_gear, rolling_minimum, effective_max_gear);
+    return std::clamp(speed_gear, rolling_minimum, maximum_gear);
 }
 
 void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore)

@@ -85,7 +85,21 @@ cmake --build build --config Debug
 
 With the Visual Studio generator, the Release DLL is normally produced at `build\Release\ecodrive.dll`.
 
-The GitHub Actions workflow configures an x64 build, compiles Debug and Release, and uploads the Release DLL as the `ets2-gearbox-release` workflow artifact. It currently verifies compilation only; it does not run automated unit or integration tests.
+The GitHub Actions workflow configures an x64 build, compiles Debug and Release, runs the unit tests with CTest in both configurations, and uploads the Release DLL as the `ets2-gearbox-release` workflow artifact. Version-tag pushes also publish the DLL as a GitHub Release.
+
+## Unit tests
+
+The project uses CTest with a small dependency-free C++ test runner. Tests can be run locally on Windows with:
+
+```powershell
+cmake -S . -B build -A x64 -DBUILD_TESTING=ON
+cmake --build build --config Debug
+ctest --test-dir build -C Debug --output-on-failure
+```
+
+The test suite covers configuration parsing and clamping, powertrain RPM calculations, wheel-radius calibration, adaptive-learning observations, trip/fuel statistics, coasting safety gates, recovery gear selection, SCS input press/release scheduling, automatic shift decisions, burst progression, manual overrides, and shift timeouts.
+
+These are component-level tests. They do not replace in-game validation of telemetry channel semantics, actual transmission behavior, or the SCS plugin lifecycle.
 
 ## Project layout
 
@@ -110,7 +124,7 @@ For the callback flow and design notes, read **[docs/ARCHITECTURE.md](docs/ARCHI
 - The adaptive learner is heuristic and in-memory; it does not persist per-truck learning.
 - The periodic efficiency report is cumulative for the plugin session. It is not reset automatically at job completion.
 - Timing thresholds expressed in telemetry updates vary in real time with the game's update rate.
-- There is no automated test suite at present. In-game testing is still needed for behavior that depends on SCS callbacks and vehicle-specific transmission data.
+- The unit tests simulate SCS input callback flags, but do not load ETS2/ATS or validate real game telemetry. In-game testing is still needed for behavior that depends on SCS callback timing and vehicle-specific transmission data.
 
 ## Contributing
 

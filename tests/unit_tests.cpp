@@ -1,0 +1,1168 @@
+#include "adaptive_learner.h"
+#include "coasting_controller.h"
+#include "config.h"
+#include "input_device.h"
+#include "shifter.h"
+#include "shift_types.h"
+#include "trip_tracker.h"
+
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <exception>
+#include <iostream>
+#include <limits>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace test
+{
+struct TestCase
+{
+    const char* name;
+    void (*run)();
+};
+
+inline std::vector<TestCase>& registry()
+{
+    static std::vector<TestCase> cases;
+    return cases;
+}
+
+struct Registrar
+{
+    Registrar(const char* name, void (*run)())
+    {
+        registry().push_back({name, run});
+    }
+};
+
+inline int& failure_count()
+{
+    static int value = 0;
+    return value;
+}
+
+inline void check(
+    bool condition,
+    const char* expression,
+    const char* file,
+    int line)
+{
+    if (!condition)
+    {
+        ++failure_count();
+        std::cerr << file << ':' << line
+                  << ": CHECK failed: " << expression << '\n';
+    }
+}
+
+inline int run_all()
+{
+    int passed = 0;
+    for (const TestCase& test_case : registry())
+    {
+        const int before = failure_count();
+        try
+        {
+            test_case.run();
+        }
+        catch (const std::exception& error)
+        {
+            ++failure_count();
+            std::cerr << "[EXCEPTION] " << test_case.name
+                      << ": " << error.what() << '\n';
+        }
+        catch (...)
+        {
+            ++failure_count();
+            std::cerr << "[EXCEPTION] " << test_case.name
+                      << ": unknown exception\n";
+        }
+
+        if (failure_count() == before)
+        {
+            ++passed;
+            std::cout << "[PASS] " << test_case.name << '\n';
+        }
+        else
+        {
+            std::cout << "[FAIL] " << test_case.name << '\n';
+        }
+    }
+
+    std::cout << "\n" << passed << "/" << registry().size()
+              << " test cases passed; " << failure_count()
+              << " assertion(s) failed.\n";
+    return failure_count() == 0 ? 0 : 1;
+}
+}
+
+#define TEST_CASE(name) \
+    void name(); \
+    const test::Registrar register_##name(#name, name); \
+    void name()
+
+#define CHECK(expression) \
+    test::check(static_cast<bool>(expression), #expression, __FILE__, __LINE__)
+
+#define CHECK_EQ(actual, expected) \
+    test::check(((actual) == (expected)), #actual " == " #expected, __FILE__, __LINE__)
+
+#define CHECK_NEAR(actual, expected, tolerance) \
+    test::check( \
+        std::isfinite(static_cast<double>(actual)) && \
+        std::fabs(static_cast<double>(actual) - static_cast<double>(expected)) <= \
+            static_cast<double>(tolerance), \
+        #actual " ~= " #expected, __FILE__, __LINE__)
+
+namespace
+{
+using namespace ecodrive;
+
+void quiet_log(const char*)
+{
+}
+
+PowertrainContext standard_powertrain()
+{
+    PowertrainContext context;
+    context.differential_ratio = 3.5f;
+    context.wheel_radius = 0.5f;
+    context.rpm_limit = 2300.0f;
+    context.forward_ratios = {4.0f, 3.0f, 2.2f, 1.7f, 1.3f, 1.0f};
+    return context;
+}
+
+scs_result_t poll_input(
+    InputDevice& input,
+    scs_input_event_t& event,
+    scs_u32_t flags = 0)
+{
+    return input.handle_event(&event, flags);
+}
+}
+
+// -----------------------------------------------------------------------------
+// Configuration defaults, parsing, precedence and validation.
+// -----------------------------------------------------------------------------
+
+TEST_CASE(config_defaults_match_the_documented_baseline)
+{
+    Config config;
+    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
+    CHECK_NEAR(config.downshift_rpm, 900.0f, 0.001f);
+    CHECK_NEAR(config.min_upshift_throttle, 0.10f, 0.001f);
+    CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
+    CHECK_EQ(config.max_forward_gear, 16);
+    CHECK_EQ(config.takeoff_gear, 1);
+    CHECK(config.multi_upshift_enabled);
+    CHECK_EQ(config.multi_upshift_max_gear, 5);
+    CHECK(config.neutral_coasting_enabled);
+    CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
+    CHECK_EQ(config.restore_wait_updates, 2u);
+    CHECK(config.cruise_economy_enabled);
+    CHECK(config.adaptive_learning_enabled);
+    CHECK(config.brake_downshift_enabled);
+    CHECK(config.retarder_downshift_enabled);
+    CHECK(config.speed_limit_awareness_enabled);
+    CHECK(!config.telemetry_logging);
+    CHECK(config.shift_logging);
+    CHECK_EQ(config.trip_summary_interval_minutes, 5u);
+}
+
+TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
+{
+    Config config;
+    std::istringstream input(
+        "# leading comment\n"
+        "; semicolon comment\n"
+        "[legacy section]\n"
+        "  upshift_rpm = 1450 \n"
+        "downshift_rpm=1000\n"
+        "multi_upshift_enabled=OFF\n"
+        "multi_upshift_max_gear=12\n"
+        "neutral_coasting_enabled=0\n"
+        "retarder_downshift_enabled=yes\n"
+        "speed_limit_awareness_enabled=no\n"
+        "trip_summary_interval_minutes=0\n"
+        "unknown_future_setting=123\n"
+        "this line has no equals sign\n");
+
+    CHECK(config.load_from_stream(input));
+    CHECK_NEAR(config.upshift_rpm, 1450.0f, 0.001f);
+    CHECK_NEAR(config.downshift_rpm, 1000.0f, 0.001f);
+    CHECK(!config.multi_upshift_enabled);
+    CHECK_EQ(config.multi_upshift_max_gear, 12);
+    CHECK(!config.neutral_coasting_enabled);
+    CHECK(config.retarder_downshift_enabled);
+    CHECK(!config.speed_limit_awareness_enabled);
+    CHECK_EQ(config.trip_summary_interval_minutes, 0u);
+}
+
+TEST_CASE(config_parser_rejects_malformed_and_non_finite_values)
+{
+    Config config;
+    std::istringstream input(
+        "upshift_rpm=nan\n"
+        "downshift_rpm=900rpm\n"
+        "min_upshift_throttle=inf\n"
+        "automatic_shift_cooldown_ms=250ms\n"
+        "multi_upshift_enabled=maybe\n"
+        "restore_wait_updates=3xyz\n");
+
+    CHECK(config.load_from_stream(input));
+    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
+    CHECK_NEAR(config.downshift_rpm, 900.0f, 0.001f);
+    CHECK_NEAR(config.min_upshift_throttle, 0.10f, 0.001f);
+    CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
+    CHECK(config.multi_upshift_enabled);
+    CHECK_EQ(config.restore_wait_updates, 2u);
+}
+
+TEST_CASE(config_parser_rejects_negative_unsigned_values)
+{
+    Config config;
+    std::istringstream input(
+        "automatic_shift_cooldown_ms=-1\n"
+        "coast_zero_throttle_delay_updates=-2\n"
+        "restore_wait_updates=-3\n"
+        "trip_summary_interval_minutes=-4\n");
+
+    CHECK(config.load_from_stream(input));
+    CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
+    CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
+    CHECK_EQ(config.restore_wait_updates, 2u);
+    CHECK_EQ(config.trip_summary_interval_minutes, 5u);
+}
+
+TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
+{
+    Config config;
+    std::istringstream input(
+        "upshift_rpm=10000\n"
+        "downshift_rpm=3000\n"
+        "min_upshift_throttle=2\n"
+        "restore_throttle=-1\n"
+        "max_forward_gear=99\n"
+        "takeoff_gear=0\n"
+        "multi_upshift_max_gear=99\n"
+        "restore_wait_updates=0\n"
+        "coast_zero_throttle_delay_updates=5000\n"
+        "automatic_shift_cooldown_ms=1\n"
+        "hillclimb_throttle_threshold=0\n"
+        "hillclimb_rpm_threshold=5000\n"
+        "load_downshift_rpm=100\n"
+        "cruise_economy_min_rpm=3000\n"
+        "brake_downshift_threshold=0\n"
+        "trip_summary_interval_minutes=999\n");
+
+    CHECK(config.load_from_stream(input));
+    CHECK_NEAR(config.upshift_rpm, 2500.0f, 0.001f);
+    CHECK_NEAR(config.downshift_rpm, 2000.0f, 0.001f);
+    CHECK_NEAR(config.min_upshift_throttle, 1.0f, 0.001f);
+    CHECK_NEAR(config.restore_throttle, 0.01f, 0.001f);
+    CHECK_EQ(config.max_forward_gear, 32);
+    CHECK_EQ(config.takeoff_gear, 1);
+    CHECK_EQ(config.multi_upshift_max_gear, 32);
+    CHECK_EQ(config.restore_wait_updates, 1u);
+    CHECK_EQ(config.coast_zero_throttle_delay_updates, 300u);
+    CHECK_EQ(config.automatic_shift_cooldown_ms, 50u);
+    CHECK_NEAR(config.hillclimb_throttle_threshold, 0.10f, 0.001f);
+    CHECK_NEAR(config.hillclimb_rpm_threshold, 2200.0f, 0.001f);
+    CHECK_NEAR(config.load_downshift_rpm, 500.0f, 0.001f);
+    CHECK_NEAR(config.cruise_economy_min_rpm, 2200.0f, 0.001f);
+    CHECK_NEAR(config.brake_downshift_threshold, 0.05f, 0.001f);
+    CHECK_EQ(config.trip_summary_interval_minutes, 120u);
+}
+
+TEST_CASE(config_logging_level_overrides_legacy_boolean_keys)
+{
+    Config config;
+    std::istringstream input(
+        "telemetry_logging=off\n"
+        "shift_logging=off\n"
+        "logging_level=verbose\n"
+        "telemetry_logging=off\n"
+        "shift_logging=off\n");
+
+    CHECK(config.load_from_stream(input));
+    CHECK(config.telemetry_logging);
+    CHECK(config.shift_logging);
+}
+
+TEST_CASE(config_legacy_logging_booleans_work_without_logging_level)
+{
+    Config config;
+    std::istringstream input(
+        "telemetry_logging=YES\n"
+        "shift_logging=off\n");
+
+    CHECK(config.load_from_stream(input));
+    CHECK(config.telemetry_logging);
+    CHECK(!config.shift_logging);
+}
+
+// -----------------------------------------------------------------------------
+// Powertrain calculations and wheel-radius calibration.
+// -----------------------------------------------------------------------------
+
+TEST_CASE(powertrain_engine_rpm_uses_wheel_gear_and_differential_ratios)
+{
+    const PowertrainContext context = standard_powertrain();
+    constexpr float speed = 10.0f;
+    constexpr float wheel_rpm = (speed / 0.5f) * (60.0f / 6.2831853f);
+    const float expected = wheel_rpm * 3.0f * 3.5f;
+
+    CHECK(context.has_exact_ratios());
+    CHECK_NEAR(context.calculate_engine_rpm(2, speed), expected, 0.1f);
+}
+
+TEST_CASE(powertrain_engine_rpm_is_symmetric_for_reverse_speed)
+{
+    const PowertrainContext context = standard_powertrain();
+    CHECK_NEAR(
+        context.calculate_engine_rpm(3, -12.0f),
+        context.calculate_engine_rpm(3, 12.0f),
+        0.001f);
+}
+
+TEST_CASE(powertrain_engine_rpm_returns_zero_for_invalid_inputs)
+{
+    PowertrainContext context = standard_powertrain();
+    CHECK_NEAR(context.calculate_engine_rpm(0, 20.0f), 0.0f, 0.001f);
+    CHECK_NEAR(context.calculate_engine_rpm(99, 20.0f), 0.0f, 0.001f);
+    CHECK_NEAR(context.calculate_engine_rpm(1, 0.05f), 0.0f, 0.001f);
+
+    context.wheel_radius = std::numeric_limits<float>::quiet_NaN();
+    CHECK_NEAR(context.calculate_engine_rpm(1, 20.0f), 0.0f, 0.001f);
+
+    context = standard_powertrain();
+    CHECK_NEAR(
+        context.calculate_engine_rpm(
+            1, std::numeric_limits<float>::infinity()),
+        0.0f,
+        0.001f);
+}
+
+TEST_CASE(powertrain_wheel_radius_calibration_recovers_the_known_radius)
+{
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios[1] = 2.0f;
+    constexpr float known_radius = 0.50f;
+    constexpr float speed =
+        known_radius * 6.2831853f * 1200.0f / (60.0f * 2.0f * 3.5f);
+
+    context.wheel_radius = 0.51f;
+    context.calibrate_wheel_radius(2, speed, 1200.0f);
+
+    CHECK(context.wheel_radius_calibrated);
+    CHECK_NEAR(context.wheel_radius, known_radius, 0.001f);
+}
+
+TEST_CASE(powertrain_wheel_radius_calibration_smooths_later_samples)
+{
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios[1] = 2.0f;
+    context.wheel_radius = 0.50f;
+    context.wheel_radius_calibrated = true;
+
+    constexpr float next_radius = 0.55f;
+    constexpr float speed =
+        next_radius * 6.2831853f * 1200.0f / (60.0f * 2.0f * 3.5f);
+
+    context.calibrate_wheel_radius(2, speed, 1200.0f);
+    CHECK_NEAR(context.wheel_radius, 0.501f, 0.0001f);
+}
+
+TEST_CASE(powertrain_wheel_radius_calibration_rejects_implausible_samples)
+{
+    PowertrainContext context = standard_powertrain();
+    context.wheel_radius = 0.51f;
+
+    context.calibrate_wheel_radius(2, 1.0f, 1200.0f);
+    context.calibrate_wheel_radius(2, 20.0f, 500.0f);
+    context.calibrate_wheel_radius(
+        2, std::numeric_limits<float>::quiet_NaN(), 1200.0f);
+
+    CHECK(!context.wheel_radius_calibrated);
+    CHECK_NEAR(context.wheel_radius, 0.51f, 0.0001f);
+}
+
+// -----------------------------------------------------------------------------
+// Adaptive learning observations and cruise RPM floor.
+// -----------------------------------------------------------------------------
+
+TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+
+    for (int i = 0; i < 130; ++i)
+        learner.on_speed_update(39.9f, 1200.0f, 5, false, {});
+
+    CHECK(learner.is_observation_pending());
+
+    for (int i = 0; i < 119; ++i)
+        learner.on_speed_update(39.9f, 1200.0f, 6, false, {});
+
+    CHECK(learner.is_observation_pending());
+    learner.on_speed_update(39.9f, 1200.0f, 6, false, {});
+    CHECK(!learner.is_observation_pending());
+}
+
+TEST_CASE(adaptive_learner_raises_floor_after_three_failed_shift_observations)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 3; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+
+    const float floor =
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
+    CHECK_NEAR(floor, 1200.0f, 0.001f);
+}
+
+TEST_CASE(adaptive_learner_does_not_penalize_three_successful_observations)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 3; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.finish_observation(40.0f, 1300.0f, false, false, {});
+    }
+
+    const float floor =
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
+    CHECK_NEAR(floor, 1100.0f, 0.001f);
+}
+
+TEST_CASE(adaptive_learner_keeps_load_and_speed_trend_buckets_separate)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 3; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.2f, 0.0f);
+        learner.finish_observation(39.5f, 1300.0f, false, false, {});
+    }
+
+    const float trained_bucket =
+        learner.calculate_cruise_rpm_floor(5, 0.0f, 0.2f, 1050.0f);
+    const float different_bucket =
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
+
+    CHECK_NEAR(trained_bucket, 1150.0f, 0.001f);
+    CHECK_NEAR(different_bucket, 1100.0f, 0.001f);
+}
+
+TEST_CASE(adaptive_learner_cancel_and_reset_discard_pending_observations)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+    learner.cancel_observation();
+
+    CHECK(!learner.is_observation_pending());
+    learner.finish_observation(39.0f, 1200.0f, false, false, {});
+    CHECK_NEAR(
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1100.0f,
+        0.001f);
+
+    learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+    learner.reset();
+    CHECK(!learner.is_observation_pending());
+}
+
+TEST_CASE(adaptive_learner_rejects_invalid_observation_data)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(0, 1, 40.0f, 0.8f, 0.0f);
+    CHECK(!learner.is_observation_pending());
+
+    learner.start_observation(5, 7, 40.0f, 0.8f, 0.0f);
+    CHECK(!learner.is_observation_pending());
+
+    learner.start_observation(
+        5, 6, std::numeric_limits<float>::quiet_NaN(), 0.8f, 0.0f);
+    CHECK(!learner.is_observation_pending());
+
+    learner.start_observation(5, 6, 40.0f, 0.8f, 0.0f);
+    learner.finish_observation(
+        std::numeric_limits<float>::quiet_NaN(), 1200.0f, false, false, {});
+    CHECK(!learner.is_observation_pending());
+}
+
+// -----------------------------------------------------------------------------
+// Trip distance, timing, fuel and shift statistics.
+// -----------------------------------------------------------------------------
+
+TEST_CASE(trip_tracker_counts_forward_reverse_drive_and_neutral_coast)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.5f);
+    tracker.on_rpm_sample(900.0f, -10.0f, 2, 0.5f);
+    tracker.on_rpm_sample(0.0f, -10.0f, 0, 0.5f);
+
+    const auto& metrics = tracker.metrics();
+    CHECK_NEAR(metrics.distance_meters, 15.0f, 0.001f);
+    CHECK_NEAR(metrics.drive_time_seconds, 1.0f, 0.001f);
+    CHECK_NEAR(metrics.coast_time_seconds, 0.5f, 0.001f);
+    CHECK_EQ(metrics.rpm_sample_count, 2ull);
+    CHECK_NEAR(metrics.rpm_sample_sum, 1900.0, 0.001);
+}
+
+TEST_CASE(trip_tracker_ignores_invalid_sample_durations_and_non_finite_telemetry)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.0f);
+    tracker.on_rpm_sample(1000.0f, 10.0f, 3, -0.5f);
+    tracker.on_rpm_sample(1000.0f, 10.0f, 3, 1.0f);
+    tracker.on_rpm_sample(
+        1000.0f, 10.0f, 3, std::numeric_limits<float>::quiet_NaN());
+    tracker.on_rpm_sample(
+        1000.0f, std::numeric_limits<float>::infinity(), 3, 0.5f);
+
+    CHECK_NEAR(tracker.metrics().distance_meters, 0.0f, 0.001f);
+    CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.0f, 0.001f);
+    CHECK_EQ(tracker.metrics().rpm_sample_count, 0ull);
+}
+
+TEST_CASE(trip_tracker_does_not_add_invalid_rpm_to_average)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(
+        std::numeric_limits<float>::quiet_NaN(), 10.0f, 3, 0.5f);
+
+    CHECK_NEAR(tracker.metrics().distance_meters, 5.0f, 0.001f);
+    CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.5f, 0.001f);
+    CHECK_EQ(tracker.metrics().rpm_sample_count, 0ull);
+}
+
+TEST_CASE(trip_tracker_filters_fuel_noise_and_large_single_sample_drops)
+{
+    TripTracker tracker;
+    tracker.on_fuel_sample(100.0f);
+    tracker.on_fuel_sample(99.997f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+
+    tracker.on_fuel_sample(99.897f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.1f, 0.001f);
+
+    // Large discontinuity is treated as a refuel/glitch and used as a new base.
+    tracker.on_fuel_sample(99.50f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.1f, 0.001f);
+
+    tracker.on_fuel_sample(99.35f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.25f, 0.001f);
+}
+
+TEST_CASE(trip_tracker_ignores_non_finite_and_negative_fuel_samples)
+{
+    TripTracker tracker;
+    tracker.on_fuel_sample(100.0f);
+    tracker.on_fuel_sample(std::numeric_limits<float>::quiet_NaN());
+    tracker.on_fuel_sample(std::numeric_limits<float>::infinity());
+    tracker.on_fuel_sample(-1.0f);
+    tracker.on_fuel_sample(99.8f);
+
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.2f, 0.001f);
+    CHECK_NEAR(tracker.metrics().current_fuel, 99.8f, 0.001f);
+}
+
+TEST_CASE(trip_tracker_counts_multi_step_shift_purposes)
+{
+    TripTracker tracker;
+    tracker.on_shift_confirmed(ShiftPurpose::automatic, 3, 6);
+    tracker.on_shift_confirmed(ShiftPurpose::brake_downshift, 6, 4);
+    tracker.on_shift_confirmed(ShiftPurpose::cruise_economy, 6, 7);
+    tracker.on_shift_confirmed(ShiftPurpose::neutralize, 7, 0);
+    tracker.on_shift_confirmed(ShiftPurpose::restore, 0, 1);
+
+    const auto& metrics = tracker.metrics();
+    CHECK_EQ(metrics.total_shifts, 8u);
+    CHECK_EQ(metrics.automatic_upshifts, 3u);
+    CHECK_EQ(metrics.automatic_downshifts, 2u);
+    CHECK_EQ(metrics.cruise_economy_shifts, 1u);
+    CHECK_EQ(metrics.neutral_coasts, 1u);
+    CHECK_EQ(metrics.restore_shifts, 1u);
+}
+
+TEST_CASE(trip_tracker_ignores_unconfirmed_and_no_op_shifts)
+{
+    TripTracker tracker;
+    tracker.on_shift_confirmed(ShiftPurpose::none, 3, 4);
+    tracker.on_shift_confirmed(ShiftPurpose::automatic, 4, 4);
+
+    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+    CHECK_EQ(tracker.metrics().automatic_upshifts, 0u);
+    CHECK_EQ(tracker.metrics().automatic_downshifts, 0u);
+}
+
+TEST_CASE(trip_tracker_periodic_reports_use_elapsed_time_and_can_be_disabled)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::time_point(std::chrono::seconds(10));
+    TripTracker tracker;
+
+    CHECK(!tracker.check_periodic_report(start, 5));
+    CHECK(!tracker.check_periodic_report(start + std::chrono::minutes(4), 5));
+    CHECK(tracker.check_periodic_report(start + std::chrono::minutes(5), 5));
+    CHECK(!tracker.check_periodic_report(start + std::chrono::minutes(9), 5));
+    CHECK(tracker.check_periodic_report(start + std::chrono::minutes(10), 5));
+    CHECK(!tracker.check_periodic_report(start + std::chrono::minutes(20), 0));
+}
+
+TEST_CASE(trip_tracker_reset_clears_metrics_and_report_timer)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::time_point(std::chrono::seconds(10));
+    TripTracker tracker;
+    tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.5f);
+    tracker.on_fuel_sample(100.0f);
+    tracker.on_fuel_sample(99.8f);
+    CHECK(!tracker.check_periodic_report(start, 1));
+
+    tracker.reset();
+    CHECK_NEAR(tracker.metrics().distance_meters, 0.0f, 0.001f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+    CHECK(!tracker.check_periodic_report(start + std::chrono::minutes(10), 1));
+}
+
+// -----------------------------------------------------------------------------
+// Coasting debounce, safety gates and recovery gear selection.
+// -----------------------------------------------------------------------------
+
+TEST_CASE(coasting_requires_the_configured_zero_throttle_debounce)
+{
+    Config config;
+    config.coast_zero_throttle_delay_updates = 3;
+    CoastingController coasting;
+
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config);
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config);
+    CHECK(!coasting.should_start_coasting(
+        false, 0, false, 0.0f, 6, 10.0f, config));
+
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config);
+    CHECK(coasting.should_start_coasting(
+        false, 0, false, 0.0f, 6, 10.0f, config));
+}
+
+TEST_CASE(coasting_is_blocked_by_driver_intent_braking_grace_slope_and_low_speed)
+{
+    Config config;
+    config.coast_zero_throttle_delay_updates = 1;
+    CoastingController coasting;
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config);
+
+    CHECK(!coasting.should_start_coasting(
+        true, 0, false, 0.0f, 6, 10.0f, config));
+    CHECK(!coasting.should_start_coasting(
+        false, 1, false, 0.0f, 6, 10.0f, config));
+    CHECK(!coasting.should_start_coasting(
+        false, 0, true, 0.0f, 6, 10.0f, config));
+    CHECK(!coasting.should_start_coasting(
+        false, 0, false, 0.1f, 6, 10.0f, config));
+    CHECK(!coasting.should_start_coasting(
+        false, 0, false, 0.0f, 6, 4.0f, config));
+
+    PowertrainContext uphill;
+    uphill.grade_percent = 3.0f;
+    CHECK(!coasting.should_start_coasting(
+        false, 0, false, 0.0f, 6, 10.0f, config, uphill));
+
+    config.neutral_coasting_enabled = false;
+    CHECK(!coasting.should_start_coasting(
+        false, 0, false, 0.0f, 6, 10.0f, config));
+}
+
+TEST_CASE(coasting_refuses_non_finite_speed)
+{
+    Config config;
+    config.coast_zero_throttle_delay_updates = 1;
+    CoastingController coasting;
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config);
+
+    CHECK(!coasting.should_start_coasting(
+        false, 0, false, 0.0f, 6,
+        std::numeric_limits<float>::quiet_NaN(), config));
+}
+
+TEST_CASE(coasting_fallback_recovery_gear_is_bounded_by_available_gears)
+{
+    CoastingController coasting;
+    const int normal = coasting.calculate_speed_matched_gear(
+        10.0f, 1, 0, 16);
+    CHECK(normal >= 3);
+    CHECK(normal <= 16);
+
+    const int invalid_limits = coasting.calculate_speed_matched_gear(
+        20.0f, 8, 0, 3);
+    CHECK_EQ(invalid_limits, 3);
+
+    const int nan_speed = coasting.calculate_speed_matched_gear(
+        std::numeric_limits<float>::quiet_NaN(), 2, 0, 6);
+    CHECK_EQ(nan_speed, 2);
+}
+
+TEST_CASE(coasting_exact_ratio_recovery_selects_a_safe_landing_rpm)
+{
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    const int gear =
+        coasting.calculate_speed_matched_gear(15.0f, 1, 0, 6, context);
+    CHECK_EQ(gear, 5);
+
+    const float landing_rpm = context.calculate_engine_rpm(gear, 15.0f);
+    CHECK(landing_rpm >= 1050.0f);
+    CHECK(landing_rpm <= 1700.0f);
+}
+
+TEST_CASE(coasting_remembers_gear_and_cruise_when_entering_neutral)
+{
+    Config config;
+    CoastingController coasting;
+
+    coasting.start_coasting(7, 15.0f, 22.0f, config, {});
+    CHECK(coasting.is_neutral_in_progress());
+    CHECK_EQ(coasting.remembered_gear(), 7);
+    CHECK_NEAR(coasting.remembered_cruise_speed(), 22.0f, 0.001f);
+
+    coasting.reset();
+    CHECK(!coasting.is_neutral_in_progress());
+    CHECK_EQ(coasting.remembered_gear(), 0);
+    CHECK_NEAR(coasting.remembered_cruise_speed(), 0.0f, 0.001f);
+}
+
+// -----------------------------------------------------------------------------
+// SCS input command queue and per-frame multi-step burst delivery.
+// -----------------------------------------------------------------------------
+
+TEST_CASE(input_device_releases_each_single_command)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    CHECK(!input.request_command(InputDevice::Command::gear_down));
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(input_device_sends_only_one_burst_pulse_per_game_frame)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+    input.request_gear_up_burst(3);
+
+    CHECK_EQ(input.pending_gear_up_burst(), 3u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(input.pending_gear_up_burst(), 2u);
+
+    // The following callback drains the release, but no second press is sent
+    // during the same frame.
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    CHECK_EQ(input.pending_gear_up_burst(), 2u);
+
+    // A new first-in-frame callback advances the next pulse.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(input.pending_gear_up_burst(), 1u);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(input_device_delivers_downshift_bursts_and_replaces_opposite_bursts)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    input.request_gear_up_burst(2);
+    input.request_gear_down_burst(2);
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+}
+
+TEST_CASE(input_device_cancel_burst_clears_pending_steps_after_releasing_current_press)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+    input.request_gear_up_burst(3);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(input.pending_gear_up_burst(), 2u);
+
+    input.cancel_burst();
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+
+    // The currently active pulse is always released before the queue is empty.
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(input_device_clutch_hold_emits_state_changes)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+    input.set_clutch_hold(true);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK(input.is_clutch_held());
+
+    input.set_clutch_hold(false);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+TEST_CASE(input_device_cruise_resume_blocks_normal_gear_commands)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::cruise_resume));
+    CHECK(!input.request_command(InputDevice::Command::gear_up));
+    CHECK(!input.request_command(InputDevice::Command::gear_down));
+    CHECK(!input.request_command(InputDevice::Command::neutral));
+
+    // The first callback starts the protected retry sequence and observes its
+    // intentional one-update delay.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+// -----------------------------------------------------------------------------
+// Shifter decision logic, automatic downshift strategies and burst confirmation.
+// -----------------------------------------------------------------------------
+
+TEST_CASE(shifter_requests_general_low_rpm_downshift_after_stable_samples)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    for (int i = 0; i < 4; ++i)
+    {
+        shifter.on_speed_sample(
+            20.0f, 0.0f, 0.2f, 0.0f, 6, 850.0f,
+            config, learner, quiet_log);
+    }
+
+    shifter.update_automatic_shifter(
+        input, 6, 850.0f, 20.0f, 0.0f, 0.2f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::automatic);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+}
+
+TEST_CASE(shifter_requests_brake_downshift_after_brake_debounce)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    CHECK(shifter.is_brake_active());
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 20.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+}
+
+TEST_CASE(shifter_requests_retarder_downshift_when_engine_brake_is_active)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.retarder_level = 2;
+
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 20.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::retarder_downshift);
+}
+
+TEST_CASE(shifter_speed_limit_toggle_controls_upshift_hold)
+{
+    Config config;
+    config.speed_limit_awareness_enabled = true;
+    Shifter limited_shifter;
+    InputDevice limited_input;
+    CoastingController limited_coasting;
+    AdaptiveLearner limited_learner;
+    PowertrainContext context = standard_powertrain();
+    context.speed_limit_mps = 8.0f;
+
+    limited_shifter.update_automatic_shifter(
+        limited_input, 4, 1500.0f, 10.0f, 0.0f, 0.5f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, limited_coasting, limited_learner, quiet_log, context);
+    CHECK(!limited_shifter.is_shift_in_progress());
+
+    config.speed_limit_awareness_enabled = false;
+    Shifter unrestricted_shifter;
+    InputDevice unrestricted_input;
+    CoastingController unrestricted_coasting;
+    AdaptiveLearner unrestricted_learner;
+
+    unrestricted_shifter.update_automatic_shifter(
+        unrestricted_input, 4, 1500.0f, 10.0f, 0.0f, 0.5f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, unrestricted_coasting, unrestricted_learner, quiet_log, context);
+    CHECK(unrestricted_shifter.is_shift_in_progress());
+    CHECK_EQ(unrestricted_shifter.requested_gear(), 5);
+}
+
+TEST_CASE(shifter_multi_upshift_selects_ratio_safe_destination_and_queues_each_step)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(input.pending_gear_up_burst(), 2u);
+}
+
+TEST_CASE(shifter_falls_back_to_single_upshift_without_exact_ratios)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, PowertrainContext{});
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+}
+
+TEST_CASE(shifter_respects_multi_upshift_destination_gear_limit)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 4;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, standard_powertrain());
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+}
+
+TEST_CASE(shifter_treats_intermediate_burst_gears_as_progress_not_manual_override)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+    shifter.set_shift_burst_active(true, 3);
+
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
+}
+
+TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+    shifter.set_shift_burst_active(true, 3);
+    input.request_gear_up_burst(2);
+
+    for (int i = 0; i < 40; ++i)
+    {
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    }
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+}
+
+TEST_CASE(shifter_manual_override_cancels_burst_and_remembers_actual_gear)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+    shifter.set_shift_burst_active(true, 3);
+    input.request_gear_up_burst(2);
+
+    shifter.on_gear_update(
+        input, 2, 3, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+    CHECK_EQ(coasting.remembered_gear(), 2);
+}
+
+TEST_CASE(shifter_brake_downshift_setting_can_disable_brake_shifts)
+{
+    Config config;
+    config.brake_downshift_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 20.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+}
+ 
+int main()
+{
+    return test::run_all();
+}

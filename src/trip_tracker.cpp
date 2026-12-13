@@ -20,7 +20,7 @@ constexpr float FUEL_MAX_DROP_PER_SAMPLE = 0.20f;
 
 void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
 {
-    if (dt <= 0.0f || dt >= 1.0f)
+    if (!std::isfinite(dt) || dt <= 0.0f || dt >= 1.0f || !std::isfinite(speed))
         return;
 
     // FIX: use absolute speed so reverse distance is not lost.
@@ -38,13 +38,19 @@ void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
     else if (gear > 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
     {
         metrics_.drive_time_seconds += dt;
-        metrics_.rpm_sample_sum += rpm;
-        ++metrics_.rpm_sample_count;
+        if (std::isfinite(rpm) && rpm >= 0.0f)
+        {
+            metrics_.rpm_sample_sum += rpm;
+            ++metrics_.rpm_sample_count;
+        }
     }
 }
 
 void TripTracker::on_fuel_sample(float fuel_amount)
 {
+    if (!std::isfinite(fuel_amount) || fuel_amount < 0.0f)
+        return;
+
     if (metrics_.initial_fuel < 0.0f)
     {
         metrics_.initial_fuel = fuel_amount;
@@ -71,6 +77,10 @@ void TripTracker::on_shift_confirmed(
     int previous_gear,
     int current_gear)
 {
+    // Failed/no-op commands must not inflate trip statistics.
+    if (purpose == ShiftPurpose::none || current_gear == previous_gear)
+        return;
+
     const unsigned gear_steps =
         purpose == ShiftPurpose::neutralize
             ? 1u
