@@ -917,6 +917,83 @@ TEST_CASE(coasting_recovery_defers_when_no_ratio_backed_gear_is_safe)
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
 }
 
+TEST_CASE(coasting_cruise_recovery_uses_speed_matched_gear_when_moving)
+{
+    Config config;
+    config.takeoff_gear = 1;
+    CoastingController coasting;
+    InputDevice input;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_remembered_gear(6);
+    coasting.set_remembered_cruise_speed(22.0f);
+
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    CHECK(coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 6);
+    const float landing_rpm = context.calculate_engine_rpm(
+        coasting.restore_target_gear(), 18.14f);
+    CHECK(landing_rpm > 0.0f);
+    CHECK(landing_rpm <= context.rpm_limit - 150.0f);
+}
+
+TEST_CASE(coasting_cruise_recovery_uses_takeoff_gear_at_very_low_speed)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    CoastingController coasting;
+    InputDevice input;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_remembered_cruise_speed(22.0f);
+
+    coasting.start_restore_if_needed(
+        input, 0, 2.0f, 0.2f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    CHECK(coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 2);
+}
+
+TEST_CASE(coasting_recovery_respects_the_configured_engine_rpm_limit)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+    PowertrainContext context = standard_powertrain();
+    context.rpm_limit = 1500.0f;
+    coasting.set_remembered_cruise_speed(22.0f);
+
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    CHECK(coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 6);
+    const float landing_rpm = context.calculate_engine_rpm(
+        coasting.restore_target_gear(), 18.14f);
+    CHECK(landing_rpm <= context.rpm_limit - 150.0f);
+}
+
+TEST_CASE(coasting_recovery_defers_when_no_ratio_backed_gear_is_safe)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+    PowertrainContext context = standard_powertrain();
+    context.rpm_limit = 1500.0f;
+    coasting.set_remembered_cruise_speed(22.0f);
+
+    coasting.start_restore_if_needed(
+        input, 0, 30.0f, 0.2f, true, true, false,
+        1, 6, config, quiet_log, context, true);
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 0);
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+}
+
 TEST_CASE(config_new_coasting_key_overrides_the_legacy_alias)
 {
     Config config;
