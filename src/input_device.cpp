@@ -1,6 +1,7 @@
 #include "input_device.h"
 
 #include <cstdio>
+#include <utility>
 
 namespace ecodrive
 {
@@ -120,6 +121,17 @@ namespace ecodrive
         gear_up_burst_count_.store(0, std::memory_order_release);
         gear_down_burst_count_.store(0, std::memory_order_release);
         burst_waiting_for_next_frame_.store(false, std::memory_order_release);
+    }
+
+    void InputDevice::cancel_pending_commands()
+    {
+        pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
+        cruise_resume_pending_.store(false, std::memory_order_release);
+        cruise_resume_attempts_left_.store(0, std::memory_order_release);
+        cruise_resume_delay_updates_ = 0;
+        cruise_resume_cooldown_updates_ = 0;
+        cancel_burst();
+        set_clutch_hold(false);
     }
 
     unsigned InputDevice::pending_gear_up_burst() const
