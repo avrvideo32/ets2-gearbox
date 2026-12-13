@@ -768,6 +768,12 @@ void Shifter::on_gear_update(
                 shift_wait_updates_ = 0;
                 set_multi_shift_active(false, 0);
                 coasting.set_remembered_gear(g);
+                if (coasting.is_post_neutral_recovery())
+                {
+                    coasting.set_post_neutral_recovery(false);
+                    if (config.shift_logging && logger)
+                        logger("EcoDrive: post-neutral recovery ended because the next gear step could not be queued.");
+                }
                 learner.cancel_observation();
                 return;
             }
@@ -868,6 +874,12 @@ void Shifter::on_gear_update(
             else if (shift_purpose_ == ShiftPurpose::restore)
                 coasting.on_manual_override(
                     input, g, effective_max_gear, config, logger);
+            else if (coasting.is_post_neutral_recovery())
+            {
+                coasting.set_post_neutral_recovery(false);
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: post-neutral recovery ended after a shift acknowledgement timeout.");
+            }
             shift_in_progress_ = false;
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
