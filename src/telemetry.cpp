@@ -733,7 +733,7 @@ void Telemetry::on_frame_end()
         shifter_.set_requested_gear(0);
         shifter_.set_shift_purpose(ShiftPurpose::neutralize);
         shifter_.set_shift_wait_updates(0.0f);
-        shifter_.set_shift_burst_active(false, 0);
+        shifter_.set_multi_shift_active(false, 0);
     }
 
     if (coasting_.is_in_gear_coasting())
