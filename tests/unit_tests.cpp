@@ -6561,8 +6561,8 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     second_descriptor.forward_ratios[1] = 0.98f;
     const std::size_t second_card = catalog.upsert(second_descriptor);
     CHECK(second_card != card);
-    CHECK(catalog.begin_job(second_card, 42000.0f));
-    CHECK(catalog.record_job(second_card, 42000.0f, 0.30f, 2));
+    CHECK(catalog.begin_job(second_card, 48000.0f));
+    CHECK(catalog.record_job(second_card, 48000.0f, 0.30f, 2));
 
     std::stringstream serialized;
     CHECK(catalog.save_to_stream(serialized));
