@@ -849,6 +849,35 @@ TEST_CASE(coasting_remembers_gear_and_cruise_when_entering_neutral)
 // SCS input command queue and per-frame multi-step burst delivery.
 // -----------------------------------------------------------------------------
 
+TEST_CASE(input_device_logs_semantic_gearup_press_and_release)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+    std::vector<std::string> messages;
+    input.set_logger([&messages](const char* message)
+    {
+        messages.emplace_back(message);
+    });
+
+    input.request_gear_up_burst(1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    // The press remains active for the rest of this frame.
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    // The release is emitted on the first callback of the next frame.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    CHECK_EQ(messages.size(), 2u);
+    CHECK_EQ(messages[0], std::string("EcoDrive: INPUT gearup -> PRESS"));
+    CHECK_EQ(messages[1], std::string("EcoDrive: INPUT gearup -> RELEASE"));
+}
+
 TEST_CASE(input_device_releases_each_single_command)
 {
     InputDevice input;
@@ -863,14 +892,16 @@ TEST_CASE(input_device_releases_each_single_command)
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
 
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 0);
-
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
-TEST_CASE(input_device_sends_only_one_burst_pulse_per_game_frame)
+TEST_CASE(input_device_sends_one_full_frame_press_per_burst_step)
 {
     InputDevice input;
     scs_input_event_t event{};
@@ -884,30 +915,33 @@ TEST_CASE(input_device_sends_only_one_burst_pulse_per_game_frame)
     CHECK_EQ(event.value_bool.value, 1);
     CHECK_EQ(input.pending_gear_up_burst(), 2u);
 
-    // The following callback drains the release, but no second press is sent
-    // during the same frame.
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
+    // Further polling in this frame must not release the press.
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-    CHECK_EQ(input.pending_gear_up_burst(), 2u);
 
-    // A new first-in-frame callback advances the next pulse.
+    // Next frame: release the first press, then send the next press.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 1);
     CHECK_EQ(input.pending_gear_up_burst(), 1u);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 
+    // Repeat for the third step.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 1);
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    // Final release occurs on the following frame.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
@@ -926,13 +960,12 @@ TEST_CASE(input_device_delivers_downshift_bursts_and_replaces_opposite_bursts)
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 1u);
     CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 1u);
     CHECK_EQ(event.value_bool.value, 1);
 }
@@ -951,8 +984,11 @@ TEST_CASE(input_device_cancel_burst_clears_pending_steps_after_releasing_current
     input.cancel_burst();
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
 
-    // The currently active pulse is always released before the queue is empty.
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    // The currently active pulse is released at the start of the next frame.
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
@@ -994,10 +1030,15 @@ TEST_CASE(input_device_cruise_resume_blocks_normal_gear_commands)
 
     // Retry timing is monotonic-clock based rather than callback-count based.
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 3u);
     CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 0);
 }
 
@@ -1236,6 +1277,31 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
+}
+
+TEST_CASE(shifter_restore_timeout_allows_slow_neutral_engagement)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(1);
+    shifter.set_shift_purpose(ShiftPurpose::restore);
+
+    for (int i = 0; i < 119; ++i)
+    {
+        shifter.on_gear_update(
+            input, 0, 0, 16, config, coasting, learner, tracker, quiet_log);
+    }
+
+    CHECK(shifter.is_shift_in_progress());
+    shifter.on_gear_update(
+        input, 0, 0, 16, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
 }
 
 TEST_CASE(shifter_timeout_uses_elapsed_time_not_callback_count)

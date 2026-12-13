@@ -26,8 +26,8 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 
 4. **Input delivery — `input_device.cpp`**
    - Controllers enqueue semantic commands rather than directly changing the game state.
-   - The SCS input callback emits a button press and a release on the next callback.
-   - Gear bursts are delivered as repeated press/release pairs, with at most one press per game frame. The callback uses `SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame` to defer the next pulse until the next frame. This is necessarily a sequence through intermediate gears: the semantic SCS input API exposes `gearup`/`geardown` actions, not a direct gear-number setter. Cruise resume has a delayed retry sequence to avoid colliding with the final restoration gear pulse.
+   - The SCS input callback emits a button press and holds it until the first callback of the following game frame emits the release. Further polling in the same frame returns `SCS_RESULT_not_found`.
+   - Gear bursts are delivered as repeated press/release pairs, with at most one press per game frame. The next press can be emitted after the previous release in that frame. This is necessarily a sequence through intermediate gears: the semantic SCS input API exposes `gearup`/`geardown` actions, not a direct gear-number setter. Cruise resume has a delayed retry sequence to avoid colliding with the final restoration gear pulse.
 
 ## Source map
 

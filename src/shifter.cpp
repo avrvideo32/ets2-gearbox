@@ -11,6 +11,10 @@ namespace ecodrive
 namespace
 {
 constexpr float MAX_SHIFT_WAIT_GEAR_UPDATES = 40.0f;
+// Recovery can legitimately take longer while the transmission is stopped
+// in neutral. Keep the ordinary shift timeout short, but allow restoration
+// up to two seconds before retrying the gear-up input.
+constexpr float MAX_RESTORE_SHIFT_WAIT_GEAR_UPDATES = 120.0f;
 constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
 constexpr float POST_SHIFT_DRIVE_GRACE_UPDATES = 25.0f;
 constexpr float MULTI_UPSHIFT_STRONG_THROTTLE = 0.75f;
@@ -656,7 +660,11 @@ void Shifter::on_gear_update(
     {
         // Called every telemetry frame so a command ignored by the game can time out.
         shift_wait_updates_ += std::max(0.0f, elapsed_updates);
-        if (shift_wait_updates_ >= MAX_SHIFT_WAIT_GEAR_UPDATES)
+        const float maximum_wait_updates =
+            shift_purpose_ == ShiftPurpose::restore
+                ? MAX_RESTORE_SHIFT_WAIT_GEAR_UPDATES
+                : MAX_SHIFT_WAIT_GEAR_UPDATES;
+        if (shift_wait_updates_ >= maximum_wait_updates)
         {
             if (config.shift_logging && logger)
             {
