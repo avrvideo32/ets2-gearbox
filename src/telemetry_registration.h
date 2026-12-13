@@ -2,6 +2,7 @@
 
 #include "scssdk_telemetry.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <functional>
 #include <vector>
