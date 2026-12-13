@@ -681,6 +681,16 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 truck_knowledge_catalog_.find(configured_truck_descriptor);
             active_truck_card_index_ =
                 truck_knowledge_catalog_.upsert(configured_truck_descriptor);
+            if (prior_card.match != TruckKnowledgeMatch::exact &&
+                adaptive_learner_.has_data() &&
+                active_truck_card_index_ !=
+                    TruckKnowledgeCatalog::invalid_index())
+            {
+                // A pre-catalogue exact-key profile is already established;
+                // persist that exemption so the next restart stays immediate.
+                truck_knowledge_catalog_.cards()[active_truck_card_index_]
+                    .warmup_complete = true;
+            }
             if (prior_card.match == TruckKnowledgeMatch::exact &&
                 active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index())
             {
@@ -1281,6 +1291,8 @@ void Telemetry::on_frame_end()
                     active_truck_card_index_) &&
                 !adaptive_learner_.recommendations_enabled())
             {
+                truck_knowledge_catalog_.cards()[active_truck_card_index_]
+                    .warmup_complete = true;
                 adaptive_learner_.set_recommendations_enabled(true);
                 log("EcoDrive: new truck profile completed its valid-driving warm-up; learned recommendations enabled.");
             }
@@ -1583,6 +1595,8 @@ void Telemetry::flush_active_truck_card()
             active_truck_card_index_) &&
         !adaptive_learner_.recommendations_enabled())
     {
+        truck_knowledge_catalog_.cards()[active_truck_card_index_]
+            .warmup_complete = true;
         adaptive_learner_.set_recommendations_enabled(true);
         log("EcoDrive: new truck profile completed its valid-driving warm-up; learned recommendations enabled.");
     }
