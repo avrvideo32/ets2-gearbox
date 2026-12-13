@@ -28,6 +28,8 @@ namespace ecodrive
             scs_input_register_device_t register_device);
 
         bool request_command(Command command);
+        bool request_priority_gear_step(Command command);
+        void cancel_gear_command();
         void request_gear_up_burst(unsigned count);
         void request_gear_down_burst(unsigned count);
         void cancel_burst();
@@ -67,6 +69,9 @@ namespace ecodrive
         scs_input_device_t device_{};
 
         std::atomic<int> pending_command_{
+            static_cast<int>(Command::none)
+        };
+        std::atomic<int> priority_gear_command_{
             static_cast<int>(Command::none)
         };
 
