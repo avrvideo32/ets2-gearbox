@@ -344,6 +344,7 @@ void Shifter::on_speed_sample(
     }
 
     if (cruise_economy_cooldown_updates_ > 0 &&
+        current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD &&
         cruise_shift_start_speed_ > 0.0f &&
         cruise_shift_from_gear_ > 0 &&
         current_gear == cruise_shift_from_gear_ + 1 &&
@@ -353,6 +354,7 @@ void Shifter::on_speed_sample(
         cruise_blocked_target_speed_ = current_cruise;
         cruise_block_updates_ = CRUISE_FAILED_GEAR_BLOCK_UPDATES;
         cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_from_gear_ = 0;
 
         if (config.adaptive_learning_enabled &&
             learner.is_observation_pending() &&
@@ -391,6 +393,8 @@ void Shifter::on_speed_sample(
         cruise_blocked_upshift_gear_ = 0;
         cruise_blocked_target_speed_ = 0.0f;
         cruise_block_updates_ = 0;
+        cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_from_gear_ = 0;
 
         if (config.shift_logging && logger)
             logger("EcoDrive: cruise economy block cleared after cruise target change.");
@@ -412,7 +416,34 @@ void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config
 {
     const bool was_active = old_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD;
     const bool now_active = new_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD;
-    if (was_active != now_active) { cruise_economy_cooldown_updates_ = 0; if (now_active && config.shift_logging && logger) logger("EcoDrive: cruise control active."); }
+    const bool target_changed =
+        was_active && now_active && std::fabs(new_cruise - old_cruise) > 0.50f;
+
+    if (was_active != now_active)
+    {
+        cruise_economy_cooldown_updates_ = 0;
+        cruise_blocked_upshift_gear_ = 0;
+        cruise_blocked_target_speed_ = 0.0f;
+        cruise_block_updates_ = 0.0f;
+        cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_from_gear_ = 0;
+
+        if (config.shift_logging && logger)
+            logger(now_active
+                ? "EcoDrive: cruise control active; stale cruise-economy rejection state cleared."
+                : "EcoDrive: cruise control disengaged; cruise-economy rejection state cleared.");
+    }
+    else if (target_changed)
+    {
+        cruise_blocked_upshift_gear_ = 0;
+        cruise_blocked_target_speed_ = 0.0f;
+        cruise_block_updates_ = 0.0f;
+        cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_from_gear_ = 0;
+
+        if (config.shift_logging && logger)
+            logger("EcoDrive: cruise economy block cleared after cruise target change.");
+    }
 }
 
 void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context)
@@ -738,10 +769,27 @@ void Shifter::on_gear_update(
     const std::function<void(const char*)>& logger,
     float elapsed_updates)
 {
+    // A rejection block remains useful while the truck downshifts below the
+    // rejected gear, because the next attempted upshift may be the same one.
+    // Once the truck is deliberately shifted into or beyond that gear, the
+    // old rejection no longer describes the current transmission state.
+    if (cruise_blocked_upshift_gear_ > 0 &&
+        g != previous_gear &&
+        g >= cruise_blocked_upshift_gear_)
+    {
+        cruise_blocked_upshift_gear_ = 0;
+        cruise_blocked_target_speed_ = 0.0f;
+        cruise_block_updates_ = 0.0f;
+        if (config.shift_logging && logger)
+            logger("EcoDrive: cruise economy block cleared after gear changed into/above the rejected gear.");
+    }
+
     const bool plugin_shift = shift_in_progress_;
 
     if (plugin_shift && g != requested_gear_ && g != previous_gear)
     {
+        const bool cancelled_cruise_economy_shift =
+            shift_purpose_ == ShiftPurpose::cruise_economy;
         const bool multi_shift_progress =
             multi_shift_active_ &&
             ((requested_gear_ > multi_shift_start_gear_ &&
@@ -815,6 +863,11 @@ void Shifter::on_gear_update(
         set_multi_shift_active(false, 0);
         coasting.on_manual_override(input, g, effective_max_gear, config, logger);
         learner.cancel_observation();
+        if (cancelled_cruise_economy_shift)
+        {
+            cruise_shift_start_speed_ = 0.0f;
+            cruise_shift_from_gear_ = 0;
+        }
         return;
     }
 
@@ -896,6 +949,11 @@ void Shifter::on_gear_update(
                 coasting.set_post_neutral_recovery(false);
                 if (config.shift_logging && logger)
                     logger("EcoDrive: post-neutral recovery ended after a shift acknowledgement timeout.");
+            }
+            if (shift_purpose_ == ShiftPurpose::cruise_economy)
+            {
+                cruise_shift_start_speed_ = 0.0f;
+                cruise_shift_from_gear_ = 0;
             }
             shift_in_progress_ = false;
             requested_gear_ = 0;
