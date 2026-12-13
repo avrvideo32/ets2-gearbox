@@ -4637,6 +4637,70 @@ TEST_CASE(shifter_cruise_economy_rejection_block_is_independent_of_cancelled_lea
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(cruise_torque_demand_alone_does_not_trigger_load_downshift)
+{
+    Config config;
+    config.load_downshift_rpm = 1100.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float speed = 15.0f;
+    constexpr float cruise_target = 15.0f;
+    constexpr float low_rpm = 1000.0f;
+
+    // Cruise is applying substantial effective throttle, but speed is stable.
+    // This was the logged 12->11->12 hunting trigger: torque demand alone
+    // must not be interpreted as a ratio that cannot maintain road speed.
+    for (int i = 0; i < 30; ++i)
+        shifter.on_speed_sample(
+            speed, 0.0f, 0.80f, cruise_target, 6, low_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 6, low_rpm, speed, 0.0f, 0.80f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(cruise_load_downshift_remains_available_after_sustained_speed_loss)
+{
+    Config config;
+    config.load_downshift_rpm = 1100.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float cruise_target = 15.0f;
+    constexpr float low_rpm = 1000.0f;
+
+    // Genuine sustained speed loss under cruise torque demand remains a
+    // protective reason to downshift; it is not disabled wholesale.
+    for (int i = 0; i < 12; ++i)
+        shifter.on_speed_sample(
+            15.0f - 0.06f * static_cast<float>(i + 1), -0.06f,
+            0.80f, cruise_target, 6, low_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 6, low_rpm, 14.28f, -0.06f, 0.80f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
+}
+
 TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
 {
     Config config;
