@@ -157,6 +157,32 @@ scs_result_t poll_input(
     return input.handle_event(&event, flags);
 }
 
+void complete_restore_with_fresh_clutch_readback(
+    CoastingController& coasting,
+    InputDevice& input,
+    int confirmed_gear,
+    int effective_max_gear,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    // Model the effective-clutch channel confirming the hold after the gear
+    // acknowledgement. The sequence must advance after each state transition.
+    coasting.observe_effective_clutch(1.0f, 100);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, confirmed_gear,
+        effective_max_gear, config, logger);
+    coasting.observe_effective_clutch(1.0f, 101);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose shift_purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, confirmed_gear, false, effective_max_gear, config, logger,
+        shift_in_progress, requested_gear, shift_purpose, shift_wait_updates,
+        static_cast<float>(std::max(1, config.restore_wait_updates)));
+}
+
 class FailingReadBuffer final : public std::streambuf
 {
 public:
@@ -1129,7 +1155,7 @@ TEST_CASE(telemetry_recovery_from_missing_samples_restarts_neutral_restore_once)
 
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     fixture.emit_required_samples(
-        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 1.0f);
     CHECK(fixture.host.emit_frame_end());
     CHECK_EQ(
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
@@ -2726,8 +2752,8 @@ TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_inp
     CHECK(context.calculate_engine_rpm(target, 22.0f) <= 1700.0f);
     CHECK(context.calculate_engine_rpm(target, 20.0f) <= 1700.0f);
 
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
 
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -2781,8 +2807,8 @@ TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
     CHECK(target >= 1);
     CHECK(target != 1);
 
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
 
@@ -2808,8 +2834,8 @@ TEST_CASE(cruise_sailing_does_not_resume_cruise_if_it_is_still_active)
         1, 16, config, quiet_log, context);
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
 
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
@@ -2864,8 +2890,8 @@ TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise
 
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
 
     // The restore is complete, but no cruise-resume command was queued.
     CHECK(input.request_command(InputDevice::Command::gear_up));
@@ -2897,8 +2923,8 @@ TEST_CASE(cruise_sailing_forced_safety_restore_resumes_cruise_only_when_authoriz
 
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
 
     // Cruise resume is queued only because the caller explicitly authorized it.
     CHECK(!input.request_command(InputDevice::Command::gear_up));
@@ -3159,6 +3185,72 @@ TEST_CASE(coasting_very_low_speed_recovery_allows_takeoff_without_ratios)
     CHECK(input.is_clutch_held());
 }
 
+
+TEST_CASE(coasting_restore_requires_fresh_disengaged_clutch_readback_before_every_pulse)
+{
+    Config config;
+    config.restore_wait_updates = 2;
+    CoastingController coasting;
+    InputDevice input;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    scs_input_event_t event{};
+
+    // Missing readback, an old sequence, and a released/partially engaged
+    // clutch must all prevent the gear-up command.
+    for (int i = 0; i < 10; ++i)
+        coasting.update_restore_logic(
+            input, 0, true, 6, config, quiet_log,
+            shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    coasting.observe_effective_clutch(0.5f, 1);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+
+    coasting.observe_effective_clutch(1.0f, 2);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+    CHECK(input.is_clutch_held());
+
+    // The previous sample cannot authorize another pulse after an
+    // acknowledgement. Only the next sample can.
+    shift_in_progress = false;
+    requested_gear = 0;
+    purpose = ShiftPurpose::none;
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, 1, 6, config, quiet_log);
+    coasting.update_restore_logic(
+        input, 1, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    coasting.observe_effective_clutch(1.0f, 3);
+    coasting.update_restore_logic(
+        input, 1, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 2);
+    CHECK(input.is_clutch_held());
+}
+
 TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
 {
     Config config;
@@ -3184,6 +3276,16 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     ShiftPurpose purpose = ShiftPurpose::none;
     float shift_wait_updates = 0.0f;
     scs_input_event_t event{};
+
+    // The sample which preceded the hold request is not sufficient.
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    std::uint64_t clutch_sequence = 0;
+    coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
 
     // Begin with one gear-up step from neutral to first.
     coasting.update_restore_logic(
@@ -3222,6 +3324,7 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     // Start the sequential restore delay after each acknowledged gear.
     for (int next_gear = 2; next_gear <= 6; ++next_gear)
     {
+        coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
         shift_in_progress = shifter.is_shift_in_progress();
         requested_gear = shifter.requested_gear();
         purpose = shifter.shift_purpose();
@@ -3272,6 +3375,15 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
             input.cancel_gear_command();
         }
     }
+
+    // Final gear acknowledgement still does not release the clutch. Require
+    // a new simulation sample after that acknowledgement.
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
+    coasting.update_restore_logic(
+        input, 6, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
 
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -4949,8 +5061,8 @@ TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
 
     const int target = coasting.restore_target_gear();
     CHECK(target > 1);
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
     CHECK(coasting.is_post_neutral_recovery());
 
     // Telemetry's engine-stop path first cancels queued inputs (including
