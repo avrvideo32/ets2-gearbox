@@ -645,6 +645,14 @@ TEST_CASE(trip_tracker_counts_coast_downshifts_as_automatic_downshifts)
     CHECK_EQ(tracker.metrics().automatic_downshifts, 2u);
 }
 
+TEST_CASE(trip_tracker_counts_coast_downshifts_as_automatic_downshifts)
+{
+    TripTracker tracker;
+    tracker.on_shift_confirmed(ShiftPurpose::coast_downshift, 6, 4);
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_downshifts, 2u);
+}
+
 TEST_CASE(trip_tracker_keeps_session_totals_when_a_job_resets)
 {
     TripTracker tracker;
@@ -1432,6 +1440,33 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     }
 
     CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(input.pending_gear_up_burst(), 0u);
+}
+
+TEST_CASE(shifter_coast_downshift_timeout_aborts_coasting_without_retry)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    CHECK(coasting.start_coasting(
+        6, 18.0f, 1200.0f, 1, 6, config, standard_powertrain(), quiet_log));
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::coast_downshift);
+
+    for (int i = 0; i < 40; ++i)
+    {
+        shifter.on_gear_update(
+            input, 6, 6, 6, config, coasting, learner, tracker, quiet_log);
+    }
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!coasting.is_in_gear_coasting());
     CHECK_EQ(shifter.requested_gear(), 0);
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
 }
