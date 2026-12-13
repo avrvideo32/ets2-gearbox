@@ -337,6 +337,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         return;
 
     std::string configured_truck_id;
+    std::string configured_learning_key;
     std::string truck_message;
     std::string job_message;
 
@@ -402,6 +403,10 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             }
 
             configured_truck_id = truck_id_;
+            configured_learning_key = truck_id_ + "|gears=" + std::to_string(detected_forward_gears_) +
+                "|diff=" + std::to_string(powertrain_context_.differential_ratio);
+            for (float ratio : powertrain_context_.forward_ratios)
+                configured_learning_key += "|" + std::to_string(ratio);
             char message[256];
             std::snprintf(
                 message, sizeof(message),
@@ -442,8 +447,8 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
 
     if (truck_configuration)
     {
-        if (!configured_truck_id.empty())
-            load_learning_for_truck(configured_truck_id);
+        if (!configured_learning_key.empty())
+            load_learning_for_truck(configured_learning_key);
         log(truck_message.c_str());
         minimum_gear_ = calculate_dynamic_takeoff_gear();
         minimum_gear_locked_ = false;
