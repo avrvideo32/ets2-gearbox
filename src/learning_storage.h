@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace ecodrive
 {
@@ -53,11 +54,46 @@ inline std::string legacy_learning_file_name_for_id(const std::string& id)
 
 inline std::string learning_directory_from_module_path(const std::string& module_path)
 {
-    const std::size_t slash = module_path.find_last_of("\\\\/");
+    const std::size_t slash = module_path.find_last_of("\\/");
     if (slash == std::string::npos)
         return {};
 
     return module_path.substr(0, slash + 1);
+}
+
+inline std::string learning_path_from_module_path(
+    const std::string& id,
+    const std::string& module_path)
+{
+    if (id.empty())
+        return {};
+
+    const std::string directory = learning_directory_from_module_path(module_path);
+    return directory.empty() ? std::string{} : directory + learning_file_name_for_id(id);
+}
+
+inline std::vector<std::string> legacy_learning_paths_from_module_paths(
+    const std::string& id,
+    const std::string& plugin_module_path,
+    const std::string& executable_path)
+{
+    std::vector<std::string> paths;
+    if (id.empty())
+        return paths;
+
+    const std::string plugin_directory =
+        learning_directory_from_module_path(plugin_module_path);
+    if (!plugin_directory.empty())
+        paths.push_back(
+            plugin_directory + legacy_learning_file_name_for_id(id));
+
+    const std::string executable_directory =
+        learning_directory_from_module_path(executable_path);
+    if (!executable_directory.empty())
+        paths.push_back(
+            executable_directory + learning_file_name_for_id(id));
+
+    return paths;
 }
 
 } // namespace ecodrive
