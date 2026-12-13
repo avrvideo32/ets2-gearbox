@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <cstdint>
 #include <iosfwd>
 
 namespace ecodrive
@@ -78,6 +79,7 @@ public:
     bool load_from_stream(std::istream& stream);
     bool save_to_stream(std::ostream& stream) const;
     bool has_data() const;
+    std::uint64_t total_observations() const;
 
     void reset();
 
