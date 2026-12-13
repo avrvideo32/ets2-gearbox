@@ -349,6 +349,7 @@ TEST_CASE(powertrain_engine_rpm_returns_zero_for_invalid_inputs)
 TEST_CASE(powertrain_wheel_radius_calibration_recovers_the_known_radius)
 {
     PowertrainContext context = standard_powertrain();
+    context.forward_ratios[1] = 2.0f;
     constexpr float known_radius = 0.50f;
     constexpr float speed =
         known_radius * 6.2831853f * 1200.0f / (60.0f * 2.0f * 3.5f);
@@ -363,6 +364,7 @@ TEST_CASE(powertrain_wheel_radius_calibration_recovers_the_known_radius)
 TEST_CASE(powertrain_wheel_radius_calibration_smooths_later_samples)
 {
     PowertrainContext context = standard_powertrain();
+    context.forward_ratios[1] = 2.0f;
     context.wheel_radius = 0.50f;
     context.wheel_radius_calibrated = true;
 
