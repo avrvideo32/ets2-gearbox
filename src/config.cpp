@@ -95,7 +95,8 @@ void Config::set_defaults()
     takeoff_gear = 1;
     multi_upshift_enabled = true;
     multi_upshift_max_gear = 5;
-    neutral_coasting_enabled = true;
+    in_gear_coasting_enabled = true;
+    coast_downshift_gears = 2;
     coast_zero_throttle_delay_updates = 60;
     restore_throttle = 0.10f;
     restore_wait_updates = 2;
@@ -136,7 +137,8 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "takeoff_gear=1\n"
          << "multi_upshift_enabled=true\n"
          << "multi_upshift_max_gear=5\n\n"
-         << "neutral_coasting_enabled=true\n"
+         << "in_gear_coasting_enabled=true\n"
+         << "coast_downshift_gears=2\n"
          << "coast_zero_throttle_delay_updates=60\n"
          << "restore_throttle=0.10\n"
          << "restore_wait_updates=2\n\n"
@@ -228,6 +230,9 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     std::string line;
     std::size_t line_number = 0;
     bool logging_level_set = false;
+    bool legacy_neutral_coasting_seen = false;
+    bool legacy_neutral_coasting_value = true;
+    bool in_gear_coasting_setting_seen = false;
     const auto warn_invalid = [&](const std::string& key)
     {
         char message[192];
@@ -276,7 +281,18 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         else if (key == "takeoff_gear") parse_checked(parse_int(value, takeoff_gear), key);
         else if (key == "multi_upshift_enabled") parse_checked(parse_bool(value, multi_upshift_enabled), key);
         else if (key == "multi_upshift_max_gear") parse_checked(parse_int(value, multi_upshift_max_gear), key);
-        else if (key == "neutral_coasting_enabled") parse_checked(parse_bool(value, neutral_coasting_enabled), key);
+        else if (key == "neutral_coasting_enabled")
+        {
+            parse_checked(parse_bool(value, legacy_neutral_coasting_value), key);
+            legacy_neutral_coasting_seen = true;
+        }
+        else if (key == "in_gear_coasting_enabled")
+        {
+            parse_checked(parse_bool(value, in_gear_coasting_enabled), key);
+            in_gear_coasting_setting_seen = true;
+        }
+        else if (key == "coast_downshift_gears")
+            parse_checked(parse_unsigned(value, coast_downshift_gears), key);
         else if (key == "coast_zero_throttle_delay_updates") parse_checked(parse_unsigned(value, coast_zero_throttle_delay_updates), key);
         else if (key == "restore_throttle") parse_checked(parse_float(value, restore_throttle), key);
         else if (key == "restore_wait_updates") parse_checked(parse_unsigned(value, restore_wait_updates), key);
@@ -345,6 +361,11 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     if (stream.bad())
         return false;
 
+    // Preserve existing user configs while preferring the new, explicit key
+    // whenever both names are present.
+    if (!in_gear_coasting_setting_seen && legacy_neutral_coasting_seen)
+        in_gear_coasting_enabled = legacy_neutral_coasting_value;
+
     upshift_rpm = std::clamp(upshift_rpm, 800.0f, 2500.0f);
     downshift_rpm = std::clamp(downshift_rpm, 500.0f, 2000.0f);
     if (downshift_rpm >= upshift_rpm - 100.0f)
@@ -357,6 +378,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     max_forward_gear = std::clamp(max_forward_gear, 1, 32);
     takeoff_gear = std::clamp(takeoff_gear, 1, 8);
     multi_upshift_max_gear = std::clamp(multi_upshift_max_gear, 1, 32);
+    coast_downshift_gears = std::clamp(coast_downshift_gears, 1u, 3u);
     restore_wait_updates = std::clamp(restore_wait_updates, 1u, 100u);
     coast_zero_throttle_delay_updates =
         std::clamp(coast_zero_throttle_delay_updates, 5u, 300u);
@@ -377,9 +399,9 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     char message[512]{};
     std::snprintf(
         message, sizeof(message),
-        "EcoDrive: config loaded | upshift %.0f | downshift %.0f | cruise economy floor %.0f | coast: %s | multi-up: %s | grade: %s | retarder: %s | load-adapt: %s",
+        "EcoDrive: config loaded | upshift %.0f | downshift %.0f | cruise economy floor %.0f | in-gear coast: %s (%u gears) | multi-up: %s | grade: %s | retarder: %s | load-adapt: %s",
         upshift_rpm, downshift_rpm, cruise_economy_min_rpm,
-        neutral_coasting_enabled ? "ON" : "OFF",
+        in_gear_coasting_enabled ? "ON" : "OFF", coast_downshift_gears,
         multi_upshift_enabled ? "ON" : "OFF",
         grade_detection_enabled ? "ON" : "OFF",
         retarder_downshift_enabled ? "ON" : "OFF",
