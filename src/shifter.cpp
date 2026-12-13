@@ -134,18 +134,20 @@ int find_multi_upshift_target(
 
 bool Shifter::is_brake_active() const { return brake_active_updates_ >= MANUAL_BRAKE_STABLE_UPDATES_REQUIRED; }
 
-void Shifter::set_shift_burst_active(bool active, int start_gear)
+void Shifter::set_shift_burst_active(bool active, int start_gear, bool priority)
 {
     if (active)
     {
         if (!burst_shift_active_)
             burst_start_gear_ = start_gear;
         burst_shift_active_ = true;
+        burst_priority_ = priority;
     }
     else
     {
         burst_shift_active_ = false;
         burst_start_gear_ = 0;
+        burst_priority_ = false;
     }
 }
 
@@ -326,13 +328,14 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             }
             if (target > g)
             {
-                const unsigned burst = static_cast<unsigned>(target - g);
-                input.request_gear_up_burst(burst);
+                const unsigned steps = static_cast<unsigned>(target - g);
+                if (!input.request_priority_gear_step(InputDevice::Command::gear_up))
+                    return;
                 shift_in_progress_ = true;
                 requested_gear_ = target;
                 shift_purpose_ = ShiftPurpose::automatic;
                 shift_wait_updates_ = 0;
-                set_shift_burst_active(burst > 1, g);
+                set_shift_burst_active(steps > 1, g, steps > 1);
                 if (config.shift_logging && logger) { char b[260]; std::snprintf(b, sizeof(b), "EcoDrive: CRUISE RECOVERY speed-match %d -> %d | speed %.2f | current RPM %.0f | landing RPM %.0f", g, target, s, r, landing_target); logger(b); }
                 return;
             }
@@ -369,9 +372,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             return false;
 
         const unsigned steps = static_cast<unsigned>(g - target_gear);
-        if (steps > 1)
-            input.request_gear_down_burst(steps);
-        else if (!input.request_command(InputDevice::Command::gear_down))
+        if (!input.request_command(InputDevice::Command::gear_down))
             return false;
 
         shift_in_progress_ = true;
@@ -509,13 +510,14 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (target > g + 1)
         {
             const unsigned steps = static_cast<unsigned>(target - g);
-            input.request_gear_up_burst(steps);
+            if (!input.request_command(InputDevice::Command::gear_up))
+                return;
             shift_in_progress_ = true;
             requested_gear_ = target;
             shift_purpose_ = ShiftPurpose::automatic;
             shift_wait_updates_ = 0;
             last_automatic_shift_time_ = now;
-            set_shift_burst_active(true, g);
+            set_shift_burst_active(steps > 1, g);
 
             if (config.shift_logging && logger)
             {
@@ -589,13 +591,36 @@ void Shifter::on_gear_update(
 
         if (burst_progress)
         {
+            const bool shifting_up = requested_gear_ > burst_start_gear_;
+            const InputDevice::Command next_command = shifting_up
+                ? InputDevice::Command::gear_up
+                : InputDevice::Command::gear_down;
+            const bool queued = burst_priority_
+                ? input.request_priority_gear_step(next_command)
+                : input.request_command(next_command);
+
+            if (!queued)
+            {
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: multi-step shift aborted; the next gear command could not be queued.");
+                input.cancel_gear_command();
+                shift_in_progress_ = false;
+                requested_gear_ = 0;
+                shift_purpose_ = ShiftPurpose::none;
+                shift_wait_updates_ = 0;
+                set_shift_burst_active(false, 0);
+                coasting.set_remembered_gear(g);
+                learner.cancel_observation();
+                return;
+            }
+
             shift_wait_updates_ = 0;
             if (config.shift_logging && logger)
             {
-                char message[160];
+                char message[192];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: burst progress -> gear %d (target %d)",
+                    "EcoDrive: multi-shift acknowledged gear %d; next step queued (target %d)",
                     g, requested_gear_);
                 logger(message);
             }
@@ -612,7 +637,7 @@ void Shifter::on_gear_update(
             logger(message);
         }
 
-        input.cancel_burst();
+        input.cancel_gear_command();
         shift_in_progress_ = false;
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
@@ -676,7 +701,7 @@ void Shifter::on_gear_update(
                 logger(message);
             }
 
-            input.cancel_burst();
+            input.cancel_gear_command();
             learner.cancel_observation();
             if (shift_purpose_ == ShiftPurpose::coast_downshift)
                 coasting.stop_gear_coasting();
