@@ -22,6 +22,7 @@ struct TelemetryEventRegistration
     scs_event_t event;
     const char* name;
     bool required;
+    scs_telemetry_event_callback_t callback;
 };
 
 struct TelemetryRegistrationState
@@ -89,7 +90,6 @@ inline scs_result_t register_telemetry_callbacks(
     const TelemetryEventRegistration* events,
     std::size_t event_count,
     scs_telemetry_channel_callback_t channel_callback,
-    scs_telemetry_event_callback_t event_callback,
     scs_context_t context,
     TelemetryRegistrationState& state,
     const std::function<void(const char*)>& logger)
@@ -98,7 +98,7 @@ inline scs_result_t register_telemetry_callbacks(
         !register_event || !unregister_event ||
         (!channels && channel_count != 0) ||
         (!events && event_count != 0) ||
-        !channel_callback || !event_callback)
+        !channel_callback)
     {
         return SCS_RESULT_invalid_parameter;
     }
@@ -156,8 +156,19 @@ inline scs_result_t register_telemetry_callbacks(
     for (std::size_t i = 0; i < event_count; ++i)
     {
         const auto& event = events[i];
+        if (!event.callback)
+        {
+            report_failure("event", event.name, SCS_RESULT_invalid_parameter, event.required);
+            if (event.required)
+            {
+                state.unregister_all(unregister_channel, unregister_event, logger);
+                return SCS_RESULT_invalid_parameter;
+            }
+            continue;
+        }
+
         const scs_result_t result = register_event(
-            event.event, event_callback, context);
+            event.event, event.callback, context);
 
         if (result == SCS_RESULT_ok)
         {
