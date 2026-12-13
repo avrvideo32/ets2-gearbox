@@ -439,14 +439,17 @@ public:
                 TruckJobKnowledge job;
                 if (!(row >> card_index >> band >> job.jobs >>
                       job.observations >> job.average_speed_loss) ||
-                    card_index >= loaded.size() || band >= 6 || job.observations == 0 ||
+                    card_index >= loaded.size() || band >= 6 ||
+                    (job.observations == 0 &&
+                     job.average_speed_loss != 0.0f) ||
                     !std::isfinite(job.average_speed_loss) ||
                     job.average_speed_loss < 0.0f ||
                     job.average_speed_loss > 200.0f ||
                     (row >> trailing))
                     return false;
                 TruckKnowledgeCard& card = loaded[card_index];
-                if (card.load_history[band].observations != 0)
+                if (card.load_history[band].jobs != 0 ||
+                    card.load_history[band].observations != 0)
                     return false;
                 card.load_history[band] = job;
             }
