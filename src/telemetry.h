@@ -26,6 +26,13 @@ public:
     scs_result_t initialize(const scs_telemetry_init_params_v100_t& params);
     void shutdown();
 
+    // Read-only diagnostic snapshot used by telemetry integration tests and logging.
+    float estimated_grade_percent() const
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return powertrain_context_.grade_percent;
+    }
+
 private:
     static SCSAPI_VOID telemetry_channel_callback(
         const scs_string_t name,
