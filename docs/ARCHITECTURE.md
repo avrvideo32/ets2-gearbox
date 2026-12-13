@@ -48,7 +48,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 
 `PowertrainContext` contains the truck's forward ratios, differential ratio, wheel radius, RPM limit, detected load, grade estimate, retarder/motor-brake state, speed limit, and average fuel consumption.
 
-When ratios and differential ratio are available, estimated engine RPM is calculated from road speed, wheel radius, gearbox ratio, and differential ratio. Wheel radius is initially estimated and then slowly calibrated from speed/RPM/ratio samples. Moving neutral recovery selects a gear near 1250 RPM (capped at 1700 RPM) and rejects candidates above the detected engine limit minus a 150 RPM margin. If no ratio-backed gear is safe, recovery is deferred rather than forcing first gear. Without exact ratios, it retains the conservative speed-to-gear fallback.
+When ratios and differential ratio are available, estimated engine RPM is calculated from road speed, wheel radius, gearbox ratio, and differential ratio. Wheel radius is initially estimated and then slowly calibrated from speed/RPM/ratio samples. Moving neutral recovery selects a ratio-backed gear near 1250 RPM (capped at 1700 RPM) and rejects candidates above the detected engine limit minus a 150 RPM margin. If speed telemetry is invalid, ratios are unavailable, or no ratio-backed gear is safe, recovery is deferred rather than guessing. At or below 2.5 m/s, it uses the configured takeoff gear.
 
 Neutral recovery holds the clutch while it advances through one gear at a time. Each step waits for the engine-gear telemetry to confirm the previous step; the clutch is released only after the selected safe target gear is confirmed. A timeout or external gear change aborts recovery and releases the clutch.
 
