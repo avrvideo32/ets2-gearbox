@@ -61,7 +61,16 @@ void AdaptiveLearner::start_observation(
         !std::isfinite(speed_delta) ||
         !std::isfinite(cargo_mass_kg) ||
         cargo_mass_kg < 0.0f || cargo_mass_kg > 1000000.0f ||
-        speed < 0.0f)
+        speed < 0.0f ||
+        !std::isfinite(context.rpm_before) ||
+        context.rpm_before < 0.0f || context.rpm_before > 20000.0f ||
+        !std::isfinite(context.grade_percent) ||
+        context.grade_percent < -100.0f || context.grade_percent > 100.0f ||
+        !std::isfinite(context.cruise_target_mps) ||
+        context.cruise_target_mps < 0.0f || context.cruise_target_mps > 100.0f ||
+        !std::isfinite(context.brake) || context.brake < 0.0f || context.brake > 1.0f ||
+        !std::isfinite(context.clutch) || context.clutch < 0.0f || context.clutch > 1.0f ||
+        context.retarder_level < 0 || context.retarder_level > 20)
     {
         cancel_observation();
         return;
@@ -149,6 +158,7 @@ void AdaptiveLearner::on_speed_update(
 
     if (!std::isfinite(new_speed) ||
         !std::isfinite(current_rpm) ||
+        !std::isfinite(elapsed_updates) || elapsed_updates < 0.0f ||
         current_rpm < 0.0f ||
         !std::isfinite(maximum_rpm) ||
         maximum_rpm < 500.0f ||
@@ -355,7 +365,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             (row >> trailing) ||
             index >= loaded.size() ||
             seen[index] ||
-            value.attempts == 0 ||
+            (value.attempts == 0 && value.acknowledgement_failures == 0) ||
             value.attempts > 1000000u ||
             value.successful > value.attempts ||
             !std::isfinite(value.average_speed_loss) ||
@@ -378,6 +388,8 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             value.average_rpm_after < 0.0f ||
             value.average_rpm_after > 20000.0f ||
             value.average_rpm_before < 0.0f || value.average_rpm_before > 20000.0f ||
+            value.average_grade_percent < -100.0f || value.average_grade_percent > 100.0f ||
+            value.average_post_speed_delta < -100.0f || value.average_post_speed_delta > 100.0f ||
             value.average_start_speed < 0.0f || value.average_start_speed > 200.0f ||
             value.average_throttle < 0.0f || value.average_throttle > 1.0f ||
             value.average_cargo_mass_kg < 0.0f || value.average_cargo_mass_kg > 1000000.0f ||
@@ -414,7 +426,7 @@ bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
     for (std::size_t index = 0; index < shift_learning_.size(); ++index)
     {
         const ShiftLearning& value = shift_learning_[index];
-        if (value.attempts == 0)
+        if (value.attempts == 0 && value.acknowledgement_failures == 0)
             continue;
 
         stream << index << ' ' << value.attempts << ' ' << value.successful
@@ -455,7 +467,7 @@ bool AdaptiveLearner::has_data() const
 {
     for (const ShiftLearning& value : shift_learning_)
     {
-        if (value.attempts > 0)
+        if (value.attempts > 0 || value.acknowledgement_failures > 0)
             return true;
     }
     return false;
