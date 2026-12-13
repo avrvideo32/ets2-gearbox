@@ -1049,16 +1049,31 @@ TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise
     CHECK(coasting.should_restore_from_cruise_sailing(
         0, 20.9f, 0.0f, 0.0f, false, false, false, context));
 
+    constexpr float saved_cruise_target = 20.0f;
+    constexpr float current_speed = 20.9f;
+    const bool cruise_active = false;
     const bool cruise_cancel_exit =
-        coasting.cruise_was_active_during_sailing() && true;
+        coasting.cruise_was_active_during_sailing() && !cruise_active;
+    const bool overspeed_exit =
+        current_speed >= saved_cruise_target +
+            CoastingController::CRUISE_SAILING_MAX_OVERSPEED_MPS;
+    const bool resume_cruise =
+        !cruise_cancel_exit &&
+        (overspeed_exit ||
+         current_speed <= saved_cruise_target +
+            CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS);
+    const bool force_restore = cruise_cancel_exit || overspeed_exit;
     CHECK(cruise_cancel_exit);
+    CHECK(!resume_cruise);
+    CHECK(force_restore);
 
-    // Telemetry marks this as a forced restore and explicitly denies cruise
-    // resume because the driver cancelled cruise.
+    // Mirror telemetry orchestration: a cancellation is a forced restore but
+    // the explicit resume decision must remain false even near the saved set
+    // speed.
     coasting.start_restore_if_needed(
-        input, 0, 20.9f, 0.0f, false, false, false,
+        input, 0, current_speed, 0.0f, cruise_active, false, false,
         1, 16, config, quiet_log, context,
-        true, false);
+        force_restore, resume_cruise);
     CHECK(coasting.is_restore_in_progress());
 
     const int target = coasting.restore_target_gear();
