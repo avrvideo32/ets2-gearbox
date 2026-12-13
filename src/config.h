@@ -27,8 +27,9 @@ public:
     bool multi_upshift_enabled;
     int multi_upshift_max_gear;
 
-    // Neutral Coasting & Restoration
-    bool neutral_coasting_enabled;
+    // In-gear coasting & neutral recovery
+    bool in_gear_coasting_enabled;
+    unsigned coast_downshift_gears;
     unsigned coast_zero_throttle_delay_updates;
     float restore_throttle;
     unsigned restore_wait_updates;
