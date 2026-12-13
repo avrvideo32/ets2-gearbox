@@ -155,8 +155,11 @@ void TripTracker::log_report(
 
     const float total_time =
         metrics_.drive_time_seconds + metrics_.coast_time_seconds;
+    const float session_total_time =
+        session_metrics_.drive_time_seconds + session_metrics_.coast_time_seconds;
 
-    if (total_time < 5.0f && metrics_.distance_meters < 50.0f)
+    if (total_time < 5.0f && metrics_.distance_meters < 50.0f &&
+        session_total_time < 5.0f && session_metrics_.distance_meters < 50.0f)
         return;
 
     const float coast_pct =
@@ -242,8 +245,6 @@ void TripTracker::log_report(
         "=======================================================================");
 
     const float session_distance_km = session_metrics_.distance_meters / 1000.0f;
-    const float session_total_time =
-        session_metrics_.drive_time_seconds + session_metrics_.coast_time_seconds;
     const float session_coast_pct = session_total_time > 0.0f
         ? session_metrics_.coast_time_seconds / session_total_time * 100.0f
         : 0.0f;
