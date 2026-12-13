@@ -430,6 +430,94 @@ TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sd
     CHECK_EQ(event.value_bool.value, 0);
 }
 
+
+TEST_CASE(telemetry_loss_cancels_a_queued_shift_before_the_input_is_polled)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.65f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    // The automatic shift is queued but not yet consumed by SCS.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("required telemetry is missing or stale") != std::string::npos;
+        }));
+}
+
+TEST_CASE(telemetry_loss_releases_held_controls_and_recovery_does_not_report_manual_override)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.65f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+
+    // Advance to the next SCS input frame and release the gear-up pulse.
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Model an in-progress neutral-recovery clutch hold. Telemetry loss must
+    // request its release as well as clearing the shifter/coasting state.
+    fixture.input.set_clutch_hold(true);
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+    CHECK(fixture.host.emit_frame_end());
+
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(!fixture.input.is_clutch_held());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // The first recovered frame has a new gear and only a small speed change.
+    // The old pending shift was reset, so that telemetry update must not be
+    // misclassified as a manual override of an active plugin shift.
+    fixture.emit_required_samples(
+        1000.0f, 15.1f, 0.0f, 0.0f, 0.0f, 4, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    CHECK(std::none_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("manual override") != std::string::npos;
+        }));
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(telemetry_frame_end_orchestration_pauses_shifting_when_required_channel_is_missing)
 {
     TelemetryIntegrationFixture fixture;
