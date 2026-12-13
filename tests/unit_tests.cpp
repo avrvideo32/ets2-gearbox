@@ -3435,6 +3435,7 @@ TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
     int requested_gear = 0;
     ShiftPurpose purpose = ShiftPurpose::none;
     float shift_wait_updates = 0.0f;
+    coasting.observe_effective_clutch(1.0f, 1);
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
