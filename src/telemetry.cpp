@@ -49,7 +49,7 @@ std::int64_t monotonic_time_ns()
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-std::string current_module_directory()
+std::string current_module_path()
 {
     // Resolve the module containing this code rather than relying on the DLL
     // filename. This continues to work if the user renames the plugin DLL.
@@ -68,10 +68,10 @@ std::string current_module_directory()
     if (length == 0 || length >= sizeof(buffer))
         return {};
 
-    return learning_directory_from_module_path(std::string(buffer, length));
+    return std::string(buffer, length);
 }
 
-std::string executable_directory()
+std::string executable_module_path()
 {
     char buffer[32768]{};
     const DWORD length = GetModuleFileNameA(
@@ -79,41 +79,21 @@ std::string executable_directory()
     if (length == 0 || length >= sizeof(buffer))
         return {};
 
-    return learning_directory_from_module_path(std::string(buffer, length));
+    return std::string(buffer, length);
 }
 
 std::string learning_path_for_id(const std::string& id)
 {
-    if (id.empty())
-        return {};
-
-    const std::string directory = current_module_directory();
-    if (directory.empty())
-        return {};
-
-    return directory + learning_file_name_for_id(id);
+    return learning_path_from_module_path(id, current_module_path());
 }
 
 std::vector<std::string> legacy_learning_paths_for_id(const std::string& id)
 {
-    std::vector<std::string> paths;
-    if (id.empty())
-        return paths;
-
-    // Preserve data written by previous builds: the normal DLL path used a
-    // truncated FNV offset basis, while the fallback used the executable
-    // directory and the standard FNV-1a hash.
-    const std::string module_directory = current_module_directory();
-    if (!module_directory.empty())
-        paths.push_back(
-            module_directory + legacy_learning_file_name_for_id(id));
-
-    const std::string exe_directory = executable_directory();
-    if (!exe_directory.empty())
-        paths.push_back(exe_directory + learning_file_name_for_id(id));
-
-    return paths;
-}
+    // These are read-only migration locations for files written by previous
+    // builds. New data always uses the canonical plugin-module path and the
+    // standard FNV-1a hash.
+    return legacy_learning_paths_from_module_paths(
+        id, current_module_path(), executable_module_path());
 }
 
 Telemetry::Telemetry(InputDevice& input_device)
