@@ -2642,11 +2642,31 @@ TEST_CASE(cruise_sailing_requires_overrun_released_throttle_and_safe_conditions)
         true, config, context));
     coasting.on_throttle_sample(0.0f, 0.0f, 12, false, config, 1.0f);
 
+    // The accepted entry window is +1.5 to +2.0 m/s: 0.5 m/s
+    // hysteresis away from both the +1.0 recovery and +2.5 overspeed exits.
+    CHECK(coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.5f, 20.0f,
+        true, config, context));
     CHECK(coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.49f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.01f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 20.5f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.5f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 24.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
@@ -2685,6 +2705,39 @@ TEST_CASE(cruise_sailing_requires_overrun_released_throttle_and_safe_conditions)
     CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
         true, config, context));
+}
+
+TEST_CASE(cruise_sailing_start_rejects_speeds_outside_the_valid_hysteresis_window)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    scs_input_event_t event{};
+
+    // The public start method independently rejects both overlapping entry
+    // bands and overspeeds, so callers cannot bypass the eligibility guard.
+    CHECK(!coasting.start_cruise_sailing(
+        input, 12, 21.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    CHECK(!coasting.start_cruise_sailing(
+        input, 12, 22.01f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    CHECK(!coasting.start_cruise_sailing(
+        input, 12, 25.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 21.5f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK(event.value_bool.value != 0);
 }
 
 TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
@@ -5183,7 +5236,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
 
     // Enter cruise sailing in a realistic rolling gear, then confirm neutral.
     CHECK(coasting.start_cruise_sailing(
-        input, 6, 20.0f, 1300.0f, 22.0f, config, quiet_log));
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log));
     scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
