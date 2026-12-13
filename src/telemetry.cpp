@@ -684,6 +684,9 @@ void Telemetry::on_frame_end()
         trip_tracker_,
         logger, elapsed_updates);
     previous_gear_ = current_gear;
+    coasting_.observe_cruise_state(cruise_active());
+    if (cruise_active())
+        input_device_.notify_cruise_active();
 
     bool shift_prog = shifter_.is_shift_in_progress();
     int req_gear = shifter_.requested_gear();
@@ -697,6 +700,32 @@ void Telemetry::on_frame_end()
          shifter_.is_brake_active()))
     {
         coasting_.stop_gear_coasting();
+    }
+
+    if (coasting_.should_start_cruise_sailing(
+            shift_prog,
+            shifter_.post_shift_drive_grace_updates(),
+            shifter_.is_brake_active(),
+            sim_throttle,
+            driver_throttle,
+            current_gear,
+            speed_abs,
+            cruise,
+            cruise_active(),
+            config_,
+            context) &&
+        coasting_.start_cruise_sailing(
+            input_device_, current_gear, speed_abs, rpm, cruise, config_, logger))
+    {
+        shift_prog = true;
+        req_gear = 0;
+        purpose = ShiftPurpose::neutralize;
+        wait_updates = 0.0f;
+        shifter_.set_shift_in_progress(true);
+        shifter_.set_requested_gear(0);
+        shifter_.set_shift_purpose(ShiftPurpose::neutralize);
+        shifter_.set_shift_wait_updates(0.0f);
+        shifter_.set_shift_burst_active(false, 0);
     }
 
     if (coasting_.is_in_gear_coasting())
@@ -721,17 +750,56 @@ void Telemetry::on_frame_end()
         shifter_.set_requested_gear(req_gear);
         shifter_.set_shift_purpose(purpose);
         shifter_.set_shift_wait_updates(wait_updates);
-    }    else if (coasting_.is_restore_in_progress() || current_gear == 0)
+    }
+    else if (coasting_.is_restore_in_progress() || current_gear == 0)
     {
-        // Recover an externally selected neutral as soon as the driver asks
-        // for power or cruise is active, even while the truck is still moving.
-        // An intentional manual neutral remains untouched without such a request.
-        if (coasting_.should_restore_from_neutral(
-                current_gear,
-                driver_throttle,
-                driver_wants_drive(),
-                cruise_active(),
-                config_))
+        if (coasting_.is_cruise_sailing())
+        {
+            const float cruise_target = coasting_.remembered_cruise_speed();
+            const bool overspeed_exit = cruise_target > 0.1f &&
+                speed_abs >= cruise_target + CoastingController::CRUISE_SAILING_MAX_OVERSPEED_MPS;
+            const bool driver_exit =
+                manual_driver_wants_drive() ||
+                driver_throttle > THROTTLE_RELEASE_THRESHOLD;
+            const bool brake_exit =
+                shifter_.is_brake_active() ||
+                context.motor_brake_active ||
+                context.retarder_level > 0;
+            const bool cruise_demand_exit =
+                cruise_active() && sim_throttle > 0.05f;
+            const bool cruise_cancel_exit =
+                coasting_.cruise_was_active_during_sailing() && !cruise_active();
+
+            if (coasting_.should_restore_from_cruise_sailing(
+                    current_gear,
+                    speed_abs,
+                    driver_throttle,
+                    sim_throttle,
+                    manual_driver_wants_drive(),
+                    cruise_active(),
+                    shifter_.is_brake_active(),
+                    context))
+            {
+                const bool resume_cruise =
+                    !driver_exit && !brake_exit && !cruise_cancel_exit &&
+                    (overspeed_exit ||
+                     speed_abs <= cruise_target + CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS);
+                const bool force_restore =
+                    driver_exit || brake_exit || cruise_demand_exit ||
+                    cruise_cancel_exit || overspeed_exit;
+                coasting_.start_restore_if_needed(
+                    input_device_, current_gear, speed_abs, driver_throttle,
+                    cruise_active(), manual_driver_wants_drive(), shift_prog,
+                    minimum_gear_, max_gear, config_, logger, context,
+                    force_restore, resume_cruise);
+            }
+        }
+        else if (coasting_.should_restore_from_neutral(
+                     current_gear,
+                     driver_throttle,
+                     driver_wants_drive(),
+                     cruise_active(),
+                     config_))
         {
             const bool drive_request =
                 driver_wants_drive() ||

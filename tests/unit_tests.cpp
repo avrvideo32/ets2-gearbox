@@ -161,6 +161,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK(config.multi_upshift_enabled);
     CHECK_EQ(config.multi_upshift_max_gear, 5);
     CHECK(config.in_gear_coasting_enabled);
+    CHECK(config.cruise_sailing_enabled);
     CHECK_EQ(config.coast_downshift_gears, 2u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
     CHECK_EQ(config.restore_wait_updates, 2u);
@@ -186,6 +187,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
         "multi_upshift_enabled=OFF\n"
         "multi_upshift_max_gear=12\n"
         "neutral_coasting_enabled=0\n"
+        "cruise_sailing_enabled=off\n"
         "retarder_downshift_enabled=yes\n"
         "speed_limit_awareness_enabled=no\n"
         "trip_summary_interval_minutes=0\n"
@@ -198,6 +200,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
     CHECK(!config.multi_upshift_enabled);
     CHECK_EQ(config.multi_upshift_max_gear, 12);
     CHECK(!config.in_gear_coasting_enabled);
+    CHECK(!config.cruise_sailing_enabled);
     CHECK(config.retarder_downshift_enabled);
     CHECK(!config.speed_limit_awareness_enabled);
     CHECK_EQ(config.trip_summary_interval_minutes, 0u);
@@ -838,6 +841,210 @@ TEST_CASE(coasting_exact_ratio_recovery_selects_a_safe_landing_rpm)
     const float landing_rpm = context.calculate_engine_rpm(gear, 15.0f);
     CHECK(landing_rpm >= 1050.0f);
     CHECK(landing_rpm <= 1700.0f);
+}
+
+TEST_CASE(cruise_sailing_requires_overrun_released_throttle_and_safe_conditions)
+{
+    Config config;
+    config.coast_zero_throttle_delay_updates = 3;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+
+    coasting.on_throttle_sample(0.0f, 0.0f, 12, false, config, 2.0f);
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+    coasting.on_throttle_sample(0.0f, 0.0f, 12, false, config, 1.0f);
+
+    CHECK(coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 20.5f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        false, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.1f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.1f, 12, 22.0f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, true, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 1.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        true, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 1, 22.0f, 20.0f,
+        true, config, context));
+
+    context.motor_brake_active = true;
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+    context.motor_brake_active = false;
+    context.retarder_level = 1;
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+
+    context.retarder_level = 0;
+    config.cruise_sailing_enabled = false;
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        true, config, context));
+}
+
+TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK_EQ(coasting.remembered_gear(), 12);
+    CHECK_NEAR(coasting.remembered_cruise_speed(), 20.0f, 0.001f);
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK(event.value_bool.value != 0);
+
+    coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK(coasting.is_cruise_sailing());
+    CHECK(!input.is_clutch_held());
+}
+
+TEST_CASE(cruise_sailing_waits_until_near_saved_target_and_honors_safety_exits)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 21.2f, 0.0f, 0.0f, false, false, false, context));
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 20.9f, 0.0f, 0.0f, false, false, false, context));
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 22.6f, 0.0f, 0.0f, false, false, false, context));
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 21.5f, 0.2f, 0.0f, false, false, false, context));
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 21.5f, 0.0f, 0.1f, false, false, false, context));
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 21.5f, 0.0f, 0.0f, true, false, false, context));
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 21.5f, 0.0f, 0.0f, false, false, true, context));
+
+    coasting.observe_cruise_state(true);
+    CHECK(coasting.cruise_was_active_during_sailing());
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 21.5f, 0.0f, 0.0f, false, false, false, context));
+}
+
+TEST_CASE(cruise_sailing_reuses_only_the_measured_gear_when_ratios_are_unavailable)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(coasting.calculate_speed_matched_gear(
+        20.0f, 1, 16, PowertrainContext{}), 12);
+    CHECK_EQ(coasting.calculate_speed_matched_gear(
+        30.0f, 1, 16, PowertrainContext{}), 0);
+
+    CoastingController without_snapshot;
+    CHECK_EQ(without_snapshot.calculate_speed_matched_gear(
+        20.0f, 1, 16, PowertrainContext{}), 0);
+}
+
+TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 20.9f, 0.0f, 0.0f, false, false, false, context));
+    coasting.start_restore_if_needed(
+        input, 0, 20.9f, 0.0f, false, false, false,
+        1, 16, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    const int target = coasting.restore_target_gear();
+    CHECK(target >= 1);
+    CHECK(target != 1);
+
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+}
+
+TEST_CASE(cruise_sailing_does_not_resume_cruise_if_it_is_still_active)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    coasting.start_restore_if_needed(
+        input, 0, 20.9f, 0.0f, true, true, false,
+        1, 16, config, quiet_log, context);
+    const int target = coasting.restore_target_gear();
+    CHECK(target >= 1);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(cruise_sailing_neutralize_timeout_cancels_the_queued_input)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_neutralize_failed(input);
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
 }
 
 TEST_CASE(coasting_keeps_manual_neutral_without_a_drive_request)
@@ -1557,6 +1764,25 @@ TEST_CASE(input_device_clutch_hold_emits_state_changes)
     CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 4u);
     CHECK_EQ(event.value_bool.value, 0);
+}
+
+TEST_CASE(input_device_stops_cruise_resume_retries_when_cruise_is_confirmed)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::cruise_resume));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+
+    input.notify_cruise_active();
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
 TEST_CASE(input_device_cruise_resume_blocks_normal_gear_commands)

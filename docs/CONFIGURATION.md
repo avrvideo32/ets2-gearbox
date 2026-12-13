@@ -35,17 +35,22 @@ A valid `logging_level` takes precedence over `telemetry_logging` and `shift_log
 
 Multi-upshifts require valid gearbox and differential ratios so EcoDrive can calculate the landing RPM. They are considered only at 75% throttle or higher while speed is increasing. The destination is limited by both the truck's detected forward-gear count and `multi_upshift_max_gear`. Without usable ratio data, EcoDrive falls back to one-gear-at-a-time shifting. Each input pulse is paced across a separate game frame; intermediate gear changes are tracked until the requested destination is reached.
 
-## In-gear coasting and neutral recovery
+## Cruise sailing, in-gear coasting, and neutral recovery
 
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | --- | --- |
-| `in_gear_coasting_enabled` | `true` | Boolean | Enables controlled in-gear coast downshifts. Existing configs using the legacy `neutral_coasting_enabled` key remain supported as an alias when the new key is absent. |
+| `cruise_sailing_enabled` | `true` | Boolean | Enables neutral sailing during active cruise when road speed exceeds the set speed, both physical and effective throttle are released, and no brake/retarder is active. The saved cruise set speed controls autonomous re-engagement. |
+| `in_gear_coasting_enabled` | `true` | Boolean | Enables controlled in-gear coast downshifts outside cruise control. Existing configs using the legacy `neutral_coasting_enabled` key remain supported as an alias when the new key is absent. |
 | `coast_downshift_gears` | 2 | 1–3 | Maximum number of gears to lower during a coasting transition. The controller may choose fewer steps when the predicted landing RPM would be too high. |
 | `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before the coasting transition. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
 | `restore_throttle` | 0.10 | 0.01–1.00 | Driver-throttle threshold retained for recovery from an externally selected neutral. |
 | `restore_wait_updates` | 2 | 1–100 nominal updates | Delay between sequential coasting downshifts and between gear restoration steps. The value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
 
-In-gear coasting never sends the neutral input. It is suppressed during cruise control, driver throttle, braking, the post-shift grace period, and sufficiently steep uphill grades. Each downshift is sent separately and the next step waits until telemetry confirms the previous gear change. A candidate is rejected when its calculated (or conservative fallback-estimated) landing RPM would exceed the engine RPM limit minus a 200 RPM safety margin. If no safe lower gear is available, no coasting shift is attempted.
+Cruise sailing is separate from in-gear coasting. When cruise is active, the truck is moving at least 8 m/s, speed is at least 0.75 m/s above the cruise set speed, both physical and effective throttle remain at zero for the configured debounce, and no brake, retarder, or motor brake is active, EcoDrive requests neutral. It remembers the cruise target and the gear/RPM/speed immediately before sailing. It stays in neutral while rolling, then begins re-engagement at 1.0 m/s above the saved set speed, at a 2.5 m/s overspeed limit, or near standstill. Driver throttle, braking, retarder or motor-brake activity, and renewed cruise throttle demand also end sailing.
+
+Moving re-engagement selects a ratio-backed gear near 1250 RPM, capped at 1700 RPM and at least 150 RPM below the configured engine limit. If ratios are unavailable, it may reuse only the previously selected gear when its RPM estimate—scaled from the measured entry speed/RPM pair—is within the same safety envelope. It never guesses an arbitrary gear from speed alone. It holds the clutch while stepping through gears one at a time and waits for telemetry confirmation before each next step. Cruise resume is queued only after a safe target gear is confirmed; retries stop when telemetry confirms cruise is active.
+
+In-gear coasting remains available outside cruise control. It requests up to the configured number of RPM-safe downshifts, one at a time, while remaining in a forward gear. It is suppressed during driver throttle, braking, the post-shift grace period, and sufficiently steep uphill grades. If no safe lower gear is available, no in-gear coasting shift is attempted.
 
 The separate neutral-recovery helper remains for a neutral state entered outside the normal coasting strategy. While moving above 2.5 m/s, recovery requires exact gearbox and differential ratios and selects a gear near 1250 RPM (capped at 1700 RPM) whose calculated landing RPM is at least 150 RPM below the configured engine RPM limit. If speed telemetry is invalid, ratios are unavailable, or no ratio-backed gear is safe, recovery is deferred rather than using a speed-only guess. At or below 2.5 m/s, the configured takeoff gear is used.
 

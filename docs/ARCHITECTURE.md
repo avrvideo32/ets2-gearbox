@@ -20,7 +20,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 
 3. **Decision/state logic**
    - `Shifter` evaluates RPM, throttle, speed trend, brake state, cargo and grade biases, cruise state, and gear limits.
-   - `CoastingController` schedules safe in-gear coast downshifts and retains a separate helper for recovery from an externally selected neutral.
+   - `CoastingController` schedules cruise-triggered neutral sailing while the saved cruise set speed is above the rolling truck speed; it re-engages a speed-matched gear near the target and retains in-gear downshifts for non-cruise coasting.
    - `AdaptiveLearner` records cruise-economy shift outcomes, adjusts the RPM floor, and persists learned buckets by truck and transmission configuration.
    - `TripTracker` maintains separate job and plugin-session totals for distance, drive/coast time, fuel, RPM, and shift counts.
 
@@ -51,6 +51,8 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 When ratios and differential ratio are available, estimated engine RPM is calculated from road speed, wheel radius, gearbox ratio, and differential ratio. Wheel radius is initially estimated and then slowly calibrated from speed/RPM/ratio samples. Moving neutral recovery selects a ratio-backed gear near 1250 RPM (capped at 1700 RPM) and rejects candidates above the detected engine limit minus a 150 RPM margin. If speed telemetry is invalid, ratios are unavailable, or no ratio-backed gear is safe, recovery is deferred rather than guessing. At or below 2.5 m/s, it uses the configured takeoff gear. After cruise is re-engaged, the next ratio-backed gear is checked at both current road speed and the cruise target speed, with the same engine RPM ceiling and safety margin; if no candidate fits both, EcoDrive holds the current gear rather than issuing a speculative upshift.
 
 Neutral recovery holds the clutch while it advances through one gear at a time. Each step waits for the engine-gear telemetry to confirm the previous step; the clutch is released only after the selected safe target gear is confirmed. A timeout or external gear change aborts recovery and releases the clutch.
+
+Cruise sailing starts only while cruise is engaged, both physical and effective throttle are released, and road speed is clearly above the saved cruise set speed. EcoDrive records the cruise target plus the measured entry gear/RPM/speed before requesting neutral. Since selecting neutral may cancel cruise in SCS, the saved set speed remains authoritative during the sail. Re-engagement begins at 1.0 m/s above the saved target or earlier at the overspeed safety limit. With transmission ratios available, the controller selects a speed-matched gear near 1250 RPM (subject to the 1700 RPM and engine-limit margins); without ratios, it only reuses the measured entry gear if its landing RPM can be estimated safely. The clutch remains held while gear-up pulses are acknowledged one at a time. Cruise is resumed only after safe gear confirmation, and the retry loop stops as soon as the telemetry reports cruise active.
 
 The grade estimate is currently filtered from the Z component of `truck.local.acceleration.linear`. This is a useful input to investigate, but its relationship to road pitch should be validated in-game before treating it as a dependable gradient sensor.
 
