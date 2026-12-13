@@ -1295,17 +1295,6 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
         CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
         
-        // A subsequent empty job callback must clear the cached cargo rather
-        // than carrying a previous delivery into the next job.
-        scs_named_value_t empty_job_attributes[1]{};
-        empty_job_attributes[0].name = nullptr;
-        scs_telemetry_configuration_t empty_job_configuration{};
-        empty_job_configuration.id = SCS_TELEMETRY_CONFIG_job;
-        empty_job_configuration.attributes = empty_job_attributes;
-        CHECK(fixture.host.emit_configuration(empty_job_configuration));
-        CHECK(!fixture.telemetry.has_active_job());
-        CHECK_EQ(fixture.telemetry.active_cargo_mass_kg(), 0.0f);
-
         // Driving locks the selected takeoff floor. A live config reload while
         // moving must not change it mid-drive.
         emit_frame(10.0f, 3);
@@ -1328,6 +1317,17 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         emit_frame(0.0f, 3);
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 5);
         CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
+
+        // A subsequent empty job callback must clear the cached cargo rather
+        // than carrying a previous delivery into the next job.
+        scs_named_value_t empty_job_attributes[1]{};
+        empty_job_attributes[0].name = nullptr;
+        scs_telemetry_configuration_t empty_job_configuration{};
+        empty_job_configuration.id = SCS_TELEMETRY_CONFIG_job;
+        empty_job_configuration.attributes = empty_job_attributes;
+        CHECK(fixture.host.emit_configuration(empty_job_configuration));
+        CHECK(!fixture.telemetry.has_active_job());
+        CHECK_EQ(fixture.telemetry.active_cargo_mass_kg(), 0.0f);
     }
 
     std::filesystem::remove_all(directory);
