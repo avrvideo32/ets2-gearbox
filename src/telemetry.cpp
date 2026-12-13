@@ -655,9 +655,20 @@ void Telemetry::on_frame_end()
         sim_throttle, driver_throttle, current_gear,
         shifter_.is_shift_in_progress(), config_, elapsed_updates);
 
-    if (coasting_.should_start_coasting(manual_driver_wants_drive(), shifter_.post_shift_drive_grace_updates(), shifter_.is_brake_active(), sim_throttle, current_gear, speed_abs, config_, context))
+    if (coasting_.should_start_coasting(
+            manual_driver_wants_drive(),
+            shifter_.post_shift_drive_grace_updates(),
+            shifter_.is_brake_active(),
+            sim_throttle,
+            current_gear,
+            speed_abs,
+            config_,
+            context,
+            cruise_active()))
     {
-        coasting_.start_coasting(current_gear, speed_abs, cruise, config_, logger);
+        coasting_.start_coasting(
+            current_gear, speed_abs, rpm, minimum_gear_, max_gear,
+            config_, context, logger);
     }
 
     // Tick shift confirmation every frame, including frames with no gear change.
@@ -678,15 +689,38 @@ void Telemetry::on_frame_end()
     ShiftPurpose purpose = shifter_.shift_purpose();
     float wait_updates = shifter_.shift_wait_updates();
 
-    if (coasting_.is_neutral_in_progress())
+    if (coasting_.is_in_gear_coasting() &&
+        (driver_throttle > THROTTLE_RELEASE_THRESHOLD ||
+         sim_throttle > THROTTLE_RELEASE_THRESHOLD ||
+         cruise_active() ||
+         shifter_.is_brake_active()))
     {
-        coasting_.update_neutral_logic(input_device_, current_gear, speed_abs, speed_delta_, driver_throttle, cruise_active(), driver_wants_drive(), minimum_gear_, max_gear, config_, logger, shift_prog, req_gear, purpose, wait_updates, context);
+        coasting_.stop_gear_coasting();
+    }
+
+    if (coasting_.is_in_gear_coasting())
+    {
+        coasting_.update_gear_coasting(
+            input_device_,
+            current_gear,
+            speed_abs,
+            rpm,
+            minimum_gear_,
+            max_gear,
+            shifter_.post_shift_drive_grace_updates(),
+            config_,
+            logger,
+            shift_prog,
+            req_gear,
+            purpose,
+            wait_updates,
+            context,
+            elapsed_updates);
         shifter_.set_shift_in_progress(shift_prog);
         shifter_.set_requested_gear(req_gear);
         shifter_.set_shift_purpose(purpose);
         shifter_.set_shift_wait_updates(wait_updates);
-    }
-    else if (coasting_.is_restore_in_progress() || current_gear == 0)
+    }    else if (coasting_.is_restore_in_progress() || current_gear == 0)
     {
         // Explicit standstill takeoff request is made even when throttle has not
         // reached the normal driver-demand debounce state yet.
