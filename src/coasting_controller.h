@@ -28,14 +28,47 @@ public:
         int current_gear,
         float current_speed,
         const Config& config,
-        const PowertrainContext& context = {}) const;
+        const PowertrainContext& context = {},
+        bool cruise_active = false) const;
 
-    void start_coasting(
+    bool start_coasting(
         int current_gear,
         float current_speed,
-        float current_cruise,
+        float current_rpm,
+        int minimum_gear,
+        int effective_max_gear,
         const Config& config,
+        const PowertrainContext& context,
         const std::function<void(const char*)>& logger);
+
+    void update_gear_coasting(
+        InputDevice& input,
+        int current_gear,
+        float current_speed,
+        float current_rpm,
+        int minimum_gear,
+        int effective_max_gear,
+        float drive_grace_updates,
+        const Config& config,
+        const std::function<void(const char*)>& logger,
+        bool& shift_in_progress,
+        int& requested_gear,
+        ShiftPurpose& shift_purpose,
+        float& shift_wait_updates,
+        const PowertrainContext& context = {},
+        float elapsed_updates = 1.0f);
+
+    void stop_gear_coasting();
+
+    bool is_in_gear_coasting() const
+    {
+        return in_gear_coasting_;
+    }
+
+    int coast_target_gear() const
+    {
+        return coast_target_gear_;
+    }
 
     // FIX: added optional force_restore for safety restoration from neutral.
     void start_restore_if_needed(
@@ -52,24 +85,6 @@ public:
         const std::function<void(const char*)>& logger,
         const PowertrainContext& context = {},
         bool force_restore = false);
-
-    void update_neutral_logic(
-        InputDevice& input,
-        int current_gear,
-        float speed,
-        float speed_delta,
-        float driver_throttle,
-        bool cruise_active,
-        bool driver_wants_drive,
-        int minimum_gear,
-        int effective_max_gear,
-        const Config& config,
-        const std::function<void(const char*)>& logger,
-        bool& shift_in_progress,
-        int& requested_gear,
-        ShiftPurpose& shift_purpose,
-        float& shift_wait_updates,
-        const PowertrainContext& context = {});
 
     void update_restore_logic(
         InputDevice& input,
@@ -98,16 +113,6 @@ public:
         int effective_max_gear,
         const Config& config,
         const std::function<void(const char*)>& logger);
-
-    bool is_neutral_in_progress() const
-    {
-        return neutral_in_progress_;
-    }
-
-    void set_neutral_in_progress(bool v)
-    {
-        neutral_in_progress_ = v;
-    }
 
     bool is_restore_in_progress() const
     {
@@ -164,16 +169,18 @@ public:
     void reset();
 
 private:
-    bool neutral_in_progress_ = false;
+    bool in_gear_coasting_ = false;
     bool restore_in_progress_ = false;
     bool post_neutral_recovery_ = false;
 
     int remembered_gear_ = 0;
+    int coast_target_gear_ = 0;
     int restore_target_gear_ = 0;
 
     float remembered_cruise_speed_ = 0.0f;
     float coasting_start_speed_ = 0.0f;
 
+    float coast_wait_updates_ = 0.0f;
     float restore_wait_updates_ = 0.0f;
     float restore_throttle_updates_ = 0.0f;
     float effective_throttle_zero_updates_ = 0.0f;
