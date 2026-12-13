@@ -656,6 +656,30 @@ TEST_CASE(trip_tracker_keeps_session_totals_when_a_job_resets)
     CHECK_EQ(tracker.session_metrics().total_shifts, 1u);
 }
 
+TEST_CASE(trip_tracker_session_only_report_omits_empty_job_section)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(1200.0f, 10.0f, 4, 0.5f);
+    tracker.reset_job();
+
+    std::vector<std::string> messages;
+    tracker.log_report("Brand", "Truck", "id", 12,
+        [&](const char* message) { messages.emplace_back(message); });
+
+    bool found_session = false;
+    bool found_empty_job = false;
+    for (const std::string& message : messages)
+    {
+        if (message.find("EcoDrive Session:") != std::string::npos)
+            found_session = true;
+        if (message.find("Job Efficiency Report") != std::string::npos)
+            found_empty_job = true;
+    }
+
+    CHECK(found_session);
+    CHECK(!found_empty_job);
+}
+
 TEST_CASE(trip_tracker_ignores_unconfirmed_and_no_op_shifts)
 {
     TripTracker tracker;
