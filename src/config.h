@@ -16,6 +16,7 @@ public:
     bool load_from_path(const std::string& path, scs_log_t log = nullptr);
     bool load_from_stream(std::istream& stream, scs_log_t log = nullptr);
     bool check_and_reload_if_modified(scs_log_t log);
+    bool check_and_reload_if_modified(const std::string& path, scs_log_t log = nullptr);
 
     // Core RPM & Automatic Shifting
     float upshift_rpm;
@@ -75,6 +76,10 @@ private:
         const char* message) const;
 
     uint64_t last_file_write_time_ = 0;
+    uint64_t last_file_size_ = 0;
+    uint64_t pending_file_write_time_ = 0;
+    uint64_t pending_file_size_ = 0;
+    unsigned pending_file_stable_checks_ = 0;
 
     // FIX: throttle config file checks to avoid Windows API call every frame.
     unsigned frame_counter_ = 0;

@@ -170,16 +170,74 @@ bool Config::check_and_reload_if_modified(scs_log_t log)
 {
     if (++frame_counter_ < FILE_CHECK_INTERVAL_FRAMES) return false;
     frame_counter_ = 0;
+
     const std::string path = get_config_path();
-    if (path.empty()) return false;
+    if (path.empty())
+        return false;
+
+    return check_and_reload_if_modified(path, log);
+}
+
+bool Config::check_and_reload_if_modified(const std::string& path, scs_log_t log)
+{
+    if (path.empty())
+        return false;
+
     WIN32_FILE_ATTRIBUTE_DATA attr{};
-    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr)) return false;
-    const uint64_t current_time = (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) | static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
-    if (last_file_write_time_ != 0 && current_time != last_file_write_time_)
+    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
     {
-        write_log(log, "EcoDrive: detected change in ecodrive.cfg -> reloading settings live!");
-        return load(log);
+        pending_file_write_time_ = 0;
+        pending_file_size_ = 0;
+        pending_file_stable_checks_ = 0;
+        return false;
     }
+
+    const uint64_t current_time =
+        (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
+        static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+    const uint64_t current_size =
+        (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
+        static_cast<uint64_t>(attr.nFileSizeLow);
+
+    if (last_file_write_time_ == 0)
+        return false;
+
+    if (current_time == last_file_write_time_ && current_size == last_file_size_)
+    {
+        pending_file_write_time_ = 0;
+        pending_file_size_ = 0;
+        pending_file_stable_checks_ = 0;
+        return false;
+    }
+
+    // Editors commonly truncate and rewrite the config in several writes.
+    // Wait until both timestamp and size are unchanged across two polling
+    // intervals before applying the new file.
+    if (current_time != pending_file_write_time_ || current_size != pending_file_size_)
+    {
+        pending_file_write_time_ = current_time;
+        pending_file_size_ = current_size;
+        pending_file_stable_checks_ = 1;
+        return false;
+    }
+
+    if (pending_file_stable_checks_ < 2)
+        ++pending_file_stable_checks_;
+    if (pending_file_stable_checks_ < 2)
+        return false;
+
+    write_log(log, "EcoDrive: detected stable change in ecodrive.cfg -> reloading settings live!");
+    if (load_from_path(path, log))
+    {
+        pending_file_write_time_ = 0;
+        pending_file_size_ = 0;
+        pending_file_stable_checks_ = 0;
+        return true;
+    }
+
+    // Keep retrying a stable file after transient sharing/read failures, but
+    // only once per polling interval rather than on every frame.
+    pending_file_stable_checks_ = 1;
     return false;
 }
 
@@ -206,6 +264,13 @@ bool Config::load_from_path(const std::string& path, scs_log_t log)
 
     if (!file_exists)
     {
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+        {
+            write_log(log, "EcoDrive: could not inspect ecodrive.cfg; keeping current settings");
+            return false;
+        }
+
         // Do not discard the active configuration unless the default file was
         // actually created. A failed path or write must leave live settings
         // untouched.
@@ -221,7 +286,18 @@ bool Config::load_from_path(const std::string& path, scs_log_t log)
             last_file_write_time_ =
                 (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
                 static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+            last_file_size_ =
+                (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
+                static_cast<uint64_t>(attr.nFileSizeLow);
         }
+        else
+        {
+            last_file_write_time_ = 0;
+            last_file_size_ = 0;
+        }
+        pending_file_write_time_ = 0;
+        pending_file_size_ = 0;
+        pending_file_stable_checks_ = 0;
         return true;
     }
 
@@ -231,6 +307,13 @@ bool Config::load_from_path(const std::string& path, scs_log_t log)
         return false;
     }
 
+    const uint64_t initial_write_time =
+        (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
+        static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+    const uint64_t initial_size =
+        (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
+        static_cast<uint64_t>(attr.nFileSizeLow);
+
     std::ifstream file(path);
     if (!file.is_open())
     {
@@ -238,18 +321,38 @@ bool Config::load_from_path(const std::string& path, scs_log_t log)
         return false;
     }
 
+    const Config previous = *this;
     // Parsing is transactional: load_from_stream restores the previous
     // configuration if reading fails partway through the file.
     if (!load_from_stream(file, log))
         return false;
 
-    if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
+    WIN32_FILE_ATTRIBUTE_DATA after_read{};
+    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &after_read))
     {
-        last_file_write_time_ =
-            (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
-            static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+        *this = previous;
+        write_log(log, "EcoDrive: config file disappeared while being read; keeping current settings");
+        return false;
     }
 
+    const uint64_t final_write_time =
+        (static_cast<uint64_t>(after_read.ftLastWriteTime.dwHighDateTime) << 32) |
+        static_cast<uint64_t>(after_read.ftLastWriteTime.dwLowDateTime);
+    const uint64_t final_size =
+        (static_cast<uint64_t>(after_read.nFileSizeHigh) << 32) |
+        static_cast<uint64_t>(after_read.nFileSizeLow);
+    if (final_write_time != initial_write_time || final_size != initial_size)
+    {
+        *this = previous;
+        write_log(log, "EcoDrive: config changed while being read; keeping current settings");
+        return false;
+    }
+
+    last_file_write_time_ = final_write_time;
+    last_file_size_ = final_size;
+    pending_file_write_time_ = 0;
+    pending_file_size_ = 0;
+    pending_file_stable_checks_ = 0;
     return true;
 }
 

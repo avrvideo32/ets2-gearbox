@@ -1458,6 +1458,48 @@ TEST_CASE(config_path_reload_applies_new_values_and_resets_omitted_settings)
     std::filesystem::remove_all(directory);
 }
 
+TEST_CASE(config_reload_waits_for_file_size_and_timestamp_to_stabilize)
+{
+    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() /
+        ("ecodrive_config_partial_write_" + std::to_string(unique));
+    const std::filesystem::path path = directory / "ecodrive.cfg";
+    std::filesystem::create_directories(directory);
+
+    {
+        std::ofstream initial(path);
+        initial << "upshift_rpm=1200\n";
+    }
+
+    Config config;
+    CHECK(config.load_from_path(path.string()));
+    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
+
+    // The first save only contains the first line. A reload poll must record
+    // the new file version without applying this incomplete intermediate.
+    {
+        std::ofstream partial(path, std::ios::trunc);
+        partial << "upshift_rpm=1750\n";
+    }
+    CHECK(!config.check_and_reload_if_modified(path.string()));
+    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
+
+    // The editor completes the file in another write. The new size/timestamp
+    // restarts the stability window, so the partial version is never applied.
+    {
+        std::ofstream remainder(path, std::ios::app);
+        remainder << "downshift_rpm=800\n";
+    }
+    CHECK(!config.check_and_reload_if_modified(path.string()));
+    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
+    CHECK(config.check_and_reload_if_modified(path.string()));
+    CHECK_NEAR(config.upshift_rpm, 1750.0f, 0.001f);
+    CHECK_NEAR(config.downshift_rpm, 800.0f, 0.001f);
+
+    std::filesystem::remove_all(directory);
+}
+
 TEST_CASE(config_defaults_match_the_documented_baseline)
 {
     Config config;
