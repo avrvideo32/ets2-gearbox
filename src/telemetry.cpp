@@ -124,6 +124,7 @@ void Telemetry::reset_runtime_state()
     last_input_throttle_update_ns_.store(0, std::memory_order_relaxed);
     last_brake_update_ns_.store(0, std::memory_order_relaxed);
     last_gear_update_ns_.store(0, std::memory_order_relaxed);
+    last_clutch_update_ns_.store(0, std::memory_order_relaxed);
     telemetry_stale_warning_active_ = false;
     driver_throttle_warning_active_ = false;
     input_inactive_warning_active_ = false;
@@ -170,7 +171,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_GEAR, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
-        { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, true },
+        { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
 
         { CHANNEL_CRUISE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
@@ -329,7 +330,10 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
     {
         const float sample = value->value_float.value;
         if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+        {
             clutch_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+            last_clutch_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
     }
     else if (std::strcmp(name, CHANNEL_CRUISE) == 0 && value->type == SCS_VALUE_TYPE_float)
     {
@@ -631,7 +635,8 @@ void Telemetry::on_frame_end()
         fresh(last_speed_update_ns_) &&
         fresh(last_throttle_update_ns_) &&
         fresh(last_brake_update_ns_) &&
-        fresh(last_gear_update_ns_);
+        fresh(last_gear_update_ns_) &&
+        fresh(last_clutch_update_ns_);
 
     if (!telemetry_ready)
     {
