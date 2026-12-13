@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <sstream>
