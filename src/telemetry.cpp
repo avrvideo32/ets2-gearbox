@@ -673,6 +673,8 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         trip_tracker_.reset_fuel_baseline();
         if (truck_metadata_ready && !configured_learning_key.empty())
         {
+            const bool same_learning_profile =
+                configured_learning_key == learning_truck_id_;
             load_learning_for_truck(configured_learning_key);
             load_truck_knowledge_catalog();
             const TruckKnowledgeSelection prior_card =
@@ -699,8 +701,23 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             // profile records observations during its warm-up, but its learned
             // recommendations stay disabled until time and sample thresholds
             // have both been satisfied.
-            adaptive_learner_.set_recommendations_enabled(
-                adaptive_learner_.has_data());
+            if (!same_learning_profile)
+            {
+                const bool saved_card_completed =
+                    prior_card.match == TruckKnowledgeMatch::exact &&
+                    truck_knowledge_catalog_.training_complete(
+                        prior_card.card_index);
+                // Profiles predating the catalogue are exact-key legacy
+                // profiles. A catalogue card that exists but has not passed
+                // warm-up must remain gated even if its partial learner file
+                // was saved before the game closed.
+                const bool legacy_exact_profile =
+                    prior_card.match != TruckKnowledgeMatch::exact &&
+                    adaptive_learner_.has_data();
+                adaptive_learner_.set_recommendations_enabled(
+                    adaptive_learner_.has_data() &&
+                    (saved_card_completed || legacy_exact_profile));
+            }
             last_catalog_observation_count_ =
                 adaptive_learner_.total_observations();
             if (active_truck_card_index_ !=
