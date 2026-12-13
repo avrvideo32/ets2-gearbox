@@ -524,6 +524,16 @@ void Telemetry::on_frame_end()
         shifter_.reset();
         coasting_.reset();
         adaptive_learner_.cancel_observation();
+
+        // Re-establish sample baselines while paused, so the first recovered
+        // frame does not look like a sudden acceleration or gear transition.
+        previous_speed_ = std::fabs(speed_.load(std::memory_order_relaxed));
+        previous_gear_ = gear_.load(std::memory_order_relaxed);
+        previous_cruise_ = cruise_control_.load(std::memory_order_relaxed);
+        speed_delta_ = 0.0f;
+        throttle_active_ = false;
+        throttle_active_updates_ = 0.0f;
+        throttle_inactive_updates_ = 0.0f;
         return;
     }
     if (telemetry_stale_warning_active_)
@@ -685,6 +695,13 @@ void Telemetry::on_frame_end()
     if (trip_tracker_.check_periodic_report(now, config_.trip_summary_interval_minutes))
         trip_tracker_.log_report(truck_brand_, truck_name_, truck_id_, max_gear, logger);
 
+    if (adaptive_learner_.has_data() &&
+        (last_learning_save_time_.time_since_epoch().count() == 0 ||
+         now - last_learning_save_time_ >= std::chrono::minutes(1)))
+    {
+        save_learning_for_current_truck();
+    }
+
     if (config_.telemetry_logging && ++telemetry_log_counter_ >= TELEMETRY_SNAPSHOT_LOG_INTERVAL)
     {
         telemetry_log_counter_ = 0;
@@ -744,6 +761,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
 
     save_learning_for_current_truck();
     adaptive_learner_.reset();
+    last_learning_save_time_ = std::chrono::steady_clock::now();
     learning_truck_id_ = truck_id;
     learning_file_path_ = learning_path_for_id(truck_id);
 
@@ -799,6 +817,7 @@ void Telemetry::save_learning_for_current_truck()
         return;
     }
 
+    last_learning_save_time_ = std::chrono::steady_clock::now();
     log("EcoDrive: saved adaptive learning for this truck.");
 }
 
