@@ -150,10 +150,12 @@ bool CoastingController::start_coasting(
     const PowertrainContext& context,
     const std::function<void(const char*)>& logger)
 {
-    if (current_gear <= 1 ||
+    if (!config.in_gear_coasting_enabled ||
+        current_gear <= 1 ||
         current_gear > effective_max_gear ||
         !std::isfinite(current_speed) ||
-        !std::isfinite(current_rpm))
+        !std::isfinite(current_rpm) ||
+        std::fabs(current_speed) < IN_GEAR_COASTING_MIN_SPEED)
     {
         return false;
     }
@@ -210,11 +212,15 @@ void CoastingController::update_gear_coasting(
     if (!in_gear_coasting_)
         return;
 
-    if (current_gear < 1 || current_gear > effective_max_gear ||
-        current_gear <= coast_target_gear_)
+    if (current_gear < 1 || current_gear > effective_max_gear)
     {
-        if (current_gear < 1 || current_gear > effective_max_gear)
-            stop_gear_coasting();
+        stop_gear_coasting();
+        return;
+    }
+
+    if (current_gear <= coast_target_gear_)
+    {
+        stop_gear_coasting();
         return;
     }
 
