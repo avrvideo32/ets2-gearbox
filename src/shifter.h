@@ -71,7 +71,7 @@ public:
         const std::function<void(const char*)>& logger,
         float elapsed_updates = 1.0f);
 
-    void set_shift_burst_active(bool active, int start_gear);
+    void set_shift_burst_active(bool active, int start_gear, bool priority = false);
 
     bool is_shift_in_progress() const
     {
@@ -132,6 +132,7 @@ private:
     bool shift_in_progress_ = false;
     bool burst_shift_active_ = false;
     int burst_start_gear_ = 0;
+    bool burst_priority_ = false;
     int requested_gear_ = 0;
     ShiftPurpose shift_purpose_ = ShiftPurpose::none;
     float shift_wait_updates_ = 0.0f;
