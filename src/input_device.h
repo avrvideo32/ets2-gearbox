@@ -28,6 +28,7 @@ namespace ecodrive
         void request_gear_up_burst(unsigned count);
         void request_gear_down_burst(unsigned count);
         void cancel_burst();
+        void cancel_pending_commands();
         unsigned pending_gear_up_burst() const;
 
         void set_logger(std::function<void(const char*)> logger);
