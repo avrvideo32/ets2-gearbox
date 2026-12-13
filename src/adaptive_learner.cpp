@@ -2,13 +2,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iomanip>
+#include <istream>
+#include <ostream>
+#include <sstream>
 
 namespace ecodrive
 {
 namespace
 {
 constexpr unsigned ADAPTIVE_MIN_OBSERVATIONS = 3;
-constexpr unsigned ADAPTIVE_OBSERVATION_UPDATES = 120;
+constexpr float ADAPTIVE_OBSERVATION_UPDATES = 120.0f;
 constexpr float ADAPTIVE_ACCEPTABLE_SPEED_LOSS = 0.15f;
 constexpr float ADAPTIVE_SPEED_LOSS_MARGIN = 0.05f;
 constexpr float ADAPTIVE_RPM_STEP = 100.0f;
@@ -83,7 +87,8 @@ void AdaptiveLearner::on_speed_update(
     float current_rpm,
     int current_gear,
     bool logging_enabled,
-    const std::function<void(const char*)>& logger)
+    const std::function<void(const char*)>& logger,
+    float elapsed_updates)
 {
     if (!learning_observation_pending_)
         return;
@@ -98,7 +103,7 @@ void AdaptiveLearner::on_speed_update(
 
     if (current_gear == learning_shift_to_gear_)
     {
-        ++learning_observation_updates_;
+        learning_observation_updates_ += std::max(0.0f, elapsed_updates);
         if (learning_observation_updates_ >= ADAPTIVE_OBSERVATION_UPDATES)
         {
             finish_observation(
@@ -169,6 +174,78 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
     }
 
     return std::clamp(floor, ECONOMY_FLOOR_MIN_RPM, ECONOMY_FLOOR_MAX_RPM);
+}
+
+bool AdaptiveLearner::load_from_stream(std::istream& stream)
+{
+    std::string header;
+    if (!std::getline(stream, header) || header != "ECODRIVE_LEARNING 1")
+        return false;
+
+    std::array<ShiftLearning, LEARNING_BUCKET_COUNT> loaded{};
+    std::string line;
+    while (std::getline(stream, line))
+    {
+        if (line.empty())
+            continue;
+
+        std::istringstream row(line);
+        std::size_t index = 0;
+        ShiftLearning value{};
+        std::string trailing;
+        if (!(row >> index >> value.attempts >> value.successful >>
+              value.average_speed_loss >> value.average_rpm_after) ||
+            (row >> trailing) ||
+            index >= loaded.size() ||
+            value.attempts > 1000000u ||
+            value.successful > value.attempts ||
+            !std::isfinite(value.average_speed_loss) ||
+            !std::isfinite(value.average_rpm_after) ||
+            value.average_speed_loss < 0.0f ||
+            value.average_speed_loss > 200.0f ||
+            value.average_rpm_after < 0.0f ||
+            value.average_rpm_after > 20000.0f)
+        {
+            continue;
+        }
+
+        loaded[index] = value;
+    }
+
+    if (stream.bad())
+        return false;
+
+    shift_learning_ = loaded;
+    cancel_observation();
+    return true;
+}
+
+bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
+{
+    stream << "ECODRIVE_LEARNING 1\\n";
+    stream << std::setprecision(7);
+    for (std::size_t index = 0; index < shift_learning_.size(); ++index)
+    {
+        const ShiftLearning& value = shift_learning_[index];
+        if (value.attempts == 0)
+            continue;
+
+        stream << index << ' ' << value.attempts << ' ' << value.successful
+               << ' ' << value.average_speed_loss << ' '
+               << value.average_rpm_after << '\\n';
+    }
+
+    return stream.good();
+}
+
+bool AdaptiveLearner::has_data() const
+{
+    for (const ShiftLearning& value : shift_learning_)
+    {
+        if (value.attempts > 0)
+            return true;
+    }
+    return false;
 }
 
 void AdaptiveLearner::reset()
