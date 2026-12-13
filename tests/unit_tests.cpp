@@ -3076,9 +3076,6 @@ TEST_CASE(coasting_recovers_external_neutral_on_rolling_active_cruise)
     CHECK(coasting.should_restore_from_neutral(
         0, 0.0f, true, true, config));
 
-    // This pre-existing sample is from before EcoDrive requests the hold and
-    // must not authorize the first restore pulse.
-    coasting.observe_effective_clutch(1.0f, 1);
     coasting.start_restore_if_needed(
         input, 0, 18.14f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
@@ -3197,6 +3194,43 @@ TEST_CASE(coasting_very_low_speed_recovery_allows_takeoff_without_ratios)
 }
 
 
+TEST_CASE(coasting_restore_keeps_clutch_hold_if_restore_target_temporarily_exceeds_gear_count)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    coasting.observe_effective_clutch(1.0f, 1);
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+
+    // A temporary drop in available gear metadata must neither release the
+    // clutch nor discard the saved restore target.
+    coasting.update_restore_logic(
+        input, 0, true, 5, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.restore_target_gear(), 6);
+    CHECK(!shift_in_progress);
+
+    // Once the reported gear range is valid again, the still-fresh post-hold
+    // readback can authorize the first gear-up pulse.
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK(input.is_clutch_held());
+}
+
 TEST_CASE(coasting_restore_requires_fresh_disengaged_clutch_readback_before_every_pulse)
 {
     Config config;
@@ -3282,6 +3316,8 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     const PowertrainContext context = standard_powertrain();
     coasting.set_remembered_cruise_speed(22.0f);
 
+    // A readback from before the hold request cannot authorize restoration.
+    coasting.observe_effective_clutch(1.0f, 1);
     coasting.start_restore_if_needed(
         input, 0, 18.14f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
