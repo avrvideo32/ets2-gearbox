@@ -1294,6 +1294,7 @@ void Telemetry::on_frame_end()
                 truck_knowledge_catalog_.cards()[active_truck_card_index_]
                     .warmup_complete = true;
                 adaptive_learner_.set_recommendations_enabled(true);
+                save_truck_knowledge_catalog();
                 log("EcoDrive: new truck profile completed its valid-driving warm-up; learned recommendations enabled.");
             }
         }
