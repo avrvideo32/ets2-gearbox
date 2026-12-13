@@ -31,6 +31,7 @@ namespace ecodrive
         bool request_priority_gear_step(Command command);
         void cancel_gear_command();
         void cancel_pending_commands();
+        void notify_cruise_active();
 
         void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);

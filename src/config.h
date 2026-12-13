@@ -29,6 +29,7 @@ public:
 
     // In-gear coasting & neutral recovery
     bool in_gear_coasting_enabled;
+    bool cruise_sailing_enabled;
     unsigned coast_downshift_gears;
     unsigned coast_zero_throttle_delay_updates;
     float restore_throttle;

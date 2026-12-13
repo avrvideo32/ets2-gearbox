@@ -828,6 +828,8 @@ void Shifter::on_gear_update(
             learner.cancel_observation();
             if (shift_purpose_ == ShiftPurpose::coast_downshift)
                 coasting.stop_gear_coasting();
+            else if (shift_purpose_ == ShiftPurpose::neutralize)
+                coasting.on_neutralize_failed(input);
             else if (shift_purpose_ == ShiftPurpose::restore)
                 coasting.on_manual_override(
                     input, g, effective_max_gear, config, logger);

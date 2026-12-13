@@ -70,6 +70,26 @@ public:
         return coast_target_gear_;
     }
 
+    bool is_cruise_sailing() const { return cruise_sailing_active_; }
+    bool cruise_was_active_during_sailing() const { return cruise_active_seen_during_sailing_; }
+    bool should_start_cruise_sailing(
+        bool shift_in_progress, float drive_grace_updates, bool brake_active,
+        float sim_throttle, float driver_throttle, int current_gear,
+        float current_speed, float cruise_target_speed, bool cruise_active,
+        const Config& config, const PowertrainContext& context) const;
+    bool start_cruise_sailing(
+        InputDevice& input, int current_gear, float current_speed,
+        float current_rpm, float cruise_target_speed, const Config& config,
+        const std::function<void(const char*)>& logger);
+    bool should_restore_from_cruise_sailing(
+        int current_gear, float current_speed, float driver_throttle,
+        float sim_throttle, bool driver_wants_drive, bool cruise_active,
+        bool brake_active, const PowertrainContext& context) const;
+    void observe_cruise_state(bool cruise_active);
+    void on_neutralize_failed(InputDevice& input);
+    static constexpr float CRUISE_SAILING_RESTORE_MARGIN_MPS = 1.0f;
+    static constexpr float CRUISE_SAILING_MAX_OVERSPEED_MPS = 2.5f;
+
     // FIX: added optional force_restore for safety restoration from neutral.
     bool should_restore_from_neutral(
         int current_gear,
@@ -91,7 +111,8 @@ public:
         const Config& config,
         const std::function<void(const char*)>& logger,
         const PowertrainContext& context = {},
-        bool force_restore = false);
+        bool force_restore = false,
+        bool resume_cruise_on_forced_restore = false);
 
     void update_restore_logic(
         InputDevice& input,
@@ -176,6 +197,10 @@ public:
 
 private:
     bool in_gear_coasting_ = false;
+    bool cruise_sailing_pending_ = false;
+    bool cruise_sailing_active_ = false;
+    bool cruise_active_seen_during_sailing_ = false;
+    bool resume_cruise_after_restore_ = false;
     bool restore_in_progress_ = false;
     bool post_neutral_recovery_ = false;
 
@@ -184,6 +209,8 @@ private:
     int restore_target_gear_ = 0;
 
     float remembered_cruise_speed_ = 0.0f;
+    float neutral_entry_speed_ = 0.0f;
+    float neutral_entry_rpm_ = 0.0f;
 
     float coast_wait_updates_ = 0.0f;
     float restore_wait_updates_ = 0.0f;

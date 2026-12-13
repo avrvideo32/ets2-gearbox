@@ -96,6 +96,7 @@ void Config::set_defaults()
     multi_upshift_enabled = true;
     multi_upshift_max_gear = 5;
     in_gear_coasting_enabled = true;
+    cruise_sailing_enabled = true;
     coast_downshift_gears = 2;
     coast_zero_throttle_delay_updates = 60;
     restore_throttle = 0.10f;
@@ -138,6 +139,7 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "multi_upshift_enabled=true\n"
          << "multi_upshift_max_gear=5\n\n"
          << "in_gear_coasting_enabled=true\n"
+         << "cruise_sailing_enabled=true\n"
          << "coast_downshift_gears=2\n"
          << "coast_zero_throttle_delay_updates=60\n"
          << "restore_throttle=0.10\n"
@@ -295,6 +297,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
             if (valid)
                 in_gear_coasting_setting_seen = true;
         }
+        else if (key == "cruise_sailing_enabled") parse_checked(parse_bool(value, cruise_sailing_enabled), key);
         else if (key == "coast_downshift_gears")
             parse_checked(parse_unsigned(value, coast_downshift_gears), key);
         else if (key == "coast_zero_throttle_delay_updates") parse_checked(parse_unsigned(value, coast_zero_throttle_delay_updates), key);
@@ -403,9 +406,10 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     char message[512]{};
     std::snprintf(
         message, sizeof(message),
-        "EcoDrive: config loaded | upshift %.0f | downshift %.0f | cruise economy floor %.0f | in-gear coast: %s (%u gears) | multi-up: %s | grade: %s | retarder: %s | load-adapt: %s",
+        "EcoDrive: config loaded | upshift %.0f | downshift %.0f | cruise economy floor %.0f | in-gear coast: %s (%u gears) | cruise sailing: %s | multi-up: %s | grade: %s | retarder: %s | load-adapt: %s",
         upshift_rpm, downshift_rpm, cruise_economy_min_rpm,
         in_gear_coasting_enabled ? "ON" : "OFF", coast_downshift_gears,
+        cruise_sailing_enabled ? "ON" : "OFF",
         multi_upshift_enabled ? "ON" : "OFF",
         grade_detection_enabled ? "ON" : "OFF",
         retarder_downshift_enabled ? "ON" : "OFF",

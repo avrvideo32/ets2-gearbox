@@ -148,6 +148,13 @@ namespace ecodrive
             static_cast<int>(Command::none), std::memory_order_release);
     }
 
+    void InputDevice::notify_cruise_active()
+    {
+        cruise_resume_pending_.store(false, std::memory_order_release);
+        cruise_resume_attempts_left_.store(0, std::memory_order_release);
+        cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
+    }
+
     void InputDevice::cancel_pending_commands()
     {
         std::lock_guard<std::mutex> lock(event_mutex_);
