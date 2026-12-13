@@ -577,6 +577,10 @@ TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity
         CHECK(fixture.host.emit_frame_end());
     }
     CHECK(fixture.telemetry.truck_configuration_incomplete());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 
     scs_named_value_t valid_attributes[4]{};
     valid_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
