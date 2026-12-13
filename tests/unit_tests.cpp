@@ -820,11 +820,6 @@ TEST_CASE(telemetry_optional_driver_throttle_failure_keeps_automatic_shifting_av
     CHECK(std::any_of(
         fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
         [](const std::string& message) {
-            return message.find("WARNING optional telemetry channel truck.input.throttle registration failed") != std::string::npos;
-        }));
-    CHECK(std::any_of(
-        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
-        [](const std::string& message) {
             return message.find("driver-throttle telemetry unavailable or stale") != std::string::npos;
         }));
 }
@@ -875,6 +870,38 @@ TEST_CASE(telemetry_stale_optional_driver_throttle_does_not_pause_automatic_shif
     CHECK_EQ(event.input_index, 0u);
     CHECK(event.value_bool.value != 0);
     CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("driver-throttle telemetry unavailable or stale") != std::string::npos;
+        }));
+}
+
+
+TEST_CASE(telemetry_intermitent_driver_throttle_callback_uses_last_fresh_physical_sample)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    fixture.emit_required_samples(
+        1000.0f, 15.0f, 0.0f, 0.0f, 0.0f, 3, 0.0f, true);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    // A single missed per-frame physical-pedal callback does not immediately
+    // invalidate the last good sample. It remains usable inside the 2s TTL.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.0f, 0.0f, 3, 0.0f, false);
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+
+    CHECK(std::none_of(
         fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
         [](const std::string& message) {
             return message.find("driver-throttle telemetry unavailable or stale") != std::string::npos;
@@ -945,6 +972,10 @@ TEST_CASE(telemetry_registration_optional_failures_are_reported_but_do_not_abort
     CHECK_EQ(api.registered_event_callbacks.size(), 1u);
     CHECK_EQ(api.registered_event_callbacks[0], fake_telemetry_frame_end_callback);
     CHECK_EQ(api.log_messages.size(), 2u);
+    CHECK(api.log_messages[0].find(
+        "WARNING optional telemetry channel truck.fuel.amount registration failed") != std::string::npos);
+    CHECK(api.log_messages[1].find(
+        "WARNING optional telemetry event configuration registration failed") != std::string::npos);
 
     state.unregister_all(
         fake_unregister_telemetry_channel,
