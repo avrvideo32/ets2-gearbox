@@ -159,6 +159,8 @@ void Telemetry::reset_runtime_state()
 
     powertrain_context_ = {};
     detected_forward_gears_ = 0;
+    active_job_cargo_mass_kg_ = 0.0f;
+    active_job_valid_ = false;
     truck_brand_.clear();
     truck_name_.clear();
     truck_id_.clear();
