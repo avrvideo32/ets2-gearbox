@@ -27,7 +27,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 4. **Input delivery — `input_device.cpp`**
    - Controllers enqueue semantic commands rather than directly changing the game state.
    - The SCS input callback emits a button press and holds it until the first callback of the following game frame emits the release. Further polling in the same frame returns `SCS_RESULT_not_found`.
-   - Gear bursts are delivered as repeated press/release pairs, with at most one press per game frame. The next press can be emitted after the previous release in that frame. This is necessarily a sequence through intermediate gears: the semantic SCS input API exposes `gearup`/`geardown` actions, not a direct gear-number setter. Cruise resume has a delayed retry sequence to avoid colliding with the final restoration gear pulse.
+   - Multi-gear requests are not queued as blind input bursts. The shifter emits one `gearup` or `geardown` press, waits for `truck.engine.gear` to confirm that change, then queues the next step toward the selected destination. A missing acknowledgement times out the current step and cancels any unconsumed gear command. A separate single-step priority slot preserves safe post-neutral cruise recovery while cruise-resume retries are pending.
 
 ## Source map
 
@@ -35,8 +35,8 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 | --- | --- |
 | `plugin.cpp` | SCS plugin lifecycle and exported entry points. |
 | `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots, frame-end orchestration, configuration events, and logs. |
-| `input_device.h/.cpp` | Semantic inputs, command queue, burst queue, clutch state, and press/release events. |
-| `shifter.h/.cpp` | RPM/load/cruise shift decisions and confirmation/timeout handling. |
+| `input_device.h/.cpp` | Semantic inputs, normal and recovery-priority single-step command queues, clutch state, cancellation, and press/release events. |
+| `shifter.h/.cpp` | RPM/load/cruise shift decisions and telemetry-acknowledged multi-step sequencing, confirmation, and timeout handling. |
 | `coasting_controller.h/.cpp` | In-gear coasting eligibility, RPM-safe one-step downshifts, neutral recovery, and manual override handling. |
 | `adaptive_learner.h/.cpp` | Gear-pair/load/speed-trend observation buckets, cruise RPM-floor adjustment, and versioned persistence. |
 | `trip_tracker.h/.cpp` | Runtime efficiency metrics and periodic report formatting. |
