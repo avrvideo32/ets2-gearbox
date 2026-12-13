@@ -14,6 +14,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <cmath>
 #include <functional>
 #include <exception>
@@ -21,6 +22,8 @@
 #include <limits>
 #include <sstream>
 #include <streambuf>
+#include <stdexcept>
+#include <utility>
 #include <string>
 #include <thread>
 #include <vector>
@@ -183,7 +186,7 @@ private:
     std::size_t fail_after_ = 0;
     std::size_t position_ = 0;
     char current_ = 0;
-}
+};
 }
 
 
@@ -1337,9 +1340,9 @@ TEST_CASE(config_load_from_stream_rolls_back_after_a_partial_read_failure)
     config.load_adaptive_shifting_enabled = false;
     config.shift_logging = false;
 
-    const std::string first_line = "upshift_rpm=1750\\n";
+    const std::string first_line = "upshift_rpm=1750\n";
     FailingReadBuffer buffer(
-        first_line + "min_upshift_throttle=0.8\\n",
+        first_line + "min_upshift_throttle=0.8\n",
         first_line.size() + 5);
     std::istream broken_stream(&buffer);
 
@@ -1356,15 +1359,15 @@ TEST_CASE(config_repeated_stream_loads_reset_omitted_values_to_defaults)
 {
     Config config;
     std::stringstream first(
-        "upshift_rpm=1750\\n"
-        "takeoff_gear=4\\n"
-        "load_adaptive_shifting_enabled=false\\n");
+        "upshift_rpm=1750\n"
+        "takeoff_gear=4\n"
+        "load_adaptive_shifting_enabled=false\n");
     CHECK(config.load_from_stream(first, quiet_log));
     CHECK_NEAR(config.upshift_rpm, 1750.0f, 0.001f);
     CHECK_EQ(config.takeoff_gear, 4);
     CHECK(!config.load_adaptive_shifting_enabled);
 
-    std::stringstream second("shift_logging=false\\n");
+    std::stringstream second("shift_logging=false\n");
     CHECK(config.load_from_stream(second, quiet_log));
     CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
     CHECK_EQ(config.takeoff_gear, 1);
@@ -1430,9 +1433,9 @@ TEST_CASE(config_path_reload_applies_new_values_and_resets_omitted_settings)
 
     {
         std::ofstream first(path);
-        first << "upshift_rpm=1750\\n"
-              << "takeoff_gear=4\\n"
-              << "load_adaptive_shifting_enabled=false\\n";
+        first << "upshift_rpm=1750\n"
+              << "takeoff_gear=4\n"
+              << "load_adaptive_shifting_enabled=false\n";
     }
 
     Config config;
@@ -1443,7 +1446,7 @@ TEST_CASE(config_path_reload_applies_new_values_and_resets_omitted_settings)
 
     {
         std::ofstream second(path, std::ios::trunc);
-        second << "shift_logging=false\\n";
+        second << "shift_logging=false\n";
     }
 
     CHECK(config.load_from_path(path.string(), quiet_log));
