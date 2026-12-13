@@ -78,8 +78,10 @@ public:
         if (value.identity.empty() ||
             value.forward_gears < 1 || value.forward_gears > 32 ||
             !std::isfinite(value.differential_ratio) ||
-            value.differential_ratio <= 0.01f ||
+            value.differential_ratio < 0.0f ||
             value.differential_ratio > 20.0f ||
+            (value.differential_ratio > 0.0f &&
+             value.differential_ratio <= 0.01f) ||
             !std::isfinite(value.rpm_limit) ||
             value.rpm_limit < 500.0f || value.rpm_limit > 20000.0f ||
             value.forward_ratios.size() >
@@ -113,8 +115,14 @@ public:
         if (known.forward_ratios.size() != current.forward_ratios.size())
             return TruckKnowledgeMatch::none;
 
-        bool exact = relative_difference(
-            known.differential_ratio, current.differential_ratio) <= 0.001f;
+        const bool known_diff_available = known.differential_ratio > 0.01f;
+        const bool current_diff_available = current.differential_ratio > 0.01f;
+        if (known_diff_available != current_diff_available)
+            return TruckKnowledgeMatch::none;
+        bool exact = known_diff_available
+            ? relative_difference(
+                known.differential_ratio, current.differential_ratio) <= 0.001f
+            : true;
         for (std::size_t i = 0; i < known.forward_ratios.size(); ++i)
         {
             const float known_ratio = known.forward_ratios[i];
@@ -135,12 +143,16 @@ public:
 
         if (relative_difference(known.rpm_limit, current.rpm_limit) > 0.05f)
             return TruckKnowledgeMatch::none;
-        if (!exact &&
-            (known.forward_ratios.size() !=
-                 static_cast<std::size_t>(known.forward_gears) ||
-             std::any_of(known.forward_ratios.begin(),
+        const bool complete_ratio_pattern =
+            known.forward_ratios.size() ==
+                static_cast<std::size_t>(known.forward_gears) &&
+            std::none_of(known.forward_ratios.begin(),
                          known.forward_ratios.end(),
-                         [](float ratio) { return ratio == 0.0f; })))
+                         [](float ratio) { return ratio == 0.0f; });
+        if (!exact &&
+            (!known_diff_available || !complete_ratio_pattern))
+            return TruckKnowledgeMatch::none;
+        if (!known_diff_available && !complete_ratio_pattern)
             return TruckKnowledgeMatch::none;
         return exact ? TruckKnowledgeMatch::exact : TruckKnowledgeMatch::similar;
     }
@@ -364,7 +376,9 @@ public:
                     d.identity.empty() ||
                     d.forward_gears < 1 || d.forward_gears > 32 ||
                     !std::isfinite(d.differential_ratio) ||
-                    d.differential_ratio <= 0.01f || d.differential_ratio > 20.0f ||
+                    d.differential_ratio < 0.0f || d.differential_ratio > 20.0f ||
+                    (d.differential_ratio > 0.0f &&
+                     d.differential_ratio <= 0.01f) ||
                     !std::isfinite(d.rpm_limit) ||
                     d.rpm_limit < 500.0f || d.rpm_limit > 20000.0f ||
                     (card.wheel_radius_samples > 0 &&
