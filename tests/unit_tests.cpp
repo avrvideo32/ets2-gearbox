@@ -6549,10 +6549,11 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_NEAR(catalog.cards()[card].calibrated_wheel_radius, 0.55f, 0.0001f);
     CHECK_EQ(catalog.cards()[card].wheel_radius_samples, 20u);
 
+    CHECK(catalog.begin_job(card, 12000.0f));
     CHECK(catalog.record_job(card, 12000.0f, 0.20f, 4));
     CHECK(catalog.record_job(card, 12000.0f, 0.10f, 4));
     CHECK_EQ(TruckKnowledgeCatalog::load_band(12000.0f), 1u);
-    CHECK_EQ(catalog.cards()[card].load_history[1].jobs, 2u);
+    CHECK_EQ(catalog.cards()[card].load_history[1].jobs, 1u);
     CHECK_EQ(catalog.cards()[card].load_history[1].observations, 8u);
     CHECK_NEAR(catalog.cards()[card].load_history[1].average_speed_loss, 0.15f, 0.0001f);
 
@@ -6560,6 +6561,7 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     second_descriptor.forward_ratios[1] = 0.98f;
     const std::size_t second_card = catalog.upsert(second_descriptor);
     CHECK(second_card != card);
+    CHECK(catalog.begin_job(second_card, 42000.0f));
     CHECK(catalog.record_job(second_card, 42000.0f, 0.30f, 2));
 
     std::stringstream serialized;
@@ -6569,7 +6571,7 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_EQ(restored.cards().size(), 2u);
     CHECK_NEAR(restored.cards()[0].calibrated_wheel_radius, 0.55f, 0.0001f);
     CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
-    CHECK_EQ(restored.cards()[0].load_history[1].jobs, 2u);
+    CHECK_EQ(restored.cards()[0].load_history[1].jobs, 1u);
     CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
     CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
     CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
