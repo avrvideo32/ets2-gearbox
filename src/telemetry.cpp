@@ -1126,6 +1126,21 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
     }
 
     bool invalid_file_found = false;
+    const auto discard_out_of_range_learning = [this]()
+    {
+        const std::size_t discarded =
+            adaptive_learner_.discard_observations_above_rpm(
+                powertrain_context_.rpm_limit);
+        if (discarded > 0)
+        {
+            char message[160];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: discarded %zu adaptive learning buckets above this truck's %.0f RPM limit.",
+                discarded, powertrain_context_.rpm_limit);
+            log(message);
+        }
+    };
 
     // A previous write may have failed just before switching away from this
     // truck. Prefer that newer in-memory snapshot over the older disk copy.
@@ -1135,6 +1150,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
         std::istringstream input(*pending);
         if (adaptive_learner_.load_from_stream(input))
         {
+            discard_out_of_range_learning();
             log("EcoDrive: restored deferred adaptive learning for this truck.");
             return;
         }
@@ -1154,6 +1170,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
 
         if (adaptive_learner_.load_from_stream(input))
         {
+            discard_out_of_range_learning();
             log(legacy
                 ? "EcoDrive: loaded legacy adaptive learning data; it will be migrated to the plugin directory."
                 : "EcoDrive: loaded saved adaptive learning for this truck.");
