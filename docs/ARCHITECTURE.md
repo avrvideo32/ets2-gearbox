@@ -58,7 +58,7 @@ The grade estimate is currently filtered from the Z component of `truck.local.ac
 
 - Channel values such as RPM, speed, throttle, brake, clutch, gear, cruise and fuel are atomic.
 - `PowertrainContext` and truck/job configuration are protected by `state_mutex_` when being updated or copied.
-- Input requests use atomics for commands, bursts, frame gates and cruise-resume attempt state. Input event and cancellation paths are serialized; logger access is separately synchronized. Cruise-resume retry delays use a monotonic clock, while gear-burst pulses remain frame-gated.
+- Input requests use atomics for the normal command slot, the single-step recovery-priority slot, frame gates and cruise-resume attempt state. Input event and cancellation paths are serialized; logger access is separately synchronized. Cruise-resume retry delays use a monotonic clock. Gear changes are queued one at a time and the next step waits for engine-gear telemetry acknowledgement.
 - Control timers retain their `_updates` config names for backwards compatibility, but thresholds are scaled as 60 Hz-equivalent units using monotonic elapsed frame time. Long frame pauses are capped at 250 ms per update so timers do not all expire immediately when the game resumes.
 - RPM, speed, throttle, driver throttle, brake and gear use the SCS `each_frame` channel flag. The runtime pauses automatic control and cancels queued commands if any required channel has not refreshed for two seconds.
 - Adaptive learning advances by elapsed time and is saved periodically, when the detected truck/transmission changes, and during shutdown.
