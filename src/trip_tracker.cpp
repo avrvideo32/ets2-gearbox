@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace ecodrive
 {
