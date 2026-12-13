@@ -75,7 +75,7 @@ namespace ecodrive
         // climbing the gearbox. Recovery bursts remain available because they
         // are handled separately in handle_event().
         if (cruise_resume_pending_.load(std::memory_order_acquire) ||
-            cruise_resume_attempts_left_ > 0)
+            cruise_resume_attempts_left_.load(std::memory_order_acquire) > 0)
         {
             if (command == Command::gear_up ||
                 command == Command::gear_down ||
@@ -101,18 +101,25 @@ namespace ecodrive
 
     void InputDevice::request_gear_up_burst(unsigned count)
     {
+        gear_down_burst_count_.store(0, std::memory_order_release);
         gear_up_burst_count_.store(count, std::memory_order_release);
+        if (count > 0)
+            burst_waiting_for_next_frame_.store(false, std::memory_order_release);
     }
 
     void InputDevice::request_gear_down_burst(unsigned count)
     {
+        gear_up_burst_count_.store(0, std::memory_order_release);
         gear_down_burst_count_.store(count, std::memory_order_release);
+        if (count > 0)
+            burst_waiting_for_next_frame_.store(false, std::memory_order_release);
     }
 
     void InputDevice::cancel_burst()
     {
         gear_up_burst_count_.store(0, std::memory_order_release);
         gear_down_burst_count_.store(0, std::memory_order_release);
+        burst_waiting_for_next_frame_.store(false, std::memory_order_release);
     }
 
     unsigned InputDevice::pending_gear_up_burst() const
@@ -132,7 +139,7 @@ namespace ecodrive
 
     scs_result_t InputDevice::handle_event(
         scs_input_event_t* event_info,
-        scs_u32_t /*flags*/)
+        scs_u32_t flags)
     {
         if (!event_info)
             return SCS_RESULT_invalid_parameter;
@@ -143,10 +150,29 @@ namespace ecodrive
             event_info->value_bool.value = 0;
             release_pending_ = false;
 
+            if ((release_input_index_ == INPUT_GEAR_UP &&
+                 gear_up_burst_count_.load(std::memory_order_relaxed) > 0) ||
+                (release_input_index_ == INPUT_GEAR_DOWN &&
+                 gear_down_burst_count_.load(std::memory_order_relaxed) > 0))
+            {
+                burst_waiting_for_next_frame_.store(true, std::memory_order_release);
+            }
+
             if (release_input_index_ == INPUT_CRUISE_RESUME)
                 std::printf("EcoDrive: INPUT cruiectrlres -> RELEASE\n");
 
             return SCS_RESULT_ok;
+        }
+
+        const bool first_in_frame =
+            (flags & SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != 0;
+
+        if (burst_waiting_for_next_frame_.load(std::memory_order_acquire))
+        {
+            if (!first_in_frame)
+                return SCS_RESULT_not_found;
+
+            burst_waiting_for_next_frame_.store(false, std::memory_order_release);
         }
 
         const bool desired_clutch = clutch_hold_.load(std::memory_order_relaxed);
@@ -186,12 +212,13 @@ namespace ecodrive
         if (cruise_resume_pending_.exchange(false, std::memory_order_acq_rel))
         {
             cruise_resume_delay_updates_ = CRUISE_RESUME_DELAY_UPDATES;
-            cruise_resume_attempts_left_ = CRUISE_RESUME_MAX_ATTEMPTS;
+            cruise_resume_attempts_left_.store(CRUISE_RESUME_MAX_ATTEMPTS, std::memory_order_release);
             cruise_resume_cooldown_updates_ = 0;
             std::printf("EcoDrive: cruise resume queued; protected recovery started.\n");
         }
 
-        if (cruise_resume_attempts_left_ > 0)
+        unsigned attempts_left = cruise_resume_attempts_left_.load(std::memory_order_acquire);
+        if (attempts_left > 0)
         {
             if (cruise_resume_delay_updates_ > 0)
             {
@@ -205,7 +232,7 @@ namespace ecodrive
                 return SCS_RESULT_not_found;
             }
 
-            --cruise_resume_attempts_left_;
+            attempts_left = cruise_resume_attempts_left_.fetch_sub(1, std::memory_order_acq_rel) - 1;
             event_info->input_index = static_cast<scs_u32_t>(INPUT_CRUISE_RESUME);
             event_info->value_bool.value = 1;
             release_input_index_ = INPUT_CRUISE_RESUME;
@@ -214,7 +241,7 @@ namespace ecodrive
 
             std::printf(
                 "EcoDrive: INPUT cruiectrlres -> PRESS (attempt %u/%u)\n",
-                CRUISE_RESUME_MAX_ATTEMPTS - cruise_resume_attempts_left_,
+                CRUISE_RESUME_MAX_ATTEMPTS - attempts_left,
                 CRUISE_RESUME_MAX_ATTEMPTS);
 
             return SCS_RESULT_ok;

@@ -27,7 +27,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 4. **Input delivery — `input_device.cpp`**
    - Controllers enqueue semantic commands rather than directly changing the game state.
    - The SCS input callback emits a button press and a release on the next callback.
-   - Gear bursts are delivered as repeated press/release pairs. Cruise resume has a delayed retry sequence to avoid colliding with the final restoration gear pulse.
+   - Gear bursts are delivered as repeated press/release pairs, with at most one press per game frame. The callback uses `SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame` to defer the next pulse until the next frame. This is necessarily a sequence through intermediate gears: the semantic SCS input API exposes `gearup`/`geardown` actions, not a direct gear-number setter. Cruise resume has a delayed retry sequence to avoid colliding with the final restoration gear pulse.
 
 ## Source map
 
@@ -55,9 +55,11 @@ The grade estimate is currently filtered from the Z component of `truck.local.ac
 
 - Channel values such as RPM, speed, throttle, brake, clutch, gear, cruise and fuel are atomic.
 - `PowertrainContext` and truck/job configuration are protected by `state_mutex_` when being updated or copied.
-- Input requests use atomics for command and burst queues. Some input-callback bookkeeping counters are ordinary fields; confirm the SCS callback threading guarantees or protect all state that can be accessed by both telemetry and input callback threads.
+- Input requests use atomics for command, burst, frame-gate, and shared cruise-resume attempt state. Release bookkeeping and retry timers are owned by the SCS input callback.
 - Several debounce, cooldown and grace periods are expressed in update counts. Their real-world duration changes with the callback rate. Prefer elapsed-time durations derived from a monotonic clock for behavior that should remain stable across frame rates.
-- The telemetry frame-end callback currently calls `AdaptiveLearner::on_speed_update` directly, while `Shifter::on_speed_sample` also calls it. This means a pending observation can advance twice per frame. Keep the observation update in one place.
+- Adaptive learning advances once per telemetry sample in `Shifter::on_speed_sample`.
+- Burst progress between the starting and requested gear is treated as part of the active shift, not a manual override.
+- Shift confirmation is ticked every telemetry frame so commands ignored by the game eventually time out. The timeout is longer than the maximum supported gear burst.
 
 ## Current review findings
 
@@ -65,10 +67,9 @@ The following are implementation findings, not claims about intended behavior.
 
 ### High-priority correctness work
 
-1. **Duplicate adaptive observation updates.** Consolidate `on_speed_update` to one call per telemetry sample/frame.
-2. **Cruise failed-gear blocking is incomplete.** The shifter records a rejected cruise upshift and starts a block counter, but the economy-shift eligibility check does not consult the recorded blocked gear. The per-gear upshift-block array is read but is not populated by the current code path.
-3. **Several configuration switches are inactive.** `downshift_rpm`, `multi_upshift_enabled`, `multi_upshift_max_gear`, `brake_downshift_enabled`, and `retarder_downshift_enabled` are not consumed by the active shifter logic. `speed_limit_awareness_enabled` is also not checked, although speed-limit holding is applied unconditionally when data is available. See the [configuration reference](CONFIGURATION.md).
-4. **Audit input callback threading.** `InputDevice::request_command` reads `cruise_resume_attempts_left_`, while the input event handler updates it. If these methods can run concurrently, this is a data race. The same audit should cover all non-atomic input callback state.
+1. **Validate multi-gear pacing in-game.** The implementation now paces pulses by the SDK's first-in-frame flag and recognizes intermediate gear changes. Confirm behavior in ETS2/ATS with different frame rates, transmissions, and gear counts.
+2. **Validate downshift landing RPM.** Exact ratio data is used when available; the no-ratio fallback is deliberately limited to one gear. Check representative trucks and engine RPM limits before tuning defaults.
+3. **Confirm brake/retarder signal semantics.** Brake, retarder and motor-brake telemetry may vary across game versions and vehicle configurations. Verify that each signal reflects the expected driver control in-game.
 
 ### Other issues and cleanup
 
@@ -77,17 +78,16 @@ The following are implementation findings, not claims about intended behavior.
 - Some shifter constants and state fields are not currently connected to an active decision path. Remove dead state or complete the intended feature so it is easier to reason about the gearbox.
 - The configuration parser silently ignores malformed values and unknown keys. Add line-numbered warnings and tests for parsing/clamping.
 - File logging is opened during telemetry initialization. Re-enabling logging after starting with both logging modes disabled does not currently reopen the file.
-- The input layer writes diagnostic messages with `std::printf`; route diagnostics through the SCS logger or a controlled debug logger.
+- The input layer still writes cruise-resume diagnostics with `std::printf`; route diagnostics through the SCS logger or a controlled debug logger.
 - The repository currently has no automated unit tests. The CI workflow compiles Debug and Release but does not execute tests.
 
 ## Suggested development order
 
-1. Fix correctness and state-ownership issues before adding more shift strategies.
-2. Add a deterministic test seam: feed synthetic telemetry samples into the controllers and assert requested gear, shift purpose, neutral/coasting state, and timeout behavior.
-3. Convert update-count timers to elapsed-time timers (or document and calibrate them explicitly).
-4. Decide which declared settings are supported now. Either implement them end-to-end or remove them until they are functional.
-5. Separate session, job, and trip metrics; define exactly when each counter resets.
-6. Only then add persistent per-truck learning, more braking strategies, or a live status interface.
+1. Add automated tests for normal shifting, multi-gear burst progression, manual overrides, and timeout behavior.
+2. Convert update-count timers to elapsed-time timers (or document and calibrate them explicitly).
+3. Separate session, job, and trip metrics; define exactly when each counter resets.
+4. Persist adaptive learning per truck, with versioning and reset controls.
+5. Validate grade estimation and safe landing-RPM calculations across representative trucks and transmissions.
 
 ## Build and CI
 

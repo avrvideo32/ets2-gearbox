@@ -68,8 +68,10 @@ namespace ecodrive
         // gear-1 restoration pulse. This prevents the resume action from
         // colliding with the final gear pulse/release seen by ETS2.
         unsigned cruise_resume_delay_updates_ = 0;
-        unsigned cruise_resume_attempts_left_ = 0;
+        std::atomic<unsigned> cruise_resume_attempts_left_{0};
         unsigned cruise_resume_cooldown_updates_ = 0;
+
+        std::atomic<bool> burst_waiting_for_next_frame_{false};
 
         bool release_pending_ = false;
         unsigned release_input_index_ = INPUT_GEAR_UP;

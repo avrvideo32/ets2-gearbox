@@ -70,6 +70,8 @@ public:
         TripTracker& tracker,
         const std::function<void(const char*)>& logger);
 
+    void set_shift_burst_active(bool active, int start_gear);
+
     bool is_shift_in_progress() const
     {
         return shift_in_progress_;
@@ -128,6 +130,8 @@ private:
     static constexpr std::size_t GEAR_COUNT = 33;
 
     bool shift_in_progress_ = false;
+    bool burst_shift_active_ = false;
+    int burst_start_gear_ = 0;
     int requested_gear_ = 0;
     ShiftPurpose shift_purpose_ = ShiftPurpose::none;
     unsigned shift_wait_updates_ = 0;
@@ -141,6 +145,7 @@ private:
     unsigned multi_downshift_wait_updates_ = 0;
 
     unsigned load_downshift_cooldown_updates_ = 0;
+    unsigned retarder_downshift_cooldown_updates_ = 0;
     unsigned load_downshift_upshift_block_updates_ = 0;
     float load_downshift_start_speed_ = 0.0f;
 
