@@ -1121,6 +1121,16 @@ TEST_CASE(telemetry_recovery_from_missing_samples_restarts_neutral_restore_once)
     fixture.emit_required_samples(
         1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 1.0f);
     CHECK(fixture.host.emit_frame_end());
+
+    // A valid clutch readback does not bypass the ordinary restore settling
+    // delay. Give that timer a real elapsed frame before expecting gear-up.
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 1.0f);
+    CHECK(fixture.host.emit_frame_end());
     CHECK_EQ(
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -3281,6 +3291,19 @@ TEST_CASE(coasting_restore_requires_fresh_disengaged_clutch_readback_before_ever
     CHECK_EQ(purpose, ShiftPurpose::restore);
     CHECK(input.is_clutch_held());
 
+    // The first step has to reach the input callback before the test may
+    // simulate the game's gear acknowledgement.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
     // The previous sample cannot authorize another pulse after an
     // acknowledgement. Only the next sample can.
     shift_in_progress = false;
@@ -4994,6 +5017,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     coasting.start_restore_if_needed(
         input, 0, 22.0f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
+    coasting.observe_effective_clutch(1.0f, 1);
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
 
@@ -5050,6 +5074,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     coasting.start_restore_if_needed(
         input, 0, 22.0f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
+    coasting.observe_effective_clutch(1.0f, 1);
     CHECK(coasting.is_restore_in_progress());
     const int new_target = coasting.restore_target_gear();
     CHECK(new_target >= 1);
