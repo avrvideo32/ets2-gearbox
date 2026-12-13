@@ -1,6 +1,6 @@
 # Configuration reference
 
-EcoDrive reads `ecodrive.cfg` from the directory containing `ecodrive.dll`. If the file does not exist, the plugin creates it with the defaults below. Changes are checked periodically and loaded without restarting the game.
+EcoDrive reads `ecodrive.cfg` from the directory containing the loaded EcoDrive plugin module (normally installed as `ecodrive.dll`). Module-relative path discovery does not depend on the DLL's exact filename. If the file does not exist, the plugin creates it with the defaults below. Changes are checked periodically and loaded without restarting the game.
 
 Values are clamped when the file is loaded. Unknown keys and malformed values are ignored, with line-numbered warnings written to the SCS log. File changes are applied live; enabling logging after starting with logging disabled also opens the file logger.
 
