@@ -1751,15 +1751,15 @@ TEST_CASE(trip_tracker_counts_forward_reverse_drive_and_neutral_coast)
     tracker.on_rpm_sample(0.0f, -10.0f, 0, 0.5f);
 
     const auto& metrics = tracker.metrics();
-    CHECK_NEAR(metrics.distance_meters, 15.0f, 0.001f);
-    CHECK_NEAR(metrics.drive_time_seconds, 1.0f, 0.001f);
-    CHECK_NEAR(metrics.coast_time_seconds, 0.5f, 0.001f);
+    CHECK_NEAR(metrics.distance_meters, 7.5f, 0.001f);
+    CHECK_NEAR(metrics.drive_time_seconds, 0.5f, 0.001f);
+    CHECK_NEAR(metrics.coast_time_seconds, 0.25f, 0.001f);
     CHECK_EQ(metrics.rpm_sample_count, 2ull);
     CHECK_NEAR(metrics.rpm_sample_sum, 1900.0, 0.001);
 
     const auto& session = tracker.session_metrics();
-    CHECK_NEAR(session.drive_time_seconds, 1.0f, 0.001f);
-    CHECK_NEAR(session.coast_time_seconds, 0.5f, 0.001f);
+    CHECK_NEAR(session.drive_time_seconds, 0.5f, 0.001f);
+    CHECK_NEAR(session.coast_time_seconds, 0.25f, 0.001f);
     CHECK_EQ(session.rpm_sample_count, 2ull);
 }
 
@@ -1797,8 +1797,8 @@ TEST_CASE(trip_tracker_does_not_add_invalid_rpm_to_average)
     tracker.on_rpm_sample(
         std::numeric_limits<float>::quiet_NaN(), 10.0f, 3, 0.5f);
 
-    CHECK_NEAR(tracker.metrics().distance_meters, 5.0f, 0.001f);
-    CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.5f, 0.001f);
+    CHECK_NEAR(tracker.metrics().distance_meters, 2.5f, 0.001f);
+    CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.25f, 0.001f);
     CHECK_EQ(tracker.metrics().rpm_sample_count, 0ull);
 }
 
@@ -1895,8 +1895,8 @@ TEST_CASE(trip_tracker_keeps_session_totals_when_a_job_resets)
     tracker.on_fuel_sample(99.8f);
     tracker.on_shift_confirmed(ShiftPurpose::automatic, 3, 4);
 
-    CHECK_NEAR(tracker.metrics().distance_meters, 5.0f, 0.001f);
-    CHECK_NEAR(tracker.session_metrics().distance_meters, 5.0f, 0.001f);
+    CHECK_NEAR(tracker.metrics().distance_meters, 2.5f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().distance_meters, 2.5f, 0.001f);
     CHECK_EQ(tracker.metrics().total_shifts, 1u);
     CHECK_EQ(tracker.session_metrics().total_shifts, 1u);
 
@@ -1904,7 +1904,7 @@ TEST_CASE(trip_tracker_keeps_session_totals_when_a_job_resets)
     CHECK_NEAR(tracker.metrics().distance_meters, 0.0f, 0.001f);
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
     CHECK_EQ(tracker.metrics().total_shifts, 0u);
-    CHECK_NEAR(tracker.session_metrics().distance_meters, 5.0f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().distance_meters, 2.5f, 0.001f);
     CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
     CHECK_EQ(tracker.session_metrics().total_shifts, 1u);
 }

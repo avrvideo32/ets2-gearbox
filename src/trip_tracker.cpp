@@ -20,7 +20,7 @@ constexpr float MAX_METRIC_SAMPLE_SECONDS = 0.25f;
 
 void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
 {
-    if (!std::isfinite(dt) || dt <= 0.0f || dt >= 1.0f || !std::isfinite(speed))
+    if (!std::isfinite(dt) || dt <= 0.0f || !std::isfinite(speed))
         return;
 
     // A long rendering stall must not be interpreted as continuous travel
