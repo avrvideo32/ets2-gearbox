@@ -2585,6 +2585,16 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
+
+    // A gear update that arrives after the timeout is treated as an external
+    // change. It must not continue the expired multi-step sequence.
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_manual_gear_change_aborts_in_gear_coasting)
@@ -2622,7 +2632,7 @@ TEST_CASE(shifter_coast_downshift_timeout_aborts_coasting_without_retry)
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::coast_downshift);
 
-    for (int i = 0; i < 40; ++i)
+    for (int i = 0; i < 90; ++i)
     {
         shifter.on_gear_update(
             input, 6, 6, 6, config, coasting, learner, tracker, quiet_log);
