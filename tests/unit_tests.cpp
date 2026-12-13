@@ -1429,6 +1429,26 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
 }
 
+TEST_CASE(shifter_manual_gear_change_aborts_in_gear_coasting)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    CHECK(coasting.start_coasting(
+        6, 18.0f, 1200.0f, 1, 6, config, standard_powertrain(), quiet_log));
+
+    // No EcoDrive shift is pending: the observed gear change is external.
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!coasting.is_in_gear_coasting());
+    CHECK_EQ(coasting.remembered_gear(), 5);
+}
+
 TEST_CASE(shifter_coast_downshift_timeout_aborts_coasting_without_retry)
 {
     Config config;
