@@ -23,32 +23,6 @@ float safe_coast_landing_rpm_limit(const PowertrainContext& context)
     return std::max(800.0f, limit - COAST_DOWNSHIFT_RPM_MARGIN);
 }
 
-bool coast_downshift_is_safe(
-    int target_gear,
-    float speed,
-    float current_rpm,
-    const PowertrainContext& context)
-{
-    if (target_gear < 1 || !std::isfinite(speed))
-        return false;
-
-    float landing_rpm = 0.0f;
-    if (context.has_exact_ratios())
-    {
-        landing_rpm = context.calculate_engine_rpm(target_gear, speed);
-    }
-    else
-    {
-        if (!std::isfinite(current_rpm) || current_rpm <= 0.0f)
-            return false;
-        landing_rpm = current_rpm * COAST_DOWNSHIFT_FALLBACK_RATIO;
-    }
-
-    return std::isfinite(landing_rpm) &&
-           landing_rpm > 0.0f &&
-           landing_rpm <= safe_coast_landing_rpm_limit(context);
-}
-
 int select_safe_coast_target(
     int current_gear,
     float speed,
@@ -62,14 +36,45 @@ int select_safe_coast_target(
         requested_steps,
         static_cast<unsigned>(std::max(0, current_gear - lower_bound)));
 
-    for (unsigned step = steps; step > 0; --step)
+    if (!std::isfinite(speed))
+        return current_gear;
+
+    const float rpm_limit = safe_coast_landing_rpm_limit(context);
+    int safe_target = current_gear;
+
+    // Evaluate each intermediate gear in order. Exact ratios can support
+    // multiple downshifts, but once a ratio is missing, permit only one
+    // adjacent conservative estimate and stop rather than skipping a gear.
+    for (unsigned step = 1; step <= steps; ++step)
     {
         const int candidate = current_gear - static_cast<int>(step);
-        if (coast_downshift_is_safe(candidate, speed, current_rpm, context))
-            return candidate;
+        float landing_rpm = 0.0f;
+
+        if (context.has_ratio_for_gear(candidate))
+        {
+            landing_rpm = context.calculate_engine_rpm(candidate, speed);
+        }
+        else
+        {
+            if (step != 1 || !std::isfinite(current_rpm) || current_rpm <= 0.0f)
+                break;
+
+            landing_rpm = current_rpm * COAST_DOWNSHIFT_FALLBACK_RATIO;
+        }
+
+        if (!std::isfinite(landing_rpm) ||
+            landing_rpm <= 0.0f ||
+            landing_rpm > rpm_limit)
+        {
+            break;
+        }
+
+        safe_target = candidate;
+        if (!context.has_ratio_for_gear(candidate))
+            break;
     }
 
-    return current_gear;
+    return safe_target;
 }
 
 int rolling_recovery_min_gear(float speed, int takeoff_gear, int effective_max_gear)
