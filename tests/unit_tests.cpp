@@ -556,6 +556,46 @@ struct TelemetryIntegrationFixture
 }
 
 
+TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity_and_gear_count_arrive)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    scs_named_value_t incomplete_attributes[1]{};
+    incomplete_attributes[0].name = nullptr;
+    scs_telemetry_configuration_t incomplete_configuration{};
+    incomplete_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+    incomplete_configuration.attributes = incomplete_attributes;
+    CHECK(fixture.host.emit_configuration(incomplete_configuration));
+    CHECK(fixture.telemetry.truck_configuration_incomplete());
+
+    // Fresh telemetry must not permit automatic commands until identity and
+    // a real forward-gear count arrive.
+    for (int i = 0; i < 8; ++i)
+    {
+        fixture.emit_required_samples(1500.0f, 20.0f, 1.0f, 1.0f, 0.0f, 5, 0.0f);
+        CHECK(fixture.host.emit_frame_end());
+    }
+    CHECK(fixture.telemetry.truck_configuration_incomplete());
+
+    scs_named_value_t valid_attributes[4]{};
+    valid_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
+    valid_attributes[0].value.type = SCS_VALUE_TYPE_string;
+    valid_attributes[0].value.value_string.value = "Mercedes-Benz";
+    valid_attributes[1].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_name;
+    valid_attributes[1].value.type = SCS_VALUE_TYPE_string;
+    valid_attributes[1].value.value_string.value = "New Actros";
+    valid_attributes[2].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+    valid_attributes[2].value.type = SCS_VALUE_TYPE_u32;
+    valid_attributes[2].value.value_u32.value = 12;
+    valid_attributes[3].name = nullptr;
+    scs_telemetry_configuration_t valid_configuration{};
+    valid_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+    valid_configuration.attributes = valid_attributes;
+    CHECK(fixture.host.emit_configuration(valid_configuration));
+    CHECK(!fixture.telemetry.truck_configuration_incomplete());
+}
+
 TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitialization)
 {
     FakeSCSHost host;
