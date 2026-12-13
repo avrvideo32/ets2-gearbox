@@ -133,7 +133,7 @@ public:
                 exact = false;
         }
 
-        if (relative_difference(known.rpm_limit, current.rpm_limit) > 0.10f)
+        if (relative_difference(known.rpm_limit, current.rpm_limit) > 0.05f)
             return TruckKnowledgeMatch::none;
         return exact ? TruckKnowledgeMatch::exact : TruckKnowledgeMatch::similar;
     }
@@ -165,6 +165,8 @@ public:
             // silently rewrite the identity of the card it borrowed.
             if (selected.match == TruckKnowledgeMatch::exact)
             {
+                cards_[selected.card_index].descriptor.brand = descriptor.brand;
+                cards_[selected.card_index].descriptor.name = descriptor.name;
                 cards_[selected.card_index].descriptor.rpm_limit =
                     descriptor.rpm_limit;
                 return selected.card_index;
