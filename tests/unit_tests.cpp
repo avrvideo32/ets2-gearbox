@@ -3493,7 +3493,7 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK_EQ(event.value_bool.value, 0);
 }
 
-TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
+TEST_CASE(shifter_restore_timeout_preserves_recovery_and_retries_only_after_fresh_clutch_readback)
 {
     Config config;
     Shifter shifter;
@@ -3502,6 +3502,7 @@ TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
     AdaptiveLearner learner;
     TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
 
     coasting.set_remembered_cruise_speed(22.0f);
     coasting.start_restore_if_needed(
@@ -3521,6 +3522,19 @@ TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
     CHECK(shift_in_progress);
     CHECK_EQ(requested_gear, 1);
 
+    // Consume the clutch press and first gear-up press/release, so a later
+    // "no pending command" assertion does not confuse a button release with
+    // a duplicate command.
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
     shifter.set_shift_in_progress(true);
     shifter.set_requested_gear(1);
     shifter.set_shift_purpose(ShiftPurpose::restore);
@@ -3531,9 +3545,183 @@ TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
     }
 
     CHECK(!shifter.is_shift_in_progress());
-    CHECK(!coasting.is_restore_in_progress());
-    CHECK(!input.is_clutch_held());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+    CHECK_EQ(coasting.restore_target_gear(), 6);
     CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK(!coasting.is_restore_retry_exhausted());
+
+    // A timeout does not immediately retry from a cached clutch value.
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 300.0f);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    // Retry requires a sample received after the timeout and the one-second
+    // backoff. It resumes the same saved target without starting a new session.
+    coasting.observe_effective_clutch(1.0f, 2);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 60.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+}
+
+TEST_CASE(shifter_accepts_a_late_restore_acknowledgement_without_dropping_recovery)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    scs_input_event_t event{};
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, standard_powertrain());
+    coasting.observe_effective_clutch(1.0f, 1);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(1);
+    shifter.set_shift_purpose(ShiftPurpose::restore);
+    for (int i = 0; i < 120; ++i)
+        shifter.on_gear_update(
+            input, 0, 0, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(coasting.is_restore_in_progress());
+
+    // The exact timed-out target arriving late is accepted as its delayed
+    // acknowledgement, not mistaken for a driver override.
+    shifter.on_gear_update(
+        input, 1, 0, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+
+    // That late acknowledgement requires a newer clutch sample before step 2.
+    coasting.update_restore_logic(
+        input, 1, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    coasting.observe_effective_clutch(1.0f, 2);
+    coasting.update_restore_logic(
+        input, 1, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 2);
+    CHECK(input.is_clutch_held());
+}
+
+TEST_CASE(shifter_restore_retries_are_bounded_and_manual_gear_change_takes_over)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    scs_input_event_t event{};
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, standard_powertrain());
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    std::uint64_t clutch_sequence = 1;
+    coasting.observe_effective_clutch(1.0f, clutch_sequence);
+
+    for (unsigned failure = 0; failure < 3; ++failure)
+    {
+        coasting.update_restore_logic(
+            input, 0, true, 6, config, quiet_log,
+            shift_in_progress, requested_gear, purpose, shift_wait_updates,
+            failure == 0 ? 2.0f : 60.0f);
+        CHECK(shift_in_progress);
+        CHECK_EQ(requested_gear, 1);
+        CHECK(input.is_clutch_held());
+
+        // Simulate the input pulse having reached SCS; its release is also
+        // consumed before timing out so no old pulse can leak into a retry.
+        if (failure == 0)
+        {
+            CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+            CHECK_EQ(event.input_index, 4u);
+            CHECK(event.value_bool.value != 0);
+        }
+        CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 0);
+
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(1);
+        shifter.set_shift_purpose(ShiftPurpose::restore);
+        for (int i = 0; i < 120; ++i)
+            shifter.on_gear_update(
+                input, 0, 0, 6, config, coasting, learner, tracker, quiet_log);
+
+        CHECK(!shifter.is_shift_in_progress());
+        CHECK(coasting.is_restore_in_progress());
+        CHECK(input.is_clutch_held());
+
+        if (failure < 2)
+        {
+            CHECK(!coasting.is_restore_retry_exhausted());
+            coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
+            shift_in_progress = false;
+            requested_gear = 0;
+            purpose = ShiftPurpose::none;
+        }
+    }
+
+    CHECK(coasting.is_restore_retry_exhausted());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+
+    // Permanent failure never creates another automatic pulse, even after a
+    // new clutch sample and a long elapsed interval.
+    coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 300.0f);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    // Selecting a different gear is the explicit manual takeover path.
+    shifter.on_gear_update(
+        input, 2, 0, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_restore_retry_exhausted());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+    CHECK_EQ(coasting.remembered_gear(), 2);
 }
 
 TEST_CASE(coasting_recovery_respects_the_configured_engine_rpm_limit)
