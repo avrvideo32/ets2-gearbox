@@ -74,7 +74,7 @@ The catalogue has strict exact/similar transmission comparison: identity and gea
 
 ### Remaining integration work
 
-- **Cargo outcomes:** the six load bands and weighted outcome serializer are implemented and tested, but runtime shift observations are not yet attributed to a job's cargo band. Do not use load history to bias shifting until that attribution is implemented and validated.
+- **Cargo outcomes:** each job callback looks up and increments its truck card's cargo-mass band. Completed adaptive shift observations retain the cargo mass present when they began and update that band's weighted average speed loss. These statistics are persisted, but they do not yet bias shifting; require a meaningful sample threshold and validation before enabling load-history recommendations.
 - **Similar profiles:** similarity scoring returns a reduced-confidence match only when truck identity, gear count, ratio pattern, differential and RPM limit are compatible. Similar cards are currently detected but never copied into the active learner; they must receive a verification stage before any future prior can influence shifting.
 - **Operations:** expose card inspection/reset/export diagnostics and add regression coverage for job boundaries and multi-truck session switching. Existing `ecodrive-learning-*.dat` files remain the authoritative adaptive outcomes and are not destructively migrated.
 
