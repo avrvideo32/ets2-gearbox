@@ -283,7 +283,8 @@ public:
                    << card.wheel_radius_samples << ' '
                    << card.valid_driving_seconds << ' '
                    << card.accepted_observations << ' '
-                   << card.last_used_unix_seconds;
+                   << card.last_used_unix_seconds << ' '
+                   << d.forward_ratios.size();
             for (float ratio : d.forward_ratios)
                 stream << ' ' << ratio;
             stream << '\n';
@@ -323,12 +324,15 @@ public:
                 TruckKnowledgeCard card;
                 auto& d = card.descriptor;
                 std::string trailing;
+                std::size_t ratio_count = 0;
                 if (!(row >> std::quoted(d.identity) >> std::quoted(d.brand) >>
                       std::quoted(d.name) >> d.forward_gears >>
                       d.differential_ratio >> d.rpm_limit >>
                       card.calibrated_wheel_radius >> card.wheel_radius_samples >>
                       card.valid_driving_seconds >> card.accepted_observations >>
-                      card.last_used_unix_seconds) ||
+                      card.last_used_unix_seconds >> ratio_count) ||
+                    ratio_count > 32 || ratio_count >
+                        static_cast<std::size_t>(std::max(0, d.forward_gears)) ||
                     d.identity.empty() ||
                     d.forward_gears < 1 || d.forward_gears > 32 ||
                     !std::isfinite(d.differential_ratio) ||
@@ -342,7 +346,7 @@ public:
                     (card.wheel_radius_samples == 0 &&
                      card.calibrated_wheel_radius != 0.0f))
                     return false;
-                for (int i = 0; i < d.forward_gears; ++i)
+                for (std::size_t i = 0; i < ratio_count; ++i)
                 {
                     float ratio = 0.0f;
                     if (!(row >> ratio) || !std::isfinite(ratio) ||
