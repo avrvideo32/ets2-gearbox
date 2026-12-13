@@ -1434,6 +1434,71 @@ TEST_CASE(adaptive_learning_storage_resolves_directory_from_module_path)
     CHECK(learning_directory_from_module_path("ecodrive.dll").empty());
 }
 
+
+TEST_CASE(learning_storage_uses_one_stable_fnv1a_hash_for_canonical_plugin_paths)
+{
+    const std::string truck_id = "eurotrucks2";
+    const std::string expected_filename =
+        "ecodrive-learning-6e26cd4b9c5c946e.dat";
+
+    CHECK_EQ(
+        learning_file_name_for_id(truck_id),
+        expected_filename);
+    CHECK_EQ(
+        learning_path_from_module_path(
+            truck_id, R"(C:\Games\ETS2\plugins\ecodrive.dll)"),
+        std::string(R"(C:\Games\ETS2\plugins\)") + expected_filename);
+
+    // Renaming the module must not change the path when it stays in the same
+    // plugin directory.
+    CHECK_EQ(
+        learning_path_from_module_path(
+            truck_id, R"(C:\Games\ETS2\plugins\renamed-plugin.dll)"),
+        learning_path_from_module_path(
+            truck_id, R"(C:\Games\ETS2\plugins\ecodrive.dll)"));
+
+    CHECK_EQ(
+        learning_path_from_module_path(
+            truck_id, "D:/Games/ATS/plugins/ecodrive.dll"),
+        std::string("D:/Games/ATS/plugins/") + expected_filename);
+}
+
+TEST_CASE(learning_storage_keeps_old_hash_and_executable_paths_read_only_for_migration)
+{
+    const std::string truck_id = "eurotrucks2";
+    const std::string legacy_filename =
+        "ecodrive-learning-4d0384a6793c3ecc.dat";
+    const std::string current_filename =
+        "ecodrive-learning-6e26cd4b9c5c946e.dat";
+
+    const auto paths = legacy_learning_paths_from_module_paths(
+        truck_id,
+        R"(C:\Games\ETS2\plugins\ecodrive.dll)",
+        R"(C:\Games\ETS2\bin\win_x64\eurotrucks2.exe)");
+
+    CHECK_EQ(paths.size(), 2u);
+    CHECK_EQ(
+        paths[0],
+        std::string(R"(C:\Games\ETS2\plugins\)") + legacy_filename);
+    CHECK_EQ(
+        paths[1],
+        std::string(R"(C:\Games\ETS2\bin\win_x64\)") + current_filename);
+
+    // The executable path is a legacy read location only. It must not be used
+    // as the canonical destination when module discovery fails.
+    CHECK(learning_path_from_module_path(truck_id, "").empty());
+}
+
+TEST_CASE(learning_storage_rejects_empty_ids_and_paths)
+{
+    CHECK(learning_file_name_for_id("").empty());
+    CHECK(legacy_learning_file_name_for_id("").empty());
+    CHECK(learning_path_from_module_path("", R"(C:\plugins\ecodrive.dll)").empty());
+    CHECK(learning_path_from_module_path("truck", "ecodrive.dll").empty());
+    CHECK(legacy_learning_paths_from_module_paths(
+        "", R"(C:\plugins\ecodrive.dll)", R"(C:\game\ets2.exe)").empty());
+}
+
 TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
 {
     AdaptiveLearner learner;
