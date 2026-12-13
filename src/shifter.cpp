@@ -11,10 +11,10 @@ namespace ecodrive
 {
 namespace
 {
-// Allow ordinary gear changes 1.5 seconds to reach telemetry. Multi-step
+// Allow ordinary gear changes up to two seconds to reach telemetry. Multi-step
 // shifts still send only one command per acknowledgement, so this longer
 // window cannot queue or overshoot additional gear changes.
-constexpr float MAX_SHIFT_WAIT_GEAR_UPDATES = 90.0f;
+constexpr float MAX_SHIFT_WAIT_GEAR_UPDATES = 120.0f;
 // Recovery advances through one gear at a time with the clutch held.
 // Allow each telemetry acknowledgement up to two seconds before aborting
 // recovery and releasing the clutch.

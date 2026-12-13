@@ -2532,8 +2532,8 @@ TEST_CASE(shifter_accepts_normal_shift_acknowledgement_before_extended_timeout)
     shifter.set_shift_purpose(ShiftPurpose::automatic);
 
     // A normal shift may take longer than the old 40-update (0.67 s) limit.
-    // Keep observing the old gear until just before the new 90-update limit.
-    for (int i = 0; i < 89; ++i)
+    // Keep observing the old gear until just before the two-second 120-update limit.
+    for (int i = 0; i < 119; ++i)
     {
         shifter.on_gear_update(
             input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
@@ -2568,7 +2568,7 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     shifter.set_multi_shift_active(true, 3);
     CHECK(input.request_command(InputDevice::Command::gear_up));
 
-    for (int i = 0; i < 89; ++i)
+    for (int i = 0; i < 119; ++i)
     {
         shifter.on_gear_update(
             input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
@@ -2632,12 +2632,15 @@ TEST_CASE(shifter_coast_downshift_timeout_aborts_coasting_without_retry)
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::coast_downshift);
 
-    for (int i = 0; i < 90; ++i)
+    for (int i = 0; i < 119; ++i)
     {
         shifter.on_gear_update(
             input, 6, 6, 6, config, coasting, learner, tracker, quiet_log);
     }
 
+    CHECK(shifter.is_shift_in_progress());
+    shifter.on_gear_update(
+        input, 6, 6, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!shifter.is_shift_in_progress());
     CHECK(!coasting.is_in_gear_coasting());
     CHECK_EQ(shifter.requested_gear(), 0);
@@ -2681,8 +2684,8 @@ TEST_CASE(shifter_timeout_uses_elapsed_time_not_callback_count)
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::automatic);
 
-    // 179 half-updates total 89.5 update-equivalents: still below 90.
-    for (int i = 0; i < 179; ++i)
+    // 239 half-updates total 119.5 update-equivalents: still below 120.
+    for (int i = 0; i < 239; ++i)
         shifter.on_gear_update(
             input, 3, 3, 6, config, coasting, learner, tracker, quiet_log, 0.5f);
 
