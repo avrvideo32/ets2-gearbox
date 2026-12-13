@@ -5,6 +5,7 @@
 #include "shifter.h"
 #include "shift_types.h"
 #include "trip_tracker.h"
+#include "telemetry_registration.h"
 
 #include <chrono>
 #include <cmath>
@@ -145,9 +146,229 @@ scs_result_t poll_input(
 }
 }
 
+
+struct FakeTelemetryRegistrationApi
+{
+    int channel_calls = 0;
+    int event_calls = 0;
+    int fail_channel_call = 0;
+    int fail_event_call = 0;
+    scs_result_t channel_failure = SCS_RESULT_unsupported_type;
+    scs_result_t event_failure = SCS_RESULT_not_now;
+    std::vector<std::string> registered_channels;
+    std::vector<std::string> unregistered_channels;
+    std::vector<scs_event_t> registered_events;
+    std::vector<scs_event_t> unregistered_events;
+    std::vector<std::string> log_messages;
+};
+
+FakeTelemetryRegistrationApi* g_fake_telemetry_registration = nullptr;
+
+SCSAPI_RESULT fake_register_telemetry_channel(
+    const scs_string_t name, const scs_u32_t, const scs_value_type_t,
+    const scs_u32_t, const scs_telemetry_channel_callback_t,
+    const scs_context_t)
+{
+    if (!g_fake_telemetry_registration)
+        return SCS_RESULT_generic_error;
+    auto& state = *g_fake_telemetry_registration;
+    ++state.channel_calls;
+    if (state.channel_calls == state.fail_channel_call)
+        return state.channel_failure;
+    state.registered_channels.emplace_back(name ? name : "");
+    return SCS_RESULT_ok;
+}
+
+SCSAPI_RESULT fake_unregister_telemetry_channel(
+    const scs_string_t name, const scs_u32_t, const scs_value_type_t)
+{
+    if (!g_fake_telemetry_registration)
+        return SCS_RESULT_generic_error;
+    g_fake_telemetry_registration->unregistered_channels.emplace_back(name ? name : "");
+    return SCS_RESULT_ok;
+}
+
+SCSAPI_RESULT fake_register_telemetry_event(
+    const scs_event_t event, const scs_telemetry_event_callback_t,
+    const scs_context_t)
+{
+    if (!g_fake_telemetry_registration)
+        return SCS_RESULT_generic_error;
+    auto& state = *g_fake_telemetry_registration;
+    ++state.event_calls;
+    if (state.event_calls == state.fail_event_call)
+        return state.event_failure;
+    state.registered_events.push_back(event);
+    return SCS_RESULT_ok;
+}
+
+SCSAPI_RESULT fake_unregister_telemetry_event(const scs_event_t event)
+{
+    if (!g_fake_telemetry_registration)
+        return SCS_RESULT_generic_error;
+    g_fake_telemetry_registration->unregistered_events.push_back(event);
+    return SCS_RESULT_ok;
+}
+
+SCSAPI_VOID fake_telemetry_channel_callback(
+    const scs_string_t, const scs_u32_t, const scs_value_t* const,
+    const scs_context_t)
+{
+}
+
+SCSAPI_VOID fake_telemetry_event_callback(
+    const scs_event_t, const void* const, const scs_context_t)
+{
+}
+
 // -----------------------------------------------------------------------------
 // Configuration defaults, parsing, precedence and validation.
 // -----------------------------------------------------------------------------
+
+
+TEST_CASE(telemetry_registration_optional_failures_are_reported_but_do_not_abort)
+{
+    FakeTelemetryRegistrationApi api;
+    api.fail_channel_call = 2;
+    api.fail_event_call = 1;
+    g_fake_telemetry_registration = &api;
+
+    const TelemetryChannelRegistration channels[] =
+    {
+        { "truck.engine.rpm", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { "truck.fuel.amount", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { "truck.speed", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true }
+    };
+    const TelemetryEventRegistration events[] =
+    {
+        { SCS_TELEMETRY_EVENT_configuration, "configuration", false, fake_telemetry_event_callback },
+        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true, fake_telemetry_event_callback }
+    };
+    TelemetryRegistrationState state;
+    const scs_result_t result = register_telemetry_callbacks(
+        fake_register_telemetry_channel, fake_unregister_telemetry_channel,
+        fake_register_telemetry_event, fake_unregister_telemetry_event,
+        channels, 3, events, 2, fake_telemetry_channel_callback,
+        nullptr, state,
+        [&api](const char* message) { api.log_messages.emplace_back(message); });
+
+    CHECK_EQ(result, SCS_RESULT_ok);
+    CHECK_EQ(state.channels.size(), 2u);
+    CHECK_EQ(state.events.size(), 1u);
+    CHECK_EQ(api.registered_channels.size(), 2u);
+    CHECK_EQ(api.registered_events.size(), 1u);
+    CHECK_EQ(api.registered_events[0], SCS_TELEMETRY_EVENT_frame_end);
+    CHECK_EQ(api.log_messages.size(), 2u);
+
+    state.unregister_all(
+        fake_unregister_telemetry_channel,
+        fake_unregister_telemetry_event,
+        [&api](const char* message) { api.log_messages.emplace_back(message); });
+    CHECK(state.empty());
+    CHECK_EQ(api.unregistered_events.size(), 1u);
+    CHECK_EQ(api.unregistered_events[0], SCS_TELEMETRY_EVENT_frame_end);
+    CHECK_EQ(api.unregistered_channels.size(), 2u);
+    CHECK_EQ(api.unregistered_channels[0], "truck.speed");
+    CHECK_EQ(api.unregistered_channels[1], "truck.engine.rpm");
+    g_fake_telemetry_registration = nullptr;
+}
+
+TEST_CASE(telemetry_registration_required_channel_failure_rolls_back_prior_channels)
+{
+    FakeTelemetryRegistrationApi api;
+    api.fail_channel_call = 2;
+    api.channel_failure = SCS_RESULT_unsupported_type;
+    g_fake_telemetry_registration = &api;
+
+    const TelemetryChannelRegistration channels[] =
+    {
+        { "truck.engine.rpm", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { "truck.input.brake", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { "truck.speed", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true }
+    };
+    const TelemetryEventRegistration events[] =
+    {
+        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true, fake_telemetry_event_callback }
+    };
+    TelemetryRegistrationState state;
+    const scs_result_t result = register_telemetry_callbacks(
+        fake_register_telemetry_channel, fake_unregister_telemetry_channel,
+        fake_register_telemetry_event, fake_unregister_telemetry_event,
+        channels, 3, events, 1, fake_telemetry_channel_callback,
+        nullptr, state, quiet_log);
+
+    CHECK_EQ(result, SCS_RESULT_unsupported_type);
+    CHECK(state.empty());
+    CHECK_EQ(api.registered_channels.size(), 1u);
+    CHECK_EQ(api.unregistered_channels.size(), 1u);
+    CHECK_EQ(api.unregistered_channels[0], "truck.engine.rpm");
+    CHECK(api.registered_events.empty());
+    g_fake_telemetry_registration = nullptr;
+}
+
+TEST_CASE(telemetry_registration_required_frame_end_failure_rolls_back_channels_and_events)
+{
+    FakeTelemetryRegistrationApi api;
+    api.fail_event_call = 2;
+    api.event_failure = SCS_RESULT_not_now;
+    g_fake_telemetry_registration = &api;
+
+    const TelemetryChannelRegistration channels[] =
+    {
+        { "truck.engine.rpm", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { "truck.speed", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true }
+    };
+    const TelemetryEventRegistration events[] =
+    {
+        { SCS_TELEMETRY_EVENT_configuration, "configuration", false, fake_telemetry_event_callback },
+        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true, fake_telemetry_event_callback }
+    };
+    TelemetryRegistrationState state;
+    const scs_result_t result = register_telemetry_callbacks(
+        fake_register_telemetry_channel, fake_unregister_telemetry_channel,
+        fake_register_telemetry_event, fake_unregister_telemetry_event,
+        channels, 2, events, 2, fake_telemetry_channel_callback,
+        nullptr, state, quiet_log);
+
+    CHECK_EQ(result, SCS_RESULT_not_now);
+    CHECK(state.empty());
+    CHECK_EQ(api.registered_channels.size(), 2u);
+    CHECK_EQ(api.registered_events.size(), 1u);
+    CHECK_EQ(api.unregistered_events.size(), 1u);
+    CHECK_EQ(api.unregistered_events[0], SCS_TELEMETRY_EVENT_configuration);
+    CHECK_EQ(api.unregistered_channels.size(), 2u);
+    CHECK_EQ(api.unregistered_channels[0], "truck.speed");
+    CHECK_EQ(api.unregistered_channels[1], "truck.engine.rpm");
+    g_fake_telemetry_registration = nullptr;
+}
+
+TEST_CASE(telemetry_registration_requires_unregister_functions_for_rollback_safety)
+{
+    FakeTelemetryRegistrationApi api;
+    g_fake_telemetry_registration = &api;
+    const TelemetryChannelRegistration channels[] =
+    {
+        { "truck.engine.rpm", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true }
+    };
+    const TelemetryEventRegistration events[] =
+    {
+        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true, fake_telemetry_event_callback }
+    };
+    TelemetryRegistrationState state;
+    const scs_result_t result = register_telemetry_callbacks(
+        fake_register_telemetry_channel, nullptr,
+        fake_register_telemetry_event, fake_unregister_telemetry_event,
+        channels, 1, events, 1, fake_telemetry_channel_callback,
+        nullptr, state, quiet_log);
+
+    CHECK_EQ(result, SCS_RESULT_invalid_parameter);
+    CHECK(state.empty());
+    CHECK_EQ(api.channel_calls, 0);
+    CHECK_EQ(api.event_calls, 0);
+    g_fake_telemetry_registration = nullptr;
+}
+
+
 
 TEST_CASE(config_defaults_match_the_documented_baseline)
 {
