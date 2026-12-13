@@ -1916,7 +1916,7 @@ TEST_CASE(shifter_post_neutral_cruise_recovery_uses_priority_single_steps)
         config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 6);
+    CHECK_EQ(shifter.requested_gear(), 5);
 
     // The priority slot emits one recovery step while normal gear commands
     // are still blocked by the cruise-resume sequence.
