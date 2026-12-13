@@ -234,6 +234,16 @@ namespace ecodrive
             return SCS_RESULT_ok;
         }
 
+        const bool desired_clutch = clutch_hold_.load(std::memory_order_relaxed);
+        if (desired_clutch != clutch_applied_)
+        {
+            clutch_applied_ = desired_clutch;
+            event_info->input_index = static_cast<scs_u32_t>(INPUT_CLUTCH);
+            event_info->value_bool.value = desired_clutch ? 1 : 0;
+            log_input_event(INPUT_CLUTCH, desired_clutch);
+            return SCS_RESULT_ok;
+        }
+
         // Recovery bursts deliberately have priority over the normal command
         // slot. Once cruise is confirmed by the game, the shifter can use a
         // burst to leave staging gear 1 immediately.
