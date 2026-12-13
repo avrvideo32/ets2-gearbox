@@ -1010,6 +1010,94 @@ TEST_CASE(telemetry_stale_clutch_sample_pauses_shifting_until_refreshed)
     CHECK(event.value_bool.value != 0);
 }
 
+
+TEST_CASE(telemetry_recovery_from_missing_samples_restarts_neutral_restore_once)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    scs_input_event_t event{};
+
+    // In neutral with an explicit pedal request, restoration should hold the
+    // clutch first and then issue one acknowledged gear-up step.
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
+    CHECK(fixture.host.emit_frame_end());
+
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Lose all required samples long enough for the two-second stale gate to
+    // cancel the unfinished restore and release the held clutch.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // When the same truck is still in neutral and required telemetry returns,
+    // a fresh restore is allowed. It must remain a single sequence on later
+    // frames while waiting for the game's gear acknowledgement.
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
 TEST_CASE(telemetry_frame_end_orchestration_pauses_shifting_when_required_channel_is_missing)
 {
     TelemetryIntegrationFixture fixture;
