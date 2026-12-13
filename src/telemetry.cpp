@@ -176,6 +176,7 @@ void Telemetry::shutdown()
     }
 
     save_learning_for_current_truck();
+    input_device_.cancel_pending_commands();
     input_device_.set_logger({});
     close_file_log();
     initialized_ = false;
@@ -509,8 +510,7 @@ void Telemetry::on_frame_end()
             telemetry_stale_warning_active_ = true;
         }
 
-        input_device_.cancel_burst();
-        input_device_.set_clutch_hold(false);
+        input_device_.cancel_pending_commands();
         shifter_.reset();
         coasting_.reset();
         adaptive_learner_.cancel_observation();
