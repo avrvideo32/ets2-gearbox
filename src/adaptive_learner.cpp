@@ -343,7 +343,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
         return false;
     const bool has_context_fields = header == "ECODRIVE_LEARNING 2";
 
-    std::array<ShiftLearning, LEARNING_BUCKET_COUNT> loaded{};
+    std::vector<ShiftLearning> loaded(LEARNING_BUCKET_COUNT);
     std::array<bool, LEARNING_BUCKET_COUNT> seen{};
     std::string line;
     while (std::getline(stream, line))
@@ -482,7 +482,7 @@ bool AdaptiveLearner::has_data() const
 
 void AdaptiveLearner::reset()
 {
-    shift_learning_.fill(ShiftLearning{});
+    std::fill(shift_learning_.begin(), shift_learning_.end(), ShiftLearning{});
     completed_observations_.clear();
     cancel_observation();
 }
