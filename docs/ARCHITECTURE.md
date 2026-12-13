@@ -65,7 +65,7 @@ The grade estimate is currently filtered from the Z component of `truck.local.ac
 - RPM, speed, throttle, driver throttle, brake and gear use the SCS `each_frame` channel flag. The runtime pauses automatic control and cancels queued commands if any required channel has not refreshed for two seconds.
 - Adaptive learning advances by elapsed time and is saved periodically, when the detected truck/transmission changes, and during shutdown.
 - Burst progress between the starting and requested gear is treated as part of the active shift, not a manual override.
-- Shift confirmation is ticked every telemetry frame so commands ignored by the game eventually time out. The timeout is longer than the maximum supported gear burst.
+- Shift confirmation is ticked every telemetry frame. Ordinary gear commands have a 90-update (1.5-second) acknowledgement window; neutral restoration steps have a 120-update (2-second) window. Because multi-step shifts now send one pulse and wait for its gear acknowledgement before queuing the next, extending the per-step window cannot create a burst overshoot. A timeout cancels the outstanding command, and any later gear change is treated as external rather than continuing the expired sequence.
 
 ## Current validation priorities
 
