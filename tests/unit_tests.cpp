@@ -809,21 +809,21 @@ TEST_CASE(coasting_refuses_non_finite_speed)
         std::numeric_limits<float>::quiet_NaN(), config));
 }
 
-TEST_CASE(coasting_fallback_recovery_gear_is_bounded_by_available_gears)
+TEST_CASE(coasting_rolling_recovery_requires_ratio_data_and_finite_speed)
 {
     CoastingController coasting;
-    const int normal = coasting.calculate_speed_matched_gear(
-        10.0f, 1, 0, 16);
-    CHECK(normal >= 3);
-    CHECK(normal <= 16);
+    const PowertrainContext context = standard_powertrain();
 
-    const int invalid_limits = coasting.calculate_speed_matched_gear(
-        20.0f, 8, 0, 3);
-    CHECK_EQ(invalid_limits, 3);
+    // A speed-only estimate cannot prove a safe landing RPM.
+    CHECK_EQ(coasting.calculate_speed_matched_gear(10.0f, 1, 16), 0);
+    CHECK_EQ(coasting.calculate_speed_matched_gear(20.0f, 2, 3), 0);
 
-    const int nan_speed = coasting.calculate_speed_matched_gear(
-        std::numeric_limits<float>::quiet_NaN(), 2, 0, 6);
-    CHECK_EQ(nan_speed, 2);
+    CHECK_EQ(coasting.calculate_speed_matched_gear(
+        std::numeric_limits<float>::quiet_NaN(), 1, 6, context), 0);
+    CHECK_EQ(coasting.calculate_speed_matched_gear(
+        std::numeric_limits<float>::infinity(), 1, 6, context), 0);
+    CHECK_EQ(coasting.calculate_speed_matched_gear(
+        -std::numeric_limits<float>::infinity(), 1, 6, context), 0);
 }
 
 TEST_CASE(coasting_exact_ratio_recovery_selects_a_safe_landing_rpm)
@@ -832,7 +832,7 @@ TEST_CASE(coasting_exact_ratio_recovery_selects_a_safe_landing_rpm)
     const PowertrainContext context = standard_powertrain();
 
     const int gear =
-        coasting.calculate_speed_matched_gear(15.0f, 1, 0, 6, context);
+        coasting.calculate_speed_matched_gear(15.0f, 1, 6, context);
     CHECK_EQ(gear, 5);
 
     const float landing_rpm = context.calculate_engine_rpm(gear, 15.0f);
@@ -858,7 +858,8 @@ TEST_CASE(coasting_cruise_recovery_uses_speed_matched_gear_when_moving)
     CHECK_EQ(coasting.restore_target_gear(), 6);
     const float landing_rpm = context.calculate_engine_rpm(
         coasting.restore_target_gear(), 18.14f);
-    CHECK(landing_rpm > 0.0f);
+    CHECK(landing_rpm >= 500.0f);
+    CHECK(landing_rpm <= 1700.0f);
     CHECK(landing_rpm <= context.rpm_limit - 150.0f);
 }
 
@@ -877,6 +878,74 @@ TEST_CASE(coasting_cruise_recovery_uses_takeoff_gear_at_very_low_speed)
 
     CHECK(coasting.is_restore_in_progress());
     CHECK_EQ(coasting.restore_target_gear(), 2);
+}
+
+TEST_CASE(coasting_rolling_recovery_defers_without_transmission_ratios)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+    coasting.set_remembered_cruise_speed(22.0f);
+
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, PowertrainContext{});
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 0);
+    CHECK(!input.is_clutch_held());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(coasting_rolling_recovery_defers_invalid_speed_without_queueing_inputs)
+{
+    const float invalid_speeds[] = {
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity()
+    };
+
+    for (const float speed : invalid_speeds)
+    {
+        Config config;
+        CoastingController coasting;
+        InputDevice input;
+        coasting.set_remembered_cruise_speed(22.0f);
+
+        coasting.start_restore_if_needed(
+            input, 0, speed, 0.2f, true, true, false,
+            1, 6, config, quiet_log, standard_powertrain());
+
+        CHECK(!coasting.is_restore_in_progress());
+        CHECK_EQ(coasting.restore_target_gear(), 0);
+        CHECK(!input.is_clutch_held());
+
+        scs_input_event_t event{};
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_not_found);
+    }
+}
+
+TEST_CASE(coasting_very_low_speed_recovery_allows_takeoff_without_ratios)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    CoastingController coasting;
+    InputDevice input;
+    coasting.set_remembered_cruise_speed(22.0f);
+
+    coasting.start_restore_if_needed(
+        input, 0, 2.0f, 0.2f, true, true, false,
+        1, 6, config, quiet_log, PowertrainContext{});
+
+    CHECK(coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 2);
+    CHECK(input.is_clutch_held());
 }
 
 TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
