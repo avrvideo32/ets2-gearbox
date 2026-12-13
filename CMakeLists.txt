@@ -37,6 +37,7 @@ set_target_properties(ecodrive PROPERTIES
     OUTPUT_NAME "ecodrive"
     PREFIX ""
 )
+
 add_compile_definitions(
     WIN32 _WINDOWS _USRDLL UNICODE _UNICODE NOMINMAX
     SCS_PLUGIN_EXPORTS
@@ -44,8 +45,40 @@ add_compile_definitions(
     _WIN32_WINNT=0x0601
 )
 
-if (MSVC)
+if(MSVC)
     # Force the legacy preprocessor; the SCS SDK headers predate /Zc:preprocessor.
     add_compile_options(/Zc:preprocessor-)
     add_compile_options(/permissive)
+endif()
+
+include(CTest)
+
+if(BUILD_TESTING)
+    add_executable(ecodrive_unit_tests
+        tests/unit_tests.cpp
+        src/config.cpp
+        src/input_device.cpp
+        src/trip_tracker.cpp
+        src/adaptive_learner.cpp
+        src/coasting_controller.cpp
+        src/shifter.cpp
+    )
+
+    target_include_directories(ecodrive_unit_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/sdk
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+
+    if(MSVC)
+        target_compile_definitions(ecodrive_unit_tests PRIVATE
+            _CRT_SECURE_NO_WARNINGS
+            WIN32_LEAN_AND_MEAN
+            NOMINMAX
+        )
+    endif()
+
+    add_test(
+        NAME ecodrive_unit_tests
+        COMMAND ecodrive_unit_tests
+    )
 endif()
