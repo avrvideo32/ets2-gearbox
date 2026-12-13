@@ -695,6 +695,15 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 adaptive_learner_.has_data());
             last_catalog_observation_count_ =
                 adaptive_learner_.total_observations();
+            if (active_truck_card_index_ !=
+                TruckKnowledgeCatalog::invalid_index())
+            {
+                auto& card =
+                    truck_knowledge_catalog_.cards()[active_truck_card_index_];
+                card.accepted_observations = std::max(
+                    card.accepted_observations,
+                    last_catalog_observation_count_);
+            }
             pending_catalog_observations_ = 0;
             catalog_driving_seconds_remainder_ = 0.0;
             last_catalog_wheel_radius_ = 0.0f;
