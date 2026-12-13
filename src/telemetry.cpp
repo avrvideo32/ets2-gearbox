@@ -169,6 +169,7 @@ void Telemetry::reset_runtime_state()
     input_throttle_.store(0.0f, std::memory_order_relaxed);
     input_brake_.store(0.0f, std::memory_order_relaxed);
     clutch_.store(0.0f, std::memory_order_relaxed);
+    clutch_sample_sequence_.store(0, std::memory_order_relaxed);
     gear_.store(0, std::memory_order_relaxed);
     cruise_control_.store(0.0f, std::memory_order_relaxed);
     fuel_.store(-1.0f, std::memory_order_relaxed);
@@ -393,6 +394,7 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
         {
             clutch_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
             last_clutch_update_ns_.store(stamp, std::memory_order_relaxed);
+            clutch_sample_sequence_.fetch_add(1, std::memory_order_release);
         }
     }
     else if (std::strcmp(name, CHANNEL_CRUISE) == 0 && value->type == SCS_VALUE_TYPE_float)
@@ -745,6 +747,9 @@ void Telemetry::on_frame_end()
         : sim_throttle;
     const float brake = input_brake_.load(std::memory_order_relaxed);
     const float clutch = clutch_.load(std::memory_order_relaxed);
+    const std::uint64_t clutch_sample_sequence =
+        clutch_sample_sequence_.load(std::memory_order_acquire);
+    coasting_.observe_effective_clutch(clutch, clutch_sample_sequence);
     const float cruise = cruise_control_.load(std::memory_order_relaxed);
     const float fuel = fuel_.load(std::memory_order_relaxed);
     const int current_gear = gear_.load(std::memory_order_relaxed);
