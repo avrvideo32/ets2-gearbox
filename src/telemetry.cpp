@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <sstream>
 #include <vector>
 #include <utility>
@@ -86,6 +87,11 @@ std::string executable_module_path()
 std::string learning_path_for_id(const std::string& id)
 {
     return learning_path_from_module_path(id, current_module_path());
+}
+
+std::string truck_knowledge_path()
+{
+    return truck_knowledge_path_from_module_path(current_module_path());
 }
 
 std::vector<std::string> legacy_learning_paths_for_id(const std::string& id)
@@ -309,6 +315,7 @@ void Telemetry::shutdown()
         [this](const char* message) { this->log(message); });
 
     save_learning_for_current_truck();
+    save_truck_knowledge_catalog();
     retry_pending_learning_saves(true);
     reset_runtime_state();
     input_device_.set_logger({});
@@ -490,6 +497,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         return;
 
     std::string configured_learning_key;
+    TruckKnowledgeDescriptor configured_truck_descriptor;
     std::string truck_message;
     bool truck_metadata_ready = false;
     std::string job_message;
@@ -591,6 +599,15 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                     detected_forward_gears_,
                     powertrain_context_.differential_ratio,
                     powertrain_context_.forward_ratios);
+                configured_truck_descriptor.identity = truck_identity;
+                configured_truck_descriptor.brand = truck_brand_;
+                configured_truck_descriptor.name = truck_name_;
+                configured_truck_descriptor.forward_gears = detected_forward_gears_;
+                configured_truck_descriptor.differential_ratio =
+                    powertrain_context_.differential_ratio;
+                configured_truck_descriptor.rpm_limit = powertrain_context_.rpm_limit;
+                configured_truck_descriptor.forward_ratios =
+                    powertrain_context_.forward_ratios;
                 char message[256];
                 std::snprintf(
                     message, sizeof(message),
@@ -649,6 +666,15 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         if (truck_metadata_ready && !configured_learning_key.empty())
         {
             load_learning_for_truck(configured_learning_key);
+            load_truck_knowledge_catalog();
+            active_truck_card_index_ =
+                truck_knowledge_catalog_.upsert(configured_truck_descriptor);
+            last_catalog_observation_count_ =
+                adaptive_learner_.total_observations();
+            pending_catalog_observations_ = 0;
+            catalog_driving_seconds_remainder_ = 0.0;
+            last_catalog_wheel_radius_ = 0.0f;
+            save_truck_knowledge_catalog();
         }
         else
         {
@@ -659,6 +685,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             adaptive_learner_.reset();
             learning_truck_id_.clear();
             learning_file_path_.clear();
+            active_truck_card_index_ = TruckKnowledgeCatalog::invalid_index();
         }
         if (!truck_message.empty())
             log(truck_message.c_str());
@@ -676,6 +703,10 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 truck_brand_, truck_name_, truck_id_, effective_max_gear(), logger);
         }
         trip_tracker_.reset_job();
+        // Job changes do not reset truck learning; persist the catalogue at
+        // this boundary so a game crash cannot lose the previous delivery's
+        // accumulated calibration metadata.
+        save_truck_knowledge_catalog();
         if (!job_message.empty())
             log(job_message.c_str());
         minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
@@ -833,6 +864,7 @@ void Telemetry::on_frame_end()
     const float cruise = cruise_control_.load(std::memory_order_relaxed);
     const float fuel = fuel_.load(std::memory_order_relaxed);
     const int current_gear = gear_.load(std::memory_order_relaxed);
+    const bool gear_stable_for_learning = current_gear == previous_gear_;
     const float speed_abs = std::fabs(raw_speed);
 
     const float raw_delta = speed_abs - previous_speed_;
@@ -1124,6 +1156,52 @@ void Telemetry::on_frame_end()
         save_learning_for_current_truck();
     }
 
+    // Count only reliable, steady, in-gear driving toward the new-card
+    // calibration window. Pauses, neutral sailing, braking, shifts and stale
+    // telemetry have already been excluded by the guards above or below.
+    if (active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
+        speed_abs >= 5.0f && current_gear > 0 && gear_stable_for_learning &&
+        clutch <= 0.05f && brake <= 0.02f &&
+        !shifter_.is_shift_in_progress() && !coasting_.is_neutral_sailing())
+    {
+        const std::uint64_t observations =
+            adaptive_learner_.total_observations();
+        if (observations >= last_catalog_observation_count_)
+            pending_catalog_observations_ +=
+                observations - last_catalog_observation_count_;
+        last_catalog_observation_count_ = observations;
+        catalog_driving_seconds_remainder_ +=
+            static_cast<double>(elapsed_updates) / 60.0;
+        if (catalog_driving_seconds_remainder_ >= 1.0)
+        {
+            const auto whole_seconds = static_cast<std::uint64_t>(
+                catalog_driving_seconds_remainder_);
+            truck_knowledge_catalog_.record_valid_driving(
+                active_truck_card_index_,
+                static_cast<double>(whole_seconds),
+                pending_catalog_observations_);
+            pending_catalog_observations_ = 0;
+            catalog_driving_seconds_remainder_ -= whole_seconds;
+        }
+    }
+
+    if (active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
+        (last_catalog_save_time_.time_since_epoch().count() == 0 ||
+         now - last_catalog_save_time_ >= std::chrono::minutes(1)))
+    {
+        if (context.wheel_radius_calibrated &&
+            std::fabs(context.wheel_radius - last_catalog_wheel_radius_) >= 0.0005f)
+        {
+            truck_knowledge_catalog_.record_wheel_radius(
+                active_truck_card_index_, context.wheel_radius);
+            last_catalog_wheel_radius_ = context.wheel_radius;
+        }
+        truck_knowledge_catalog_.cards()[active_truck_card_index_]
+            .last_used_unix_seconds =
+                static_cast<std::uint64_t>(std::max<std::time_t>(0, std::time(nullptr)));
+        save_truck_knowledge_catalog();
+    }
+
     if (config_.telemetry_logging && ++telemetry_log_counter_ >= TELEMETRY_SNAPSHOT_LOG_INTERVAL)
     {
         telemetry_log_counter_ = 0;
@@ -1329,6 +1407,71 @@ void Telemetry::retry_pending_learning_saves(bool force)
             saved);
         log(message);
     }
+}
+
+void Telemetry::load_truck_knowledge_catalog()
+{
+    if (truck_knowledge_loaded_)
+        return;
+
+    truck_knowledge_file_path_ = truck_knowledge_path();
+    truck_knowledge_loaded_ = true;
+    if (truck_knowledge_file_path_.empty())
+    {
+        log("EcoDrive: could not determine a path for the truck knowledge catalogue.");
+        return;
+    }
+
+    if (const std::string* pending =
+            pending_learning_saves_.find(truck_knowledge_file_path_))
+    {
+        std::istringstream input(*pending);
+        if (truck_knowledge_catalog_.load_from_stream(input))
+        {
+            log("EcoDrive: restored deferred truck knowledge catalogue.");
+            return;
+        }
+    }
+
+    std::ifstream input(truck_knowledge_file_path_, std::ios::in | std::ios::binary);
+    if (!input.is_open())
+        return;
+    if (!truck_knowledge_catalog_.load_from_stream(input))
+    {
+        truck_knowledge_catalog_ = TruckKnowledgeCatalog{};
+        log("EcoDrive: truck knowledge catalogue is invalid; existing adaptive profiles remain untouched.");
+    }
+    else
+        log("EcoDrive: loaded persistent truck knowledge catalogue.");
+}
+
+void Telemetry::save_truck_knowledge_catalog()
+{
+    if (truck_knowledge_catalog_.cards().empty())
+        return;
+    if (truck_knowledge_file_path_.empty())
+        truck_knowledge_file_path_ = truck_knowledge_path();
+    if (truck_knowledge_file_path_.empty())
+        return;
+
+    std::ostringstream serialized;
+    if (!truck_knowledge_catalog_.save_to_stream(serialized))
+    {
+        log("EcoDrive: failed to serialize truck knowledge catalogue.");
+        return;
+    }
+
+    const std::string snapshot = serialized.str();
+    last_catalog_save_time_ = std::chrono::steady_clock::now();
+    if (!write_learning_snapshot_atomically(
+            truck_knowledge_file_path_, snapshot))
+    {
+        pending_learning_saves_.remember(
+            truck_knowledge_file_path_, snapshot);
+        log("EcoDrive: failed to save truck knowledge catalogue; queued snapshot for retry.");
+        return;
+    }
+    pending_learning_saves_.discard(truck_knowledge_file_path_);
 }
 
 void Telemetry::log(const char* message)
