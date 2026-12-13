@@ -707,16 +707,11 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                     prior_card.match == TruckKnowledgeMatch::exact &&
                     truck_knowledge_catalog_.training_complete(
                         prior_card.card_index);
-                // Profiles predating the catalogue are exact-key legacy
-                // profiles. A catalogue card that exists but has not passed
-                // warm-up must remain gated even if its partial learner file
-                // was saved before the game closed.
-                const bool legacy_exact_profile =
-                    prior_card.match != TruckKnowledgeMatch::exact &&
-                    adaptive_learner_.has_data();
                 adaptive_learner_.set_recommendations_enabled(
-                    adaptive_learner_.has_data() &&
-                    (saved_card_completed || legacy_exact_profile));
+                    should_enable_truck_recommendations(
+                        prior_card.match,
+                        adaptive_learner_.has_data(),
+                        saved_card_completed));
             }
             last_catalog_observation_count_ =
                 adaptive_learner_.total_observations();
