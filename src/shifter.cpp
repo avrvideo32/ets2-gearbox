@@ -325,7 +325,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             if (target > g)
             {
                 const unsigned burst = static_cast<unsigned>(target - g);
-                input.request_gear_up_burst(std::min<unsigned>(burst, 16u));
+                input.request_gear_up_burst(burst);
                 shift_in_progress_ = true;
                 requested_gear_ = target;
                 shift_purpose_ = ShiftPurpose::automatic;
