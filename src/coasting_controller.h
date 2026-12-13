@@ -162,7 +162,6 @@ public:
     int calculate_speed_matched_gear(
         float speed,
         int takeoff_gear,
-        int remembered,
         int effective_max_gear,
         const PowertrainContext& context = {}) const;
 
@@ -178,7 +177,6 @@ private:
     int restore_target_gear_ = 0;
 
     float remembered_cruise_speed_ = 0.0f;
-    float coasting_start_speed_ = 0.0f;
 
     float coast_wait_updates_ = 0.0f;
     float restore_wait_updates_ = 0.0f;
