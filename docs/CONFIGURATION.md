@@ -47,7 +47,9 @@ Multi-upshifts require valid gearbox and differential ratios so EcoDrive can cal
 
 In-gear coasting never sends the neutral input. It is suppressed during cruise control, driver throttle, braking, the post-shift grace period, and sufficiently steep uphill grades. Each downshift is sent separately and the next step waits until telemetry confirms the previous gear change. A candidate is rejected when its calculated (or conservative fallback-estimated) landing RPM would exceed the engine RPM limit minus a 200 RPM safety margin. If no safe lower gear is available, no coasting shift is attempted.
 
-The separate neutral-recovery helper remains for a neutral state entered outside the normal coasting strategy. Exact-ratio recovery selects a gear using the current road speed; otherwise it uses the existing speed-based estimate.
+The separate neutral-recovery helper remains for a neutral state entered outside the normal coasting strategy. While moving, exact-ratio recovery selects a gear near 1250 RPM (capped at 1700 RPM) and rejects any candidate above the truck's configured engine RPM limit minus a 150 RPM margin. When no ratio-backed gear is safe, recovery is deferred. At standstill or very low speed, the configured takeoff gear is used. Without exact ratios, the controller retains the coarse speed-based estimate.
+
+Recovery holds the clutch while selecting the safe gear and advances one gear at a time, waiting for each gear telemetry acknowledgement before sending the next shift. The clutch is released only after the target is confirmed; a timeout or external gear change aborts the sequence and releases the clutch.
 
 ## Hill climbing and load
 
