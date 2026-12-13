@@ -94,13 +94,15 @@ This checklist records issues found by comparing the latest log with the current
 
 ## Suggested work order
 
-1. P0 stop the restore path from engaging/releasing the drivetrain without confirmed clutch readback.
-2. P0 separate restore-step timeout handling from manual override and preserve a safe neutral-recovery state.
-3. P0 fix the cruise-sailing entry/exit threshold overlap and reject entries already beyond the overspeed boundary.
+1. **Merge PR #11 only after review, then run M11 in ETS2 on the New Actros.** Verify that the clutch readback reaches at least 0.95 before each restore pulse, that it stays held through the final gear acknowledgement, and that release happens only after a new post-acknowledgement sample.
+2. **During M11, investigate the neutral-to-first acknowledgement.** Record the semantic `dclutch` and `gearup` press/release events, effective-clutch readback, gear, speed and RPM. Check normal recovery, a controlled failed/late acknowledgement if reproducible safely, bounded retries, and manual takeover. Repeat on another transmission type.
+3. **Run M13 in ETS2.** Start cruise sailing only 1.5–2.0 m/s above the set speed, confirm a genuine neutral coast interval, then verify the saved-speed and overspeed exits and their logged reason. Confirm the selected gear is safe and cruise resumes only after confirmation.
 4. P1 preserve cargo-state data across truck configuration refreshes.
 5. P1 separate cruise torque demand from load-downshift decisions and remove the confirmed gear hunting.
 6. P1 reject high-RPM adaptive observations and prevent learning before neutral recovery is complete.
 7. P1 verify saved cruise target monitoring, explicit cancellation, and exact set-speed restoration.
 8. P2 verify fuel telemetry units and consumption reporting; handle unavailable retarder telemetry.
 9. P2 handle incomplete truck callbacks and reduce repetitive recovery diagnostics.
-10. P3 complete in-game validation and release notes.
+10. P3 complete remaining manual validation and release notes.
+
+PR #11 has passing automated Debug/Release CI, but its three P0 code fixes remain unchecked until the in-game scenarios above are recorded.
