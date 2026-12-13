@@ -56,39 +56,21 @@ The grade estimate is currently filtered from the Z component of `truck.local.ac
 
 - Channel values such as RPM, speed, throttle, brake, clutch, gear, cruise and fuel are atomic.
 - `PowertrainContext` and truck/job configuration are protected by `state_mutex_` when being updated or copied.
-- Input requests use atomics for command, burst, frame-gate, and shared cruise-resume attempt state. Release bookkeeping and retry timers are owned by the SCS input callback.
+- Input requests use atomics for commands, bursts, frame gates and cruise-resume attempt state. Input event and cancellation paths are serialized; logger access is separately synchronized. Cruise-resume retry delays use a monotonic clock, while gear-burst pulses remain frame-gated.
 - Control timers retain their `_updates` config names for backwards compatibility, but thresholds are scaled as 60 Hz-equivalent units using monotonic elapsed frame time. Long frame pauses are capped at 250 ms per update so timers do not all expire immediately when the game resumes.
 - RPM, speed, throttle, driver throttle, brake and gear use the SCS `each_frame` channel flag. The runtime pauses automatic control and cancels queued commands if any required channel has not refreshed for two seconds.
-- Adaptive learning advances once per telemetry sample in `Shifter::on_speed_sample`.
+- Adaptive learning advances by elapsed time and is saved periodically, when the detected truck/transmission changes, and during shutdown.
 - Burst progress between the starting and requested gear is treated as part of the active shift, not a manual override.
 - Shift confirmation is ticked every telemetry frame so commands ignored by the game eventually time out. The timeout is longer than the maximum supported gear burst.
 
-## Current review findings
+## Current validation priorities
 
-The following are implementation findings, not claims about intended behavior.
+The component suite covers calculations and state transitions, but some behavior can only be confirmed inside ETS2/ATS.
 
-### High-priority correctness work
-
-1. **Validate multi-gear pacing in-game.** The implementation now paces pulses by the SDK's first-in-frame flag and recognizes intermediate gear changes. Confirm behavior in ETS2/ATS with different frame rates, transmissions, and gear counts.
-2. **Validate downshift landing RPM.** Exact ratio data is used when available; the no-ratio fallback is deliberately limited to one gear. Check representative trucks and engine RPM limits before tuning defaults.
-3. **Confirm brake/retarder signal semantics.** Brake, retarder and motor-brake telemetry may vary across game versions and vehicle configurations. Verify that each signal reflects the expected driver control in-game.
-
-### Other issues and cleanup
-
-- `TripTracker` reports cumulative plugin-session metrics. It is not reset at job boundaries or after each periodic report, so the name "trip" can be misleading.
-- `on_speed_sample` in `CoastingController` is currently a no-op; `low_speed_updates_` is not used.
-- Some shifter constants and state fields are not currently connected to an active decision path. Remove dead state or complete the intended feature so it is easier to reason about the gearbox.
-- The configuration parser intentionally preserves defaults when a value is malformed and ignores unknown keys. It now has stream-based tests for parsing, precedence, malformed values, and clamping; line-numbered diagnostics remain a possible improvement.
-- File logging is opened during telemetry initialization. Re-enabling logging after starting with both logging modes disabled does not currently reopen the file.
-- The input layer still writes cruise-resume diagnostics with `std::printf`; route diagnostics through the SCS logger or a controlled debug logger.
-- Component tests cannot validate actual SCS telemetry delivery or ETS2/ATS transmission behavior; keep a repeatable in-game test checklist alongside the automated suite.
-
-## Suggested development order
-
-1. Validate telemetry freshness handling and the shift timers in-game at different frame rates.
-2. Validate per-job reset events and session totals across consecutive deliveries.
-3. Confirm saved learning is reloaded for the same truck/transmission and kept separate for another gearbox.
-4. Continue checking grade estimation and safe landing-RPM calculations across representative trucks and transmissions.
+1. Validate telemetry freshness handling and the new timer scaling at different frame rates.
+2. Confirm job statistics reset on a new delivery while session totals continue to accumulate.
+3. Confirm saved learning is reloaded for the same truck/transmission and stays separate when transmission ratios change.
+4. Continue checking grade estimation, safe landing-RPM calculations, brake signals and retarder signals across representative trucks and transmissions.
 
 ## Build and CI
 
