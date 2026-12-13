@@ -1785,6 +1785,68 @@ TEST_CASE(input_device_stops_cruise_resume_retries_when_cruise_is_confirmed)
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
+TEST_CASE(input_device_cruise_resume_retries_stop_when_active_telemetry_arrives)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::cruise_resume));
+
+    // The first callback starts the delayed retry sequence.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK_EQ(event.value_bool.value, 1);
+
+    // Cruise becomes active while the current press is still held. The
+    // notification cancels future retries but must not suppress the release.
+    input.notify_cruise_active();
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Normal gear commands are unblocked once cruise activation is confirmed.
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+}
+
+TEST_CASE(input_device_cruise_activation_cancels_a_queued_unsent_resume)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::cruise_resume));
+    input.notify_cruise_active();
+
+    // The pending resume is discarded before it can start a retry sequence.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK(input.request_command(InputDevice::Command::gear_down));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+}
+
 TEST_CASE(input_device_cruise_resume_blocks_normal_gear_commands)
 {
     InputDevice input;
