@@ -135,6 +135,13 @@ public:
 
         if (relative_difference(known.rpm_limit, current.rpm_limit) > 0.05f)
             return TruckKnowledgeMatch::none;
+        if (!exact &&
+            (known.forward_ratios.size() !=
+                 static_cast<std::size_t>(known.forward_gears) ||
+             std::any_of(known.forward_ratios.begin(),
+                         known.forward_ratios.end(),
+                         [](float ratio) { return ratio == 0.0f; })))
+            return TruckKnowledgeMatch::none;
         return exact ? TruckKnowledgeMatch::exact : TruckKnowledgeMatch::similar;
     }
 
