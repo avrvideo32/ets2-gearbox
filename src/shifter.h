@@ -129,7 +129,6 @@ public:
     void reset();
 
 private:
-    static constexpr std::size_t GEAR_COUNT = 33;
 
     bool shift_in_progress_ = false;
     bool burst_shift_active_ = false;
@@ -140,24 +139,16 @@ private:
 
     std::chrono::steady_clock::time_point last_automatic_shift_time_{};
 
-    int multi_upshift_target_gear_ = 0;
-    float multi_upshift_wait_updates_ = 0.0f;
 
-    int multi_downshift_target_gear_ = 0;
-    float multi_downshift_wait_updates_ = 0.0f;
 
     float load_downshift_cooldown_updates_ = 0.0f;
     float retarder_downshift_cooldown_updates_ = 0.0f;
     float load_downshift_upshift_block_updates_ = 0.0f;
-    float load_downshift_start_speed_ = 0.0f;
 
-    std::array<float, GEAR_COUNT> gear_upshift_block_updates_{};
 
     float brake_active_updates_ = 0.0f;
-    bool brake_downshift_triggered_ = false;
 
     // FIX: store actual brake value for correct logging.
-    float last_brake_value_ = 0.0f;
 
     float load_downshift_stable_updates_ = 0.0f;
     float hillclimb_downshift_stable_updates_ = 0.0f;
@@ -172,8 +163,6 @@ private:
 
     float cruise_shift_start_speed_ = 0.0f;
     int cruise_shift_from_gear_ = 0;
-    float cruise_shift_throttle_ = 0.0f;
-    float cruise_shift_speed_delta_ = 0.0f;
 
     float post_shift_drive_grace_updates_ = 0.0f;
 };
