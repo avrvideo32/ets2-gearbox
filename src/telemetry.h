@@ -5,6 +5,7 @@
 #include "trip_tracker.h"
 #include "adaptive_learner.h"
 #include "learning_storage.h"
+#include "truck_knowledge.h"
 #include "coasting_controller.h"
 #include "shifter.h"
 #include <chrono>
@@ -109,6 +110,8 @@ private:
     void load_learning_for_truck(const std::string& truck_id);
     void save_learning_for_current_truck();
     void retry_pending_learning_saves(bool force = false);
+    void load_truck_knowledge_catalog();
+    void save_truck_knowledge_catalog();
 
     InputDevice& input_device_;
     std::string config_path_;
@@ -153,6 +156,15 @@ private:
     std::string learning_truck_id_;
     std::string learning_file_path_;
     PendingLearningSaves pending_learning_saves_;
+    TruckKnowledgeCatalog truck_knowledge_catalog_;
+    std::string truck_knowledge_file_path_;
+    std::size_t active_truck_card_index_ = TruckKnowledgeCatalog::invalid_index();
+    bool truck_knowledge_loaded_ = false;
+    std::uint64_t last_catalog_observation_count_ = 0;
+    std::uint64_t pending_catalog_observations_ = 0;
+    double catalog_driving_seconds_remainder_ = 0.0;
+    float last_catalog_wheel_radius_ = 0.0f;
+    std::chrono::steady_clock::time_point last_catalog_save_time_{};
 
     std::atomic<float> rpm_{0.0f};
     std::atomic<float> speed_{0.0f};
