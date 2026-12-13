@@ -927,6 +927,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK(config.cruise_economy_enabled);
     CHECK(config.adaptive_learning_enabled);
     CHECK(config.brake_downshift_enabled);
+    CHECK(!config.grade_detection_enabled);
     CHECK(config.retarder_downshift_enabled);
     CHECK(config.speed_limit_awareness_enabled);
     CHECK(!config.telemetry_logging);
@@ -1555,6 +1556,7 @@ TEST_CASE(coasting_is_blocked_by_driver_intent_braking_grace_slope_and_low_speed
     CHECK(!coasting.should_start_coasting(
         false, 0, false, 0.0f, 6, 4.0f, config));
 
+    config.grade_detection_enabled = true;
     PowertrainContext uphill;
     uphill.grade_percent = 3.0f;
     CHECK(!coasting.should_start_coasting(
@@ -1563,6 +1565,55 @@ TEST_CASE(coasting_is_blocked_by_driver_intent_braking_grace_slope_and_low_speed
     config.in_gear_coasting_enabled = false;
     CHECK(!coasting.should_start_coasting(
         false, 0, false, 0.0f, 6, 10.0f, config));
+}
+
+
+TEST_CASE(coasting_ignores_unvalidated_grade_estimate_by_default)
+{
+    Config config;
+    config.coast_zero_throttle_delay_updates = 1;
+    CHECK(!config.grade_detection_enabled);
+
+    CoastingController coasting;
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config);
+    PowertrainContext apparently_steep_uphill;
+    apparently_steep_uphill.grade_percent = 20.0f;
+
+    // Until the acceleration channel has been compared with road pitch in
+    // game, an unvalidated estimate must not block normal in-gear coasting.
+    CHECK(coasting.should_start_coasting(
+        false, 0, false, 0.0f, 6, 10.0f,
+        config, apparently_steep_uphill));
+}
+
+TEST_CASE(shifter_grade_bias_is_opt_in_until_the_estimator_is_validated)
+{
+    auto should_upshift = [](bool grade_enabled)
+    {
+        Config config;
+        config.grade_detection_enabled = grade_enabled;
+        config.load_adaptive_shifting_enabled = false;
+
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        const PowertrainContext powertrain = standard_powertrain();
+        PowertrainContext context = powertrain;
+        context.grade_percent = 5.0f;
+
+        // 1230 RPM clears the ordinary 1200 RPM threshold but not the
+        // uphill-biased threshold. With grade detection disabled, the same
+        // telemetry must produce the same decision as flat-road grade=0.
+        shifter.update_automatic_shifter(
+            input, 5, 1230.0f, 15.0f, 0.0f, 0.25f, 0.0f,
+            false, 0.0f, true, 1, false, 6,
+            config, coasting, learner, quiet_log, context);
+        return shifter.is_shift_in_progress();
+    };
+
+    CHECK(should_upshift(false));
+    CHECK(!should_upshift(true));
 }
 
 TEST_CASE(coasting_refuses_non_finite_speed)
