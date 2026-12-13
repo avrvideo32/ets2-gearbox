@@ -471,8 +471,56 @@ void Telemetry::on_frame_end()
     if (last_frame_time_.time_since_epoch().count() > 0)
         dt = std::chrono::duration<float>(now - last_frame_time_).count();
     last_frame_time_ = now;
+    // Legacy tuning thresholds are expressed in 60 Hz update-equivalents.
+    // Scale them using actual frame time so behavior remains stable at other
+    // frame rates; cap long pauses to avoid timers expiring on resume.
+    const float elapsed_updates =
+        std::clamp(dt, 0.0f, MAX_ELAPSED_TIMER_SECONDS) * 60.0f;
 
-    config_.check_and_reload_if_modified(log_);
+    if (config_.check_and_reload_if_modified(log_))
+    {
+        if (!config_.telemetry_logging && !config_.shift_logging)
+            close_file_log();
+        else
+            open_file_log();
+    }
+
+    const std::int64_t now_ns = monotonic_time_ns();
+    const auto fresh = [now_ns](const std::atomic<std::int64_t>& updated)
+    {
+        const std::int64_t stamp = updated.load(std::memory_order_relaxed);
+        return stamp > 0 && now_ns >= stamp &&
+               now_ns - stamp <= REQUIRED_TELEMETRY_STALE_NS;
+    };
+
+    const bool telemetry_ready =
+        fresh(last_rpm_update_ns_) &&
+        fresh(last_speed_update_ns_) &&
+        fresh(last_throttle_update_ns_) &&
+        fresh(last_input_throttle_update_ns_) &&
+        fresh(last_brake_update_ns_) &&
+        fresh(last_gear_update_ns_);
+
+    if (!telemetry_ready)
+    {
+        if (!telemetry_stale_warning_active_)
+        {
+            log("EcoDrive: required telemetry is missing or stale; automatic control paused.");
+            telemetry_stale_warning_active_ = true;
+        }
+
+        input_device_.cancel_burst();
+        input_device_.set_clutch_hold(false);
+        shifter_.reset();
+        coasting_.reset();
+        adaptive_learner_.cancel_observation();
+        return;
+    }
+    if (telemetry_stale_warning_active_)
+    {
+        log("EcoDrive: telemetry is current again; automatic control resumed.");
+        telemetry_stale_warning_active_ = false;
+    }
 
     const float rpm = rpm_.load(std::memory_order_relaxed);
     const float raw_speed = speed_.load(std::memory_order_relaxed);
@@ -486,7 +534,10 @@ void Telemetry::on_frame_end()
     const float speed_abs = std::fabs(raw_speed);
 
     const float raw_delta = speed_abs - previous_speed_;
-    speed_delta_ = std::clamp(raw_delta, -MAX_SPEED_DELTA_PER_FRAME, MAX_SPEED_DELTA_PER_FRAME);
+    speed_delta_ = elapsed_updates > 0.001f
+        ? std::clamp(raw_delta / elapsed_updates,
+                     -MAX_SPEED_DELTA_PER_FRAME, MAX_SPEED_DELTA_PER_FRAME)
+        : 0.0f;
     previous_speed_ = speed_abs;
 
     const bool engine_was_running = engine_running_;
@@ -496,13 +547,13 @@ void Telemetry::on_frame_end()
 
     if (driver_throttle >= THROTTLE_ACTIVE_THRESHOLD)
     {
-        ++throttle_active_updates_;
+        throttle_active_updates_ += elapsed_updates;
         throttle_inactive_updates_ = 0;
         if (throttle_active_updates_ >= THROTTLE_DEBOUNCE_UPDATES) throttle_active_ = true;
     }
     else if (driver_throttle <= THROTTLE_RELEASE_THRESHOLD)
     {
-        ++throttle_inactive_updates_;
+        throttle_inactive_updates_ += elapsed_updates;
         throttle_active_updates_ = 0;
         if (throttle_inactive_updates_ >= THROTTLE_DEBOUNCE_DOWN_UPDATES) throttle_active_ = false;
     }
@@ -538,21 +589,24 @@ void Telemetry::on_frame_end()
         context = powertrain_context_;
     }
 
-    shifter_.on_rpm_tick();
+    shifter_.on_rpm_tick(elapsed_updates);
     if (cruise != previous_cruise_)
     {
         shifter_.on_cruise_changed(previous_cruise_, cruise, config_, logger);
         previous_cruise_ = cruise;
     }
 
-    shifter_.on_brake_sample(brake, config_);
-    shifter_.on_speed_sample(speed_abs, speed_delta_, sim_throttle, cruise, current_gear, rpm, config_, adaptive_learner_, logger);
+    shifter_.on_brake_sample(brake, config_, elapsed_updates);
+    shifter_.on_speed_sample(
+        speed_abs, speed_delta_, sim_throttle, cruise, current_gear, rpm,
+        config_, adaptive_learner_, logger, elapsed_updates);
     context.calibrate_wheel_radius(current_gear, speed_abs, rpm);
     trip_tracker_.on_rpm_sample(rpm, speed_abs, current_gear, dt);
     trip_tracker_.on_fuel_sample(fuel);
 
-    coasting_.on_speed_sample(speed_abs);
-    coasting_.on_throttle_sample(sim_throttle, driver_throttle, current_gear, shifter_.is_shift_in_progress(), config_);
+    coasting_.on_throttle_sample(
+        sim_throttle, driver_throttle, current_gear,
+        shifter_.is_shift_in_progress(), config_, elapsed_updates);
 
     if (coasting_.should_start_coasting(manual_driver_wants_drive(), shifter_.post_shift_drive_grace_updates(), shifter_.is_brake_active(), sim_throttle, current_gear, speed_abs, config_, context))
     {
@@ -569,13 +623,13 @@ void Telemetry::on_frame_end()
         coasting_,
         adaptive_learner_,
         trip_tracker_,
-        logger);
+        logger, elapsed_updates);
     previous_gear_ = current_gear;
 
     bool shift_prog = shifter_.is_shift_in_progress();
     int req_gear = shifter_.requested_gear();
     ShiftPurpose purpose = shifter_.shift_purpose();
-    unsigned wait_updates = shifter_.shift_wait_updates();
+    float wait_updates = shifter_.shift_wait_updates();
 
     if (coasting_.is_neutral_in_progress())
     {
@@ -596,7 +650,10 @@ void Telemetry::on_frame_end()
             coasting_.start_restore_if_needed(input_device_, current_gear, speed_abs, driver_throttle, cruise_active(), true, shift_prog, minimum_gear_, max_gear, config_, logger, context, false);
         }
 
-        coasting_.update_restore_logic(input_device_, current_gear, driver_wants_drive(), max_gear, config_, logger, shift_prog, req_gear, purpose, wait_updates);
+        coasting_.update_restore_logic(
+            input_device_, current_gear, driver_wants_drive(), max_gear,
+            config_, logger, shift_prog, req_gear, purpose, wait_updates,
+            elapsed_updates);
         shifter_.set_shift_in_progress(shift_prog);
         shifter_.set_requested_gear(req_gear);
         shifter_.set_shift_purpose(purpose);
