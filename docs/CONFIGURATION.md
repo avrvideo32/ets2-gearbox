@@ -20,7 +20,7 @@ A valid `logging_level` takes precedence over `telemetry_logging` and `shift_log
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
 | `upshift_rpm` | 1200 | 800–2500 RPM | Base threshold for normal upshifts. The runtime applies grade/load bias and then clamps the effective normal upshift threshold to 950–1550 RPM. |
-| `downshift_rpm` | 900 | 500–2000 RPM | Reserved in the current implementation. The shifter does not currently use this value for a general RPM-based downshift map. |
+| `downshift_rpm` | 900 | 500–2000 RPM | General low-RPM downshift threshold. The truck must be under sustained power demand with stable or falling speed. This value also contributes to the target RPM for brake and retarder downshifts. |
 | `min_upshift_throttle` | 0.10 | 0.01–1.00 | Minimum effective throttle for a normal automatic upshift. |
 | `automatic_shift_cooldown_ms` | 250 | 50–5000 ms | Minimum time between normal automatic upshifts. |
 | `max_forward_gear` | 16 | 1–32 | User-configured upper gear limit, further limited by the forward-gear count reported by the truck configuration. |
@@ -30,10 +30,10 @@ A valid `logging_level` takes precedence over `telemetry_logging` and `shift_log
 
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
-| `multi_upshift_enabled` | `true` | Boolean | Not currently read by the active shifting decision path. |
-| `multi_upshift_max_gear` | 5 | 1–32 | Not currently read by the active shifting decision path. |
+| `multi_upshift_enabled` | `true` | Boolean | Enables multi-gear upshifts during strong acceleration. |
+| `multi_upshift_max_gear` | 5 | 1–32 | Highest gear that may be selected as the destination of a multi-gear upshift. Set to `1` to effectively disable multi-gear upshifts. |
 
-The input layer supports gear-up bursts for recovery sequences, but these two settings do not currently enable or tune normal multi-upshifting.
+Multi-upshifts require valid gearbox and differential ratios so EcoDrive can calculate the landing RPM. They are considered only at 75% throttle or higher while speed is increasing. The destination is limited by both the truck's detected forward-gear count and `multi_upshift_max_gear`. Without usable ratio data, EcoDrive falls back to one-gear-at-a-time shifting. Each input pulse is paced across a separate game frame; intermediate gear changes are tracked until the requested destination is reached.
 
 ## Neutral coasting and restoration
 
@@ -74,13 +74,13 @@ The learner groups observations by source/target gear, throttle band, and speed 
 
 | Key | Default | Clamped range | Current behavior |
 | --- | --- | --- | --- |
-| `brake_downshift_enabled` | `true` | Boolean | Not currently used to trigger or suppress a brake-based downshift. |
-| `brake_downshift_threshold` | 0.15 | 0.05–1.00 | Active brake-input threshold for the brake debounce state. Brake activity currently suppresses coasting and automatic shifts; it does not itself request a downshift. |
+| `brake_downshift_enabled` | `true` | Boolean | Enables automatic downshifts while the driver is braking, above the minimum speed threshold. |
+| `brake_downshift_threshold` | 0.15 | 0.05–1.00 | Normalized brake-input threshold. Braking must remain active for several telemetry updates, and throttle must be nearly released, before a downshift is requested. |
 | `grade_detection_enabled` | `true` | Boolean | Enables the filtered grade estimate and its shift-threshold bias. The current estimate is derived from the Z component of the local linear-acceleration telemetry channel and should be validated against varied road/truck conditions. |
-| `retarder_downshift_enabled` | `true` | Boolean | Not currently used by the shifting logic. |
-| `speed_limit_awareness_enabled` | `true` | Boolean | The flag is not currently checked. A speed-limit hold condition is applied when a positive speed-limit telemetry value is available, regardless of this setting. |
+| `retarder_downshift_enabled` | `true` | Boolean | Enables downshifts when either the retarder or motor brake is active, subject to speed and safe landing-RPM checks. |
+| `speed_limit_awareness_enabled` | `true` | Boolean | Enables the speed-limit hold that suppresses upshifts near the detected navigation speed limit. When disabled, the gearbox ignores that hold condition. |
 
-The plugin currently records motor-brake state, retarder level, navigation speed limit, and average fuel-consumption telemetry in its powertrain context. Motor-brake and retarder state, and average fuel consumption, do not yet influence gear selection.
+Brake and retarder downshifts use exact gearbox ratios when available to choose a lower gear that reaches a useful RPM without exceeding the engine's configured RPM limit. If ratios are unavailable, EcoDrive uses a conservative one-gear estimate. Both strategies use cooldowns to avoid repeated rapid shifting. Retarder downshifts require the throttle to be nearly released.
 
 ## Configuration notes
 
@@ -88,4 +88,3 @@ The plugin currently records motor-brake state, retarder level, navigation speed
 - RPM values are revolutions per minute; throttle and brake values are normalized from 0 to 1.
 - Speeds used internally are metres per second; cargo mass is kilograms; grade is a percentage.
 - Update-count settings are tied to callback/update frequency and are not guaranteed to represent the same number of seconds at different frame rates.
-- A setting marked as not currently used is parsed and may appear in the generated config, but changing it will not currently change the corresponding behavior.
