@@ -96,6 +96,8 @@ std::vector<std::string> legacy_learning_paths_for_id(const std::string& id)
         id, current_module_path(), executable_module_path());
 }
 
+} // namespace
+
 Telemetry::Telemetry(InputDevice& input_device)
     : input_device_(input_device)
 {
