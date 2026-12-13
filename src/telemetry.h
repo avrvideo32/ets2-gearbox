@@ -58,6 +58,11 @@ public:
         return powertrain_context_.has_job;
     }
 
+    bool truck_configuration_incomplete() const noexcept
+    {
+        return truck_configuration_incomplete_.load(std::memory_order_acquire);
+    }
+
 private:
     static SCSAPI_VOID telemetry_channel_callback(
         const scs_string_t name,
@@ -124,6 +129,8 @@ private:
     unsigned file_log_flush_counter_ = 0;
 
     std::atomic<bool> initialized_{false};
+    // An explicit partial SCS callback pauses control until truck metadata is usable.
+    std::atomic<bool> truck_configuration_incomplete_{false};
 
     mutable std::mutex state_mutex_;
 
