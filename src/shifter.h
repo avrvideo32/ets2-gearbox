@@ -2,7 +2,6 @@
 #include "shift_types.h"
 #include "config.h"
 #include "input_device.h"
-#include <array>
 #include <chrono>
 #include <functional>
 
