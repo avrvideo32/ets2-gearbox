@@ -48,7 +48,7 @@ namespace ecodrive
         device_.input_count = INPUT_COUNT;
         device_.inputs = inputs_;
         device_.callback_context = this;
-        device_.input_active_callback = nullptr;
+        device_.input_active_callback = input_active_callback;
         device_.input_event_callback = input_event_callback;
 
         g_device = this;
@@ -162,6 +162,42 @@ namespace ecodrive
             logger(message);
     }
 
+    void InputDevice::on_active(scs_u8_t active)
+    {
+        log_message(active
+            ? "EcoDrive: SCS semantic input device ACTIVE; input events will be polled."
+            : "EcoDrive: SCS semantic input device INACTIVE; input events are not being polled.");
+    }
+
+    SCSAPI_VOID InputDevice::input_active_callback(
+        const scs_u8_t active,
+        const scs_context_t context)
+    {
+        auto* device = static_cast<InputDevice*>(context);
+        if (device)
+            device->on_active(active);
+    }
+
+    void InputDevice::log_input_event(unsigned input_index, bool pressed) const
+    {
+        const char* name = nullptr;
+        switch (input_index)
+        {
+        case INPUT_GEAR_UP: name = "gearup"; break;
+        case INPUT_GEAR_DOWN: name = "geardown"; break;
+        case INPUT_NEUTRAL: name = "gear0"; break;
+        case INPUT_CLUTCH: name = "dclutch"; break;
+        default: return;
+        }
+
+        char message[112];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: INPUT %s -> %s",
+            name, pressed ? "PRESS" : "RELEASE");
+        log_message(message);
+    }
+
     void InputDevice::set_clutch_hold(bool hold)
     {
         clutch_hold_.store(hold, std::memory_order_release);
@@ -186,6 +222,7 @@ namespace ecodrive
             event_info->input_index = static_cast<scs_u32_t>(release_input_index_);
             event_info->value_bool.value = 0;
             release_pending_ = false;
+            log_input_event(release_input_index_, false);
 
             if ((release_input_index_ == INPUT_GEAR_UP &&
                  gear_up_burst_count_.load(std::memory_order_relaxed) > 0) ||
@@ -218,6 +255,7 @@ namespace ecodrive
             clutch_applied_ = desired_clutch;
             event_info->input_index = static_cast<scs_u32_t>(INPUT_CLUTCH);
             event_info->value_bool.value = desired_clutch ? 1 : 0;
+            log_input_event(INPUT_CLUTCH, desired_clutch);
             return SCS_RESULT_ok;
         }
 
@@ -232,6 +270,7 @@ namespace ecodrive
             event_info->value_bool.value = 1;
             release_input_index_ = INPUT_GEAR_UP;
             release_pending_ = true;
+            log_input_event(INPUT_GEAR_UP, true);
             return SCS_RESULT_ok;
         }
 
@@ -243,6 +282,7 @@ namespace ecodrive
             event_info->value_bool.value = 1;
             release_input_index_ = INPUT_GEAR_DOWN;
             release_pending_ = true;
+            log_input_event(INPUT_GEAR_DOWN, true);
             return SCS_RESULT_ok;
         }
 
@@ -336,6 +376,7 @@ namespace ecodrive
         event_info->value_bool.value = 1;
         release_input_index_ = input_index;
         release_pending_ = true;
+        log_input_event(input_index, true);
         return SCS_RESULT_ok;
     }
 
