@@ -50,6 +50,7 @@ struct TruckKnowledgeCard
     std::uint64_t wheel_radius_samples = 0;
     std::uint64_t valid_driving_seconds = 0;
     std::uint64_t accepted_observations = 0;
+    bool warmup_complete = false;
     std::uint64_t last_used_unix_seconds = 0;
     std::array<TruckJobKnowledge, 6> load_history{};
 };
@@ -273,8 +274,9 @@ public:
         if (index >= cards_.size())
             return false;
         const TruckKnowledgeCard& card = cards_[index];
-        return card.valid_driving_seconds >= NEW_TRUCK_TRAINING_SECONDS &&
-               card.accepted_observations >= NEW_TRUCK_MIN_OBSERVATIONS;
+        return card.warmup_complete ||
+               (card.valid_driving_seconds >= NEW_TRUCK_TRAINING_SECONDS &&
+                card.accepted_observations >= NEW_TRUCK_MIN_OBSERVATIONS);
     }
 
     static std::size_t load_band(float cargo_mass_kg)
@@ -347,6 +349,7 @@ public:
                    << card.wheel_radius_samples << ' '
                    << card.valid_driving_seconds << ' '
                    << card.accepted_observations << ' '
+                   << (card.warmup_complete ? 1 : 0) << ' '
                    << card.last_used_unix_seconds << ' '
                    << d.forward_ratios.size();
             for (float ratio : d.forward_ratios)
@@ -389,12 +392,15 @@ public:
                 auto& d = card.descriptor;
                 std::string trailing;
                 std::size_t ratio_count = 0;
+                int warmup_complete = 0;
                 if (!(row >> std::quoted(d.identity) >> std::quoted(d.brand) >>
                       std::quoted(d.name) >> d.forward_gears >>
                       d.differential_ratio >> d.rpm_limit >>
                       card.calibrated_wheel_radius >> card.wheel_radius_samples >>
                       card.valid_driving_seconds >> card.accepted_observations >>
-                      card.last_used_unix_seconds >> ratio_count) ||
+                      warmup_complete >> card.last_used_unix_seconds >>
+                      ratio_count) || warmup_complete < 0 ||
+                    warmup_complete > 1 ||
                     ratio_count > 32 || ratio_count >
                         static_cast<std::size_t>(std::max(0, d.forward_gears)) ||
                     d.identity.empty() ||
@@ -412,6 +418,7 @@ public:
                     (card.wheel_radius_samples == 0 &&
                      card.calibrated_wheel_radius != 0.0f))
                     return false;
+                card.warmup_complete = warmup_complete != 0;
                 for (std::size_t i = 0; i < ratio_count; ++i)
                 {
                     float ratio = 0.0f;
