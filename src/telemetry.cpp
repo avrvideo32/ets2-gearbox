@@ -356,9 +356,18 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             truck_id_.clear();
             powertrain_context_.forward_ratios.clear();
             powertrain_context_.differential_ratio = 0.0f;
-            powertrain_context_.rpm_limit = 0.0f;
+            powertrain_context_.wheel_radius = 0.51f;
+            powertrain_context_.wheel_radius_calibrated = false;
+            powertrain_context_.rpm_limit = 2300.0f;
+            powertrain_context_.grade_percent = 0.0f;
+            powertrain_context_.cargo_mass_kg = 0.0f;
+            powertrain_context_.has_job = false;
+            powertrain_context_.motor_brake_active = false;
+            powertrain_context_.retarder_level = 0;
+            powertrain_context_.speed_limit_mps = 0.0f;
+            powertrain_context_.avg_fuel_consumption = 0.0f;
             detected_forward_gears_ = 0;
-            detected_rpm_limit_ = 0.0f;
+            detected_rpm_limit_ = 2300.0f;
 
             for (const scs_named_value_t* current = config->attributes;
                  current->name != nullptr; ++current)
