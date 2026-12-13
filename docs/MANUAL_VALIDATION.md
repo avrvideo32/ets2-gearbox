@@ -59,7 +59,7 @@ Run these checks with `grade_detection_enabled=false`. The logged estimate can b
 | M15 | Repeat a representative shift, cruise-sailing cycle and telemetry-loss recovery at 30, 60 and higher frame rates where available. | Update-based timeouts and holdoffs remain consistent; no extra shifts or retries appear at higher callback rates. | |
 | M16 | Change selected settings in `ecodrive.cfg` while the game is running; include `takeoff_gear`, `load_adaptive_shifting_enabled`, and one threshold. Then omit those keys in a later save. | A stable file update is applied without restarting. Safe-to-refresh derived state follows the new settings; settings omitted from the new file return to defaults. | |
 
-## Trip and persistence checks
+| M17 | Start cruise sailing, then deliberately cancel cruise while neutral before automatic gear restoration; repeat on a route/game build where cruise is cleared immediately on neutral entry. | If telemetry first reports cruise active and then inactive, the plugin restores a safe gear without re-enabling cruise and ordinary gear commands remain available. Record whether the game clears cruise immediately on neutral; with only the SDK set-speed channel (zero when inactive), that case may be indistinguishable from an immediate player cancellation. | |\n\n## Trip and persistence checks
 
 | ID | Drive scenario | Expected behaviour | Actual result / notes |
 |---|---|---|---|
