@@ -667,8 +667,26 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         {
             load_learning_for_truck(configured_learning_key);
             load_truck_knowledge_catalog();
+            const TruckKnowledgeSelection prior_card =
+                truck_knowledge_catalog_.find(configured_truck_descriptor);
             active_truck_card_index_ =
                 truck_knowledge_catalog_.upsert(configured_truck_descriptor);
+            if (prior_card.match == TruckKnowledgeMatch::exact &&
+                active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index())
+            {
+                const TruckKnowledgeCard& card =
+                    truck_knowledge_catalog_.cards()[active_truck_card_index_];
+                if (card.wheel_radius_samples > 0)
+                {
+                    std::lock_guard<std::mutex> lock(state_mutex_);
+                    powertrain_context_.wheel_radius =
+                        card.calibrated_wheel_radius;
+                    powertrain_context_.wheel_radius_calibrated = true;
+                    last_catalog_wheel_radius_ =
+                        card.calibrated_wheel_radius;
+                    log("EcoDrive: restored calibrated wheel radius from the exact truck card.");
+                }
+            }
             // Existing exact adaptive files remain immediately useful. A new
             // profile records observations during its warm-up, but its learned
             // recommendations stay disabled until time and sample thresholds
@@ -1168,6 +1186,7 @@ void Telemetry::on_frame_end()
     if (active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
         speed_abs >= 5.0f && current_gear > 0 && gear_stable_for_learning &&
         clutch <= 0.05f && brake <= 0.02f &&
+        !context.motor_brake_active && context.retarder_level == 0 &&
         !shifter_.is_shift_in_progress() && !coasting_.is_cruise_sailing())
     {
         const std::uint64_t observations =
