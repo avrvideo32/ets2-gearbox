@@ -158,6 +158,8 @@ private:
     float hillclimb_reference_speed_ = 0.0f;
 
     float cruise_economy_cooldown_updates_ = 0.0f;
+    float post_neutral_hold_log_updates_ = 0.0f;
+    bool post_neutral_hold_logged_ = false;
     int cruise_blocked_upshift_gear_ = 0;
     float cruise_blocked_target_speed_ = 0.0f;
     float cruise_block_updates_ = 0.0f;
