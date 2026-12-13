@@ -527,6 +527,34 @@ void Telemetry::on_frame_end()
             open_file_log();
     }
 
+    if (input_device_.is_inactive())
+    {
+        if (!input_inactive_warning_active_)
+        {
+            log("EcoDrive: semantic input device inactive; automatic control paused.");
+            input_inactive_warning_active_ = true;
+        }
+
+        input_device_.cancel_pending_commands();
+        shifter_.reset();
+        coasting_.reset();
+        adaptive_learner_.cancel_observation();
+        previous_speed_ = std::fabs(speed_.load(std::memory_order_relaxed));
+        previous_gear_ = gear_.load(std::memory_order_relaxed);
+        previous_cruise_ = cruise_control_.load(std::memory_order_relaxed);
+        speed_delta_ = 0.0f;
+        throttle_active_ = false;
+        throttle_active_updates_ = 0.0f;
+        throttle_inactive_updates_ = 0.0f;
+        return;
+    }
+
+    if (input_inactive_warning_active_)
+    {
+        log("EcoDrive: semantic input device active again; automatic control resumed.");
+        input_inactive_warning_active_ = false;
+    }
+
     const std::int64_t now_ns = monotonic_time_ns();
     const auto fresh = [now_ns](const std::atomic<std::int64_t>& updated)
     {
