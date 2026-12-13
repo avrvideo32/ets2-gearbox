@@ -234,9 +234,6 @@ namespace ecodrive
             return SCS_RESULT_ok;
         }
 
-        const bool first_in_frame =
-            (flags & SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != 0;
-
         // Recovery bursts deliberately have priority over the normal command
         // slot. Once cruise is confirmed by the game, the shifter can use a
         // burst to leave staging gear 1 immediately.
