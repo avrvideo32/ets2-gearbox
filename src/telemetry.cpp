@@ -746,9 +746,11 @@ void Telemetry::on_frame_end()
         ? input_throttle_.load(std::memory_order_relaxed)
         : sim_throttle;
     const float brake = input_brake_.load(std::memory_order_relaxed);
-    const float clutch = clutch_.load(std::memory_order_relaxed);
+    // Acquire the sequence before reading its associated value. The channel
+    // callback publishes the value before its release-increment of the sequence.
     const std::uint64_t clutch_sample_sequence =
         clutch_sample_sequence_.load(std::memory_order_acquire);
+    const float clutch = clutch_.load(std::memory_order_relaxed);
     coasting_.observe_effective_clutch(clutch, clutch_sample_sequence);
     const float cruise = cruise_control_.load(std::memory_order_relaxed);
     const float fuel = fuel_.load(std::memory_order_relaxed);
