@@ -1,0 +1,91 @@
+# Configuration reference
+
+EcoDrive reads `ecodrive.cfg` from the directory containing `ecodrive.dll`. If the file does not exist, the plugin creates it with the defaults below. Changes are checked periodically and loaded without restarting the game.
+
+Values are clamped when the file is loaded. Unknown keys and malformed values are currently ignored without a useful line-specific warning, so check spelling and numeric formats carefully.
+
+## Logging
+
+| Key | Default | Accepted values / range | Current behavior |
+| --- | --- | --- | --- |
+| `logging_level` | `shifts` | `off`, `shifts`, `verbose` | `off` disables both logging modes; `shifts` enables shift logs; `verbose` enables shift logs and periodic telemetry snapshots. |
+| `telemetry_logging` | `false` | Boolean | Enables telemetry snapshots when no valid `logging_level` has already been parsed. |
+| `shift_logging` | `true` | Boolean | Enables shift and decision logging when no valid `logging_level` has already been parsed. |
+| `trip_summary_interval_minutes` | `5` | 0–120 | Periodic efficiency-report interval. Set to `0` to disable periodic reports. |
+
+A valid `logging_level` takes precedence over `telemetry_logging` and `shift_logging`, regardless of their position in the file. The generated file contains `logging_level=shifts`, so change that key when switching between the three standard modes.
+
+## Gearbox and RPM
+
+| Key | Default | Clamped range | Current behavior |
+| --- | ---: | ---: | --- |
+| `upshift_rpm` | 1200 | 800–2500 RPM | Base threshold for normal upshifts. The runtime applies grade/load bias and then clamps the effective normal upshift threshold to 950–1550 RPM. |
+| `downshift_rpm` | 900 | 500–2000 RPM | Reserved in the current implementation. The shifter does not currently use this value for a general RPM-based downshift map. |
+| `min_upshift_throttle` | 0.10 | 0.01–1.00 | Minimum effective throttle for a normal automatic upshift. |
+| `automatic_shift_cooldown_ms` | 250 | 50–5000 ms | Minimum time between normal automatic upshifts. |
+| `max_forward_gear` | 16 | 1–32 | User-configured upper gear limit, further limited by the forward-gear count reported by the truck configuration. |
+| `takeoff_gear` | 1 | 1–8, then limited by available gears | Base takeoff gear. Cargo-mass logic can select a lower takeoff gear for heavy loads. |
+
+## Multi-upshift
+
+| Key | Default | Clamped range | Current behavior |
+| --- | ---: | ---: | --- |
+| `multi_upshift_enabled` | `true` | Boolean | Not currently read by the active shifting decision path. |
+| `multi_upshift_max_gear` | 5 | 1–32 | Not currently read by the active shifting decision path. |
+
+The input layer supports gear-up bursts for recovery sequences, but these two settings do not currently enable or tune normal multi-upshifting.
+
+## Neutral coasting and restoration
+
+| Key | Default | Clamped range | Current behavior |
+| --- | ---: | ---: | --- |
+| `neutral_coasting_enabled` | `true` | Boolean | Enables automatic neutral coasting. |
+| `coast_zero_throttle_delay_updates` | 60 | 5–300 updates | Number of consecutive telemetry updates with effectively zero throttle required before coasting can begin. This is update-based, not a fixed duration in seconds. |
+| `restore_throttle` | 0.10 | 0.01–1.00 | Driver-throttle threshold used to request restoration from neutral. |
+| `restore_wait_updates` | 2 | 1–100 updates | Delay before the restoration gear-up burst starts. |
+
+Coasting is also gated by speed, brake activity, manual driver input, the post-shift grace period, and the estimated uphill grade. The controller restores a gear when the driver requests power, cruise recovery requires it, or speed falls to the low-speed safety threshold.
+
+When exact gearbox and differential ratios are available, restoration estimates engine RPM at the current speed and chooses a suitable gear. Without usable ratios, it falls back to a speed-based estimate.
+
+## Hill climbing and load
+
+| Key | Default | Clamped range | Current behavior |
+| --- | ---: | ---: | --- |
+| `hillclimb_downshift_enabled` | `true` | Boolean | Enables the hill-climb downshift condition. |
+| `hillclimb_throttle_threshold` | 0.65 | 0.10–1.00 | Minimum driver/effective throttle used by the hill-climb condition. |
+| `hillclimb_rpm_threshold` | 1100 | 600–2200 RPM | RPM ceiling for the hill-climb downshift condition, adjusted by grade and cargo. |
+| `load_downshift_rpm` | 900 | 500–2000 RPM | RPM ceiling for the sustained-load downshift condition, adjusted by grade and cargo. |
+| `load_adaptive_shifting_enabled` | `true` | Boolean | Enables cargo-mass adjustments to shift thresholds and takeoff gear. |
+
+Cargo adaptation currently uses simple mass bands rather than a continuous engine/load model. A load above 25,000 kg adds an RPM bias and favors first gear for takeoff; light loads below 5,000 kg can lower the shift RPM bias. The takeoff logic also lowers the configured starting gear for heavier cargo.
+
+## Cruise economy and adaptive learning
+
+| Key | Default | Clamped range | Current behavior |
+| --- | ---: | ---: | --- |
+| `cruise_economy_enabled` | `true` | Boolean | Enables economy upshifts while cruise control is active. |
+| `cruise_economy_min_rpm` | 1050 | 600–2200 RPM | Base cruise-economy RPM floor. The adaptive learner further constrains its result to 950–1200 RPM. |
+| `adaptive_learning_enabled` | `true` | Boolean | Enables recording outcomes for cruise-economy upshifts and adjusting the RPM floor using those observations. |
+
+The learner groups observations by source/target gear, throttle band, and speed trend. It uses observed speed loss and the success ratio to adjust the next cruise-economy RPM floor. Its table is held in memory and is lost when the plugin is unloaded or the game process exits.
+
+## Braking, grade and speed limit
+
+| Key | Default | Clamped range | Current behavior |
+| --- | --- | --- | --- |
+| `brake_downshift_enabled` | `true` | Boolean | Not currently used to trigger or suppress a brake-based downshift. |
+| `brake_downshift_threshold` | 0.15 | 0.05–1.00 | Active brake-input threshold for the brake debounce state. Brake activity currently suppresses coasting and automatic shifts; it does not itself request a downshift. |
+| `grade_detection_enabled` | `true` | Boolean | Enables the filtered grade estimate and its shift-threshold bias. The current estimate is derived from the Z component of the local linear-acceleration telemetry channel and should be validated against varied road/truck conditions. |
+| `retarder_downshift_enabled` | `true` | Boolean | Not currently used by the shifting logic. |
+| `speed_limit_awareness_enabled` | `true` | Boolean | The flag is not currently checked. A speed-limit hold condition is applied when a positive speed-limit telemetry value is available, regardless of this setting. |
+
+The plugin currently records motor-brake state, retarder level, navigation speed limit, and average fuel-consumption telemetry in its powertrain context. Motor-brake and retarder state, and average fuel consumption, do not yet influence gear selection.
+
+## Configuration notes
+
+- Boolean values accept `true/false`, `1/0`, `yes/no`, and `on/off` (case-insensitive).
+- RPM values are revolutions per minute; throttle and brake values are normalized from 0 to 1.
+- Speeds used internally are metres per second; cargo mass is kilograms; grade is a percentage.
+- Update-count settings are tied to callback/update frequency and are not guaranteed to represent the same number of seconds at different frame rates.
+- A setting marked as not currently used is parsed and may appear in the generated config, but changing it will not currently change the corresponding behavior.
