@@ -67,7 +67,7 @@ std::string learning_path_for_id(const std::string& id)
         if (slash == std::string::npos)
             return {};
         path.resize(slash + 1);
-        std::uint64_t hash = 1469598103934665603ULL;
+        std::uint64_t hash = 14695981039346656037ULL;
         for (unsigned char ch : id) { hash ^= ch; hash *= 1099511628211ULL; }
         char filename[64]{};
         std::snprintf(filename, sizeof(filename), "ecodrive-learning-%016llx.dat", static_cast<unsigned long long>(hash));
