@@ -46,6 +46,18 @@ public:
         return powertrain_context_.grade_percent;
     }
 
+    float active_cargo_mass_kg() const
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return powertrain_context_.cargo_mass_kg;
+    }
+
+    bool has_active_job() const
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return powertrain_context_.has_job;
+    }
+
 private:
     static SCSAPI_VOID telemetry_channel_callback(
         const scs_string_t name,
@@ -116,6 +128,11 @@ private:
     mutable std::mutex state_mutex_;
 
     int detected_forward_gears_ = 0;
+
+    // Job metadata is independent of truck metadata callbacks. SCS may refresh
+    // truck configuration after the job callback during startup or truck swap.
+    float active_job_cargo_mass_kg_ = 0.0f;
+    bool active_job_valid_ = false;
 
     std::string truck_brand_;
     std::string truck_name_;
