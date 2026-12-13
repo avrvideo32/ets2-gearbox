@@ -1,5 +1,6 @@
 #pragma once
 #include "scssdk_telemetry.h"
+#include "telemetry_registration.h"
 #include "config.h"
 #include "trip_tracker.h"
 #include "adaptive_learner.h"
@@ -77,6 +78,7 @@ private:
 
     scs_telemetry_unregister_from_channel_t unregister_from_channel_ = nullptr;
     scs_telemetry_unregister_from_event_t unregister_from_event_ = nullptr;
+    TelemetryRegistrationState registration_state_;
 
     scs_log_t log_ = nullptr;
 
