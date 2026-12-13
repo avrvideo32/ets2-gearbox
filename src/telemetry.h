@@ -124,6 +124,7 @@ private:
     std::atomic<std::int64_t> last_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_input_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_brake_update_ns_{0};
+    std::atomic<std::int64_t> last_clutch_update_ns_{0};
     std::atomic<std::int64_t> last_gear_update_ns_{0};
     std::atomic<std::int64_t> last_clutch_update_ns_{0};
     bool telemetry_stale_warning_active_ = false;
