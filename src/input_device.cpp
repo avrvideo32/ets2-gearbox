@@ -110,23 +110,18 @@ namespace ecodrive
     {
         gear_down_burst_count_.store(0, std::memory_order_release);
         gear_up_burst_count_.store(count, std::memory_order_release);
-        if (count > 0)
-            burst_waiting_for_next_frame_.store(false, std::memory_order_release);
     }
 
     void InputDevice::request_gear_down_burst(unsigned count)
     {
         gear_up_burst_count_.store(0, std::memory_order_release);
         gear_down_burst_count_.store(count, std::memory_order_release);
-        if (count > 0)
-            burst_waiting_for_next_frame_.store(false, std::memory_order_release);
     }
 
     void InputDevice::cancel_burst()
     {
         gear_up_burst_count_.store(0, std::memory_order_release);
         gear_down_burst_count_.store(0, std::memory_order_release);
-        burst_waiting_for_next_frame_.store(false, std::memory_order_release);
     }
 
     void InputDevice::cancel_pending_commands()
@@ -217,20 +212,21 @@ namespace ecodrive
 
         std::lock_guard<std::mutex> event_lock(event_mutex_);
 
+        const bool first_in_frame =
+            (flags & SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != 0;
+
         if (release_pending_)
         {
+            // The SCS API can poll repeatedly within a single frame. Keep the
+            // button pressed until the first callback of the following frame;
+            // otherwise press and release can be consumed in the same frame.
+            if (!first_in_frame)
+                return SCS_RESULT_not_found;
+
             event_info->input_index = static_cast<scs_u32_t>(release_input_index_);
             event_info->value_bool.value = 0;
             release_pending_ = false;
             log_input_event(release_input_index_, false);
-
-            if ((release_input_index_ == INPUT_GEAR_UP &&
-                 gear_up_burst_count_.load(std::memory_order_relaxed) > 0) ||
-                (release_input_index_ == INPUT_GEAR_DOWN &&
-                 gear_down_burst_count_.load(std::memory_order_relaxed) > 0))
-            {
-                burst_waiting_for_next_frame_.store(true, std::memory_order_release);
-            }
 
             if (release_input_index_ == INPUT_CRUISE_RESUME)
                 log_message("EcoDrive: INPUT cruiectrlres -> RELEASE");
@@ -240,24 +236,6 @@ namespace ecodrive
 
         const bool first_in_frame =
             (flags & SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != 0;
-
-        if (burst_waiting_for_next_frame_.load(std::memory_order_acquire))
-        {
-            if (!first_in_frame)
-                return SCS_RESULT_not_found;
-
-            burst_waiting_for_next_frame_.store(false, std::memory_order_release);
-        }
-
-        const bool desired_clutch = clutch_hold_.load(std::memory_order_relaxed);
-        if (desired_clutch != clutch_applied_)
-        {
-            clutch_applied_ = desired_clutch;
-            event_info->input_index = static_cast<scs_u32_t>(INPUT_CLUTCH);
-            event_info->value_bool.value = desired_clutch ? 1 : 0;
-            log_input_event(INPUT_CLUTCH, desired_clutch);
-            return SCS_RESULT_ok;
-        }
 
         // Recovery bursts deliberately have priority over the normal command
         // slot. Once cruise is confirmed by the game, the shifter can use a
