@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/avrvideo32/ets2-gearbox/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/avrvideo32/ets2-gearbox/actions/workflows/build.yml)
 
-EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro Truck Simulator 2** and **American Truck Simulator**. It provides an economy-oriented automatic gearbox with neutral coasting, cruise-control shifting and recovery, basic load/grade awareness, adaptive shift observations, and driving-efficiency summaries.
+EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro Truck Simulator 2** and **American Truck Simulator**. It provides an economy-oriented automatic gearbox with controlled in-gear coasting downshifts and cruise-control shifting, basic load/grade awareness, adaptive shift observations, and driving-efficiency summaries.
 
 > **Work in progress:** shifting behavior depends on game telemetry and truck transmission data. The features below compile in CI, but must still be validated in-game across different trucks and transmissions.
 
@@ -16,8 +16,7 @@ EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro
 - **Cruise-economy upshifts** that try to keep engine speed in an economy band while maintaining speed. Failed gears are temporarily blocked until the cruise target changes or the retry timer expires.
 - **Multi-gear upshifts** during strong acceleration when exact transmission ratios indicate that the landing RPM will remain safe. The SCS input API exposes gear-up/gear-down actions rather than a direct gear-number setter, so this is a rapid, paced sequence through the intermediate gears—not an instantaneous jump. Intermediate changes are tracked as one requested shift.
 - **Adaptive shift observations** that record the speed and RPM outcome of cruise-economy upshifts. Learning data is saved separately for each truck and transmission configuration, and restored on the next launch.
-- **Neutral coasting** after the throttle has been released for a configurable number of telemetry updates. Coasting is suppressed while braking, during the post-shift grace period, and on sufficiently steep uphill grades.
-- **Coasting recovery** that selects a re-engagement gear using transmission ratios when available, with a speed-based fallback. Cruise recovery stages through the takeoff gear and then requests cruise resume.
+- **In-gear coasting** after the throttle has been released for a configurable delay. It requests up to two RPM-safe downshifts, one at a time, while remaining in a forward gear. Coasting is suppressed during cruise control, braking, driver throttle input, the post-shift grace period, and sufficiently steep uphill grades. If no safe lower gear is available, no coasting shift is attempted.
 - **Powertrain awareness** using detected forward-gear count, gearbox ratios, differential ratio, a calibrated wheel-radius estimate, cargo mass, and a filtered grade estimate.
 - **Job and session efficiency summaries** containing distance, drive/coast time, shift counts, average RPM, and estimated fuel consumption. Job totals reset when a new job configuration arrives; session totals remain cumulative until the plugin unloads.
 
@@ -109,7 +108,7 @@ These are component-level tests. They do not replace in-game validation of telem
 | `src/telemetry.*` | Telemetry channel registration, data collection, frame-end update loop, and logging. |
 | `src/input_device.*` | Virtual semantic input device and queued press/release events. |
 | `src/shifter.*` | Automatic gear selection, shift confirmation, and shift-state tracking. |
-| `src/coasting_controller.*` | Neutral-coasting conditions and gear restoration. |
+| `src/coasting_controller.*` | In-gear coasting eligibility, RPM-safe sequential downshifts, neutral recovery, and gear restoration. |
 | `src/adaptive_learner.*` | Runtime observations and cruise-economy RPM-floor adjustment. |
 | `src/trip_tracker.*` | Distance, time, fuel, and shift statistics. |
 | `src/config.*` | Configuration defaults, parsing, clamping, and live reload. |
