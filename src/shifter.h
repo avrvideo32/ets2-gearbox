@@ -29,7 +29,8 @@ public:
         const Config& config,
         AdaptiveLearner& learner,
         const std::function<void(const char*)>& logger,
-        float elapsed_updates = 1.0f);
+        float elapsed_updates = 1.0f,
+        float engine_rpm_limit = 2300.0f);
 
     void on_brake_sample(float brake, const Config& config, float elapsed_updates = 1.0f);
 
