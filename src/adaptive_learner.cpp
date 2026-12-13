@@ -47,7 +47,8 @@ void AdaptiveLearner::start_observation(
     int to_gear,
     float speed,
     float throttle,
-    float speed_delta)
+    float speed_delta,
+    float cargo_mass_kg)
 {
     // EcoDrive only observes a one-step forward cruise-economy shift. Reject
     // invalid telemetry before it can create a bucket with corrupted values.
@@ -57,6 +58,8 @@ void AdaptiveLearner::start_observation(
         !std::isfinite(speed) ||
         !std::isfinite(throttle) ||
         !std::isfinite(speed_delta) ||
+        !std::isfinite(cargo_mass_kg) ||
+        cargo_mass_kg < 0.0f || cargo_mass_kg > 1000000.0f ||
         speed < 0.0f)
     {
         cancel_observation();
@@ -70,6 +73,7 @@ void AdaptiveLearner::start_observation(
     learning_shift_start_speed_ = speed;
     learning_shift_throttle_ = std::clamp(throttle, 0.0f, 1.0f);
     learning_shift_speed_delta_ = speed_delta;
+    learning_shift_cargo_mass_kg_ = cargo_mass_kg;
 }
 
 void AdaptiveLearner::cancel_observation()
@@ -81,6 +85,15 @@ void AdaptiveLearner::cancel_observation()
     learning_shift_start_speed_ = 0.0f;
     learning_shift_throttle_ = 0.0f;
     learning_shift_speed_delta_ = 0.0f;
+    learning_shift_cargo_mass_kg_ = 0.0f;
+}
+
+std::vector<AdaptiveLearner::CompletedObservation>
+AdaptiveLearner::take_completed_observations()
+{
+    std::vector<CompletedObservation> completed;
+    completed.swap(completed_observations_);
+    return completed;
 }
 
 void AdaptiveLearner::on_speed_update(
@@ -141,6 +154,8 @@ void AdaptiveLearner::finish_observation(
         return;
     }
     const float speed_loss = std::max(0.0f, learning_shift_start_speed_ - observed_speed);
+    completed_observations_.push_back({
+        learning_shift_cargo_mass_kg_, speed_loss});
     const std::size_t bucket = learning_bucket_index(learning_shift_from_gear_, learning_shift_to_gear_, learning_shift_throttle_, learning_shift_speed_delta_);
     ShiftLearning& learning = shift_learning_[bucket];
     ++learning.attempts;
@@ -253,6 +268,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
         return false;
 
     shift_learning_ = loaded;
+    completed_observations_.clear();
     cancel_observation();
     return true;
 }
@@ -301,6 +317,7 @@ bool AdaptiveLearner::has_data() const
 void AdaptiveLearner::reset()
 {
     shift_learning_.fill(ShiftLearning{});
+    completed_observations_.clear();
     cancel_observation();
 }
 
