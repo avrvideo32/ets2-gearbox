@@ -4,20 +4,24 @@
 
 EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro Truck Simulator 2** and **American Truck Simulator**. It provides an economy-oriented automatic gearbox with neutral coasting, cruise-control shifting and recovery, basic load/grade awareness, adaptive shift observations, and driving-efficiency summaries.
 
-> **Work in progress:** this documentation describes the implementation currently present in the repository. Some configuration options are placeholders or only partially implemented; see the [configuration reference](docs/CONFIGURATION.md) before relying on a setting.
+> **Work in progress:** shifting behavior depends on game telemetry and truck transmission data. The features below compile in CI, but must still be validated in-game across different trucks and transmissions.
 
 ## Current capabilities
 
 - **Automatic upshifting** using engine RPM, throttle, gear limits, and a shift cooldown.
+- **Automatic low-RPM downshifts** after sustained power demand at or below the configured `downshift_rpm` threshold.
 - **Load and hill-climb downshifts** when the truck is under sustained throttle at low RPM and losing speed.
-- **Cruise-economy upshifts** that try to keep engine speed in an economy band while maintaining speed.
+- **Brake downshifts** after a stable brake input, using the current road speed to select a lower gear without exceeding the engine RPM safety ceiling.
+- **Retarder/engine-brake downshifts** when the retarder or motor brake is active, with a higher target landing RPM for engine braking.
+- **Cruise-economy upshifts** that try to keep engine speed in an economy band while maintaining speed. Failed gears are temporarily blocked until the cruise target changes or the retry timer expires.
+- **Multi-gear upshifts** during strong acceleration when exact transmission ratios indicate that the landing RPM will remain safe. Individual input pulses are paced across separate game frames, and intermediate gear changes are tracked as part of the same shift.
 - **Adaptive shift observations** that record the speed and RPM outcome of cruise-economy upshifts. Learning data is currently kept in memory for the lifetime of the plugin; it is not saved between game launches.
 - **Neutral coasting** after the throttle has been released for a configurable number of telemetry updates. Coasting is suppressed while braking, during the post-shift grace period, and on sufficiently steep uphill grades.
 - **Coasting recovery** that selects a re-engagement gear using transmission ratios when available, with a speed-based fallback. Cruise recovery stages through the takeoff gear and then requests cruise resume.
 - **Powertrain awareness** using detected forward-gear count, gearbox ratios, differential ratio, a calibrated wheel-radius estimate, cargo mass, and a filtered grade estimate.
 - **Efficiency summaries** containing distance, drive/coast time, shift counts, average RPM, and estimated fuel consumption.
 
-The current implementation does **not** yet provide a complete conventional RPM downshift map, working multi-upshift configuration, brake-triggered downshifts, or retarder-based downshifts. Some related settings and telemetry values exist but are not yet connected to control decisions.
+Multi-gear upshifts require valid gearbox and differential ratios, at least 75% throttle, and increasing speed. `multi_upshift_max_gear` is the maximum destination gear (default 5). Trucks without usable ratios fall back to one-gear-at-a-time shifting.
 
 ## Installation
 
@@ -45,7 +49,7 @@ The plugin registers its own semantic input device and sends gear, neutral, clut
 
 Edit `ecodrive.cfg` beside the DLL. The plugin checks for file changes periodically and reloads settings while the game is running.
 
-The generated configuration is the authoritative list of defaults. For descriptions, clamping ranges, and options that are not currently wired into the shifter, see **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
+The generated configuration is the authoritative list of defaults. For descriptions, clamping ranges, and feature conditions, see **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
 
 The default logging level is `shifts`. Set `logging_level` to:
 
@@ -105,7 +109,6 @@ For the callback flow and design notes, read **[docs/ARCHITECTURE.md](docs/ARCHI
 
 - The adaptive learner is heuristic and in-memory; it does not persist per-truck learning.
 - The periodic efficiency report is cumulative for the plugin session. It is not reset automatically at job completion.
-- Several advertised configuration switches are not connected to active shifting logic yet. The configuration reference identifies them.
 - Timing thresholds expressed in telemetry updates vary in real time with the game's update rate.
 - There is no automated test suite at present. In-game testing is still needed for behavior that depends on SCS callbacks and vehicle-specific transmission data.
 
