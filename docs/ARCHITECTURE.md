@@ -18,6 +18,12 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
    - Frequently sampled scalar channels are stored in atomics. The richer powertrain context is protected by a mutex.
    - The frame-end callback is the main update loop. It computes speed change, detects engine state and driver intent, updates the controllers, confirms shifts, and produces periodic reports.
 
+### Telemetry safety and graceful degradation
+
+The controller requires fresh (within the two-second telemetry freshness window) per-frame samples for engine RPM, road speed, effective engine throttle, service-brake input, selected gear, and effective clutch. If any of these values is absent or stale, queued control input is cancelled and automatic shifting pauses. The clutch channel is explicitly subscribed with `SCS_TELEMETRY_CHANNEL_FLAG_each_frame`: an old released-clutch sample must not authorize a shift if the clutch state is no longer being reported.
+
+The separate physical-pedal throttle channel (`truck.input.throttle`) is optional. When it is fresh, it is used to distinguish the driver's foot from cruise-control torque demand. If it is unavailable or stale, ordinary shifting can continue using effective throttle as a conservative fallback. Cruise neutral sailing is disabled in that condition because EcoDrive cannot prove that the physical pedal is released. Once physical-throttle samples return, the normal cruise-sailing decision becomes available again. Cruise, fuel, navigation/placement, motor-brake, retarder, speed-limit, and average-consumption channels are optional; their dependent features degrade without disabling core shifting.
+
 3. **Decision/state logic**
    - `Shifter` evaluates RPM, throttle, speed trend, brake state, cargo and grade biases, cruise state, and gear limits.
    - `CoastingController` schedules cruise-triggered neutral sailing while the saved cruise set speed is above the rolling truck speed; it re-engages a speed-matched gear near the target and retains in-gear downshifts for non-cruise coasting.
