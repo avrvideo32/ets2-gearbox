@@ -21,8 +21,8 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 3. **Decision/state logic**
    - `Shifter` evaluates RPM, throttle, speed trend, brake state, cargo and grade biases, cruise state, and gear limits.
    - `CoastingController` decides when neutral coasting may begin and manages restoration.
-   - `AdaptiveLearner` records cruise-economy shift outcomes and adjusts the RPM floor.
-   - `TripTracker` accumulates distance, drive/coast time, fuel, RPM, and shift counts.
+   - `AdaptiveLearner` records cruise-economy shift outcomes, adjusts the RPM floor, and persists learned buckets by truck and transmission configuration.
+   - `TripTracker` maintains separate job and plugin-session totals for distance, drive/coast time, fuel, RPM, and shift counts.
 
 4. **Input delivery — `input_device.cpp`**
    - Controllers enqueue semantic commands rather than directly changing the game state.
@@ -38,7 +38,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 | `input_device.h/.cpp` | Semantic inputs, command queue, burst queue, clutch state, and press/release events. |
 | `shifter.h/.cpp` | RPM/load/cruise shift decisions and confirmation/timeout handling. |
 | `coasting_controller.h/.cpp` | Neutral entry, speed-matched gear selection, restoration, and manual override handling. |
-| `adaptive_learner.h/.cpp` | Gear-pair/load/speed-trend observation buckets and cruise RPM-floor adjustment. |
+| `adaptive_learner.h/.cpp` | Gear-pair/load/speed-trend observation buckets, cruise RPM-floor adjustment, and versioned persistence. |
 | `trip_tracker.h/.cpp` | Runtime efficiency metrics and periodic report formatting. |
 | `config.h/.cpp` | Defaults, parser, value clamping, and live reload. |
 | `shift_types.h` | `ShiftPurpose` and `PowertrainContext`. |
@@ -57,7 +57,8 @@ The grade estimate is currently filtered from the Z component of `truck.local.ac
 - Channel values such as RPM, speed, throttle, brake, clutch, gear, cruise and fuel are atomic.
 - `PowertrainContext` and truck/job configuration are protected by `state_mutex_` when being updated or copied.
 - Input requests use atomics for command, burst, frame-gate, and shared cruise-resume attempt state. Release bookkeeping and retry timers are owned by the SCS input callback.
-- Several debounce, cooldown and grace periods are expressed in update counts. Their real-world duration changes with the callback rate. Prefer elapsed-time durations derived from a monotonic clock for behavior that should remain stable across frame rates.
+- Control timers retain their `_updates` config names for backwards compatibility, but thresholds are scaled as 60 Hz-equivalent units using monotonic elapsed frame time. Long frame pauses are capped at 250 ms per update so timers do not all expire immediately when the game resumes.
+- RPM, speed, throttle, driver throttle, brake and gear use the SCS `each_frame` channel flag. The runtime pauses automatic control and cancels queued commands if any required channel has not refreshed for two seconds.
 - Adaptive learning advances once per telemetry sample in `Shifter::on_speed_sample`.
 - Burst progress between the starting and requested gear is treated as part of the active shift, not a manual override.
 - Shift confirmation is ticked every telemetry frame so commands ignored by the game eventually time out. The timeout is longer than the maximum supported gear burst.
@@ -84,11 +85,10 @@ The following are implementation findings, not claims about intended behavior.
 
 ## Suggested development order
 
-1. Expand tests with telemetry traces captured from actual trucks and transmission types; keep game-dependent tests separate from component tests.
-2. Convert update-count timers to elapsed-time timers (or document and calibrate them explicitly).
-3. Separate session, job, and trip metrics; define exactly when each counter resets.
-4. Persist adaptive learning per truck, with versioning and reset controls.
-5. Validate grade estimation and safe landing-RPM calculations across representative trucks and transmissions.
+1. Validate telemetry freshness handling and the shift timers in-game at different frame rates.
+2. Validate per-job reset events and session totals across consecutive deliveries.
+3. Confirm saved learning is reloaded for the same truck/transmission and kept separate for another gearbox.
+4. Continue checking grade estimation and safe landing-RPM calculations across representative trucks and transmissions.
 
 ## Build and CI
 
