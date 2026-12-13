@@ -344,7 +344,6 @@ void Telemetry::on_frame_end()
 
     shifter_.on_brake_sample(brake, config_);
     shifter_.on_speed_sample(speed_abs, speed_delta_, sim_throttle, cruise, current_gear, rpm, config_, adaptive_learner_, logger);
-    adaptive_learner_.on_speed_update(speed_abs, rpm, current_gear, config_.shift_logging, logger);
     context.calibrate_wheel_radius(current_gear, speed_abs, rpm);
     trip_tracker_.on_rpm_sample(rpm, speed_abs, current_gear, dt);
     trip_tracker_.on_fuel_sample(fuel);
@@ -357,11 +356,18 @@ void Telemetry::on_frame_end()
         coasting_.start_coasting(current_gear, speed_abs, cruise, config_, logger);
     }
 
-    if (current_gear != previous_gear_)
-    {
-        shifter_.on_gear_update(input_device_, current_gear, previous_gear_, max_gear, config_, coasting_, adaptive_learner_, trip_tracker_, logger);
-        previous_gear_ = current_gear;
-    }
+    // Tick shift confirmation every frame, including frames with no gear change.
+    shifter_.on_gear_update(
+        input_device_,
+        current_gear,
+        previous_gear_,
+        max_gear,
+        config_,
+        coasting_,
+        adaptive_learner_,
+        trip_tracker_,
+        logger);
+    previous_gear_ = current_gear;
 
     bool shift_prog = shifter_.is_shift_in_progress();
     int req_gear = shifter_.requested_gear();
@@ -392,6 +398,8 @@ void Telemetry::on_frame_end()
         shifter_.set_requested_gear(req_gear);
         shifter_.set_shift_purpose(purpose);
         shifter_.set_shift_wait_updates(wait_updates);
+        if (purpose == ShiftPurpose::restore && shift_prog)
+            shifter_.set_shift_burst_active(req_gear - current_gear > 1, current_gear);
     }
     else
     {
