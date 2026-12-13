@@ -31,6 +31,11 @@ This checklist records issues found by comparing the latest log with the current
   - **Automated proof:** begin a cruise-economy observation, interrupt it with neutral sailing/restore and with manual or protective shifts, then assert no observation is recorded from those unrelated states. Add boundary tests for implausible RPM and speed samples.
   - Inspect the saved learning profile for this truck after the fix; provide a reset/migration note if polluted samples need to be discarded.
 
+
+- [ ] **P1 — Make cruise-speed capture and recovery independent of live cruise telemetry after neutral is selected.** When EcoDrive commands neutral for cruise sailing, ETS2 may immediately clear the live `truck.cruise_control` channel (zero means inactive). The plugin must preserve the last valid nonzero cruise set speed captured before neutral, then compare live road speed against that saved target itself. When speed falls back to the target (using the configured recovery margin and overspeed safety exit), it must select a ratio-verified, RPM-safe gear and re-engage it; it must not wait for the cruise channel to become nonzero before deciding when to recover. After the gear is confirmed, restore/resume cruise at the saved target only when the cruise session is still authorized. If the player explicitly cancels cruise, restore a safe gear without silently re-enabling cruise. This is a core cruise-sailing behavior, not an optional optimization.
+  - **Automated proof:** simulate the SCS sequence where cruise reports a valid set speed before neutral, then reports zero immediately after neutral selection while road speed continues to fall. Verify the saved target remains unchanged, recovery starts at the target threshold even though live cruise telemetry remains zero, the RPM-safe gear is selected and confirmed, and cruise resume uses the saved target. Add separate cases for an explicit cancellation, overspeed safety exit, invalid/stale speed, and no RPM-safe gear.
+  - **In-game proof required:** confirm in ETS2 that neutral selection clears the live cruise channel, EcoDrive still detects the saved-target crossing from road speed, restores a safe gear, and resumes cruise at the original set speed without driver intervention. Record the speed, target, selected gear, landing RPM, and cruise state in `ecodrive.log`.
+
 ## Priority 2 — telemetry availability, state clarity, and diagnostics
 
 - [ ] **P2 — Handle the unavailable retarder telemetry channel explicitly.** Startup reports `WARNING optional telemetry channel registration failed: truck.brake.retarder (result -5)`. Initialization correctly continues because the channel is optional, but the log contains no nonzero retarder samples and no `RETARDER downshift` events. Confirm the channel name/type/result against the SCS SDK and supported game versions. Track whether the channel registered successfully; when unavailable, report the feature as unavailable rather than presenting a permanent zero as measured retarder state. Use the motor-brake channel only as a documented fallback where its semantics are sufficient.
@@ -51,7 +56,7 @@ This checklist records issues found by comparing the latest log with the current
   - M2/M3: heavy cargo and load-adaptive behavior, confirming the 20,991 kg job mass is still visible after truck configuration settles.
   - M5: automatic, sequential, and manual transmission behavior.
   - M11/M12: rolling neutral recovery and standstill takeoff; check clutch confirmation, first-step acknowledgement, RPM, and cancellation.
-  - M13/M17: cruise sailing, safe re-engagement, cruise resume, and explicit cruise cancellation behavior.
+  - M13/M17: cruise sailing, saved-target monitoring after the game clears live cruise telemetry in neutral, autonomous recovery when road speed falls to the saved target, safe gear re-engagement, cruise resume at the saved target, and explicit cruise cancellation behavior.
   - M7/M8: retarder and service-brake downshifts.
   - M14/M15: pause/menu/input-device transitions and representative behavior at 30/60+ FPS.
 - [ ] **P3 — Keep grade estimation disabled until G1–G6 are completed.** The current default `grade_detection_enabled=false` is correct. Do not enable it as a fix for the load/cruise behavior; first validate flat, uphill, downhill, crest, and different-truck cases independently.
@@ -69,7 +74,8 @@ This checklist records issues found by comparing the latest log with the current
 1. P0 clutch readback gate and rolling-neutral timeout diagnosis.
 2. P1 cargo-state preservation and integration regression tests.
 3. P1 cruise/load downshift coordination and gear-hunting regression tests.
-4. P1 adaptive-observation isolation.
-5. P2 retarder availability and incomplete truck-configuration handling.
-6. P2 diagnostic/log-noise improvements.
-7. P3 manual-drive validation and release notes.
+4. P1 cruise target capture and autonomous neutral-sailing recovery when live cruise telemetry drops to zero.
+5. P1 adaptive-observation isolation.
+6. P2 retarder availability and incomplete truck-configuration handling.
+7. P2 diagnostic/log-noise improvements.
+8. P3 manual-drive validation and release notes.
