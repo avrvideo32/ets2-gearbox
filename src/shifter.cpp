@@ -102,8 +102,9 @@ int find_multi_upshift_target(
         return current_gear + 1;
     }
 
-    const int maximum_steps = std::clamp(config.multi_upshift_max_gear, 1, 16);
-    const int last_candidate = std::min(maximum_gear, current_gear + maximum_steps);
+    // The setting is a destination-gear ceiling, matching its name.
+    const int last_candidate =
+        std::min(maximum_gear, std::clamp(config.multi_upshift_max_gear, 1, 32));
     if (last_candidate <= current_gear + 1)
         return current_gear + 1;
 
