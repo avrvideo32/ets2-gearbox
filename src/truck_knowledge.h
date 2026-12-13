@@ -54,6 +54,20 @@ struct TruckKnowledgeCard
     std::array<TruckJobKnowledge, 6> load_history{};
 };
 
+inline bool should_enable_truck_recommendations(
+    TruckKnowledgeMatch catalogue_match,
+    bool exact_adaptive_profile_has_data,
+    bool catalogue_training_complete)
+{
+    if (!exact_adaptive_profile_has_data)
+        return false;
+    // A card already in the catalogue represents the new progressive-learning
+    // path. Its partial profile must remain gated after a restart. Profiles
+    // with no exact card are legacy exact-key snapshots, not borrowed priors.
+    return catalogue_match != TruckKnowledgeMatch::exact ||
+           catalogue_training_complete;
+}
+
 struct TruckKnowledgeSelection
 {
     TruckKnowledgeMatch match = TruckKnowledgeMatch::none;
