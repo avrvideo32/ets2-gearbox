@@ -20,7 +20,6 @@ constexpr const char* CHANNEL_GEAR = "truck.engine.gear";
 constexpr const char* CHANNEL_CLUTCH = "truck.effective.clutch";
 constexpr const char* CHANNEL_CRUISE = "truck.cruise_control";
 constexpr const char* CHANNEL_FUEL = "truck.fuel.amount";
-constexpr const char* CHANNEL_LINEAR_ACCEL = "truck.local.acceleration.linear";
 constexpr const char* CHANNEL_WORLD_PLACEMENT = "truck.world.placement";
 constexpr const char* CHANNEL_MOTOR_BRAKE = "truck.brake.motor";
 constexpr const char* CHANNEL_RETARDER_LEVEL = "truck.brake.retarder";
@@ -174,7 +173,6 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 
         { CHANNEL_CRUISE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
-        { CHANNEL_LINEAR_ACCEL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
@@ -344,18 +342,28 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
         if (std::isfinite(sample) && sample >= 0.0f && sample <= 10000.0f)
             fuel_.store(sample, std::memory_order_relaxed);
     }
-    else if (std::strcmp(name, CHANNEL_LINEAR_ACCEL) == 0 && value->type == SCS_VALUE_TYPE_fvector)
+    else if (std::strcmp(name, CHANNEL_WORLD_PLACEMENT) == 0 &&
+             value->type == SCS_VALUE_TYPE_dplacement)
     {
-        const auto& acceleration = value->value_fvector;
-        if (std::isfinite(acceleration.x) &&
-            std::isfinite(acceleration.y) &&
-            std::isfinite(acceleration.z) &&
-            std::fabs(acceleration.z) <= 30.0f)
+        // The SCS Euler pitch is stored in turns: 0.25 represents +90 degrees.
+        // Road grade is rise/run, so convert pitch to radians before applying tan().
+        constexpr float TWO_PI = 6.28318530718f;
+        constexpr float MAX_VALID_PITCH_UNITS = 0.125f; // Ignore pitches beyond +/-45 degrees.
+        const float pitch_units = value->value_dplacement.orientation.pitch;
+        if (std::isfinite(pitch_units) &&
+            std::fabs(pitch_units) <= MAX_VALID_PITCH_UNITS)
         {
-            std::lock_guard<std::mutex> lock(state_mutex_);
-            const float grade = std::clamp(-(acceleration.z / 9.81f) * 100.0f, -25.0f, 25.0f);
-            powertrain_context_.grade_percent =
-                powertrain_context_.grade_percent * 0.90f + grade * 0.10f;
+            const float pitch_radians = pitch_units * TWO_PI;
+            const float grade = std::clamp(
+                std::tan(pitch_radians) * 100.0f,
+                -25.0f,
+                25.0f);
+            if (std::isfinite(grade))
+            {
+                std::lock_guard<std::mutex> lock(state_mutex_);
+                powertrain_context_.grade_percent =
+                    powertrain_context_.grade_percent * 0.90f + grade * 0.10f;
+            }
         }
     }
     else if (std::strcmp(name, CHANNEL_MOTOR_BRAKE) == 0 && value->type == SCS_VALUE_TYPE_bool)
