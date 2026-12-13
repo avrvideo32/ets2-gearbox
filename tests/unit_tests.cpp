@@ -14,6 +14,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace test
@@ -967,6 +968,8 @@ TEST_CASE(input_device_cruise_resume_blocks_normal_gear_commands)
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 
+    // Retry timing is monotonic-clock based rather than callback-count based.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
     CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 3u);
     CHECK_EQ(event.value_bool.value, 1);
