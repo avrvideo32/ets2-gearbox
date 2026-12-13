@@ -94,6 +94,19 @@ void AdaptiveLearner::mark_shift_acknowledged(float elapsed_updates)
     learning_shift_ack_updates_ = std::min(elapsed_updates, 10000.0f);
 }
 
+void AdaptiveLearner::record_shift_acknowledgement_failure()
+{
+    if (!learning_observation_pending_)
+        return;
+    const std::size_t bucket = learning_bucket_index(
+        learning_shift_from_gear_, learning_shift_to_gear_,
+        learning_shift_throttle_, learning_shift_speed_delta_);
+    ShiftLearning& learning = shift_learning_[bucket];
+    if (learning.acknowledgement_failures <
+        std::numeric_limits<unsigned>::max())
+        ++learning.acknowledgement_failures;
+}
+
 void AdaptiveLearner::cancel_observation()
 {
     learning_observation_pending_ = false;
@@ -136,7 +149,10 @@ void AdaptiveLearner::on_speed_update(
 
     if (!std::isfinite(new_speed) ||
         !std::isfinite(current_rpm) ||
-        current_rpm < 0.0f)
+        current_rpm < 0.0f ||
+        !std::isfinite(maximum_rpm) ||
+        maximum_rpm < 500.0f ||
+        current_rpm > maximum_rpm)
     {
         cancel_observation();
         return;
@@ -149,7 +165,8 @@ void AdaptiveLearner::on_speed_update(
         const float delta = new_speed - learning_last_observed_speed_;
         if (std::isfinite(delta))
         {
-            learning_post_speed_delta_sum_ += delta;
+            learning_post_speed_delta_sum_ +=
+            delta / std::max(elapsed_updates, 0.001f);
             ++learning_post_speed_delta_samples_;
         }
         learning_last_observed_speed_ = new_speed;
@@ -206,6 +223,9 @@ void AdaptiveLearner::finish_observation(
         average += (sample - average) / static_cast<float>(attempts);
     };
     update_average(learning.average_rpm_before, learning_context_.rpm_before);
+    update_average(learning.average_start_speed, learning_shift_start_speed_);
+    update_average(learning.average_throttle, learning_shift_throttle_);
+    update_average(learning.average_cargo_mass_kg, learning_shift_cargo_mass_kg_);
     update_average(learning.average_grade_percent, learning_context_.grade_percent);
     update_average(learning.average_cruise_target_mps, learning_context_.cruise_target_mps);
     update_average(learning.average_brake, learning_context_.brake);
@@ -221,8 +241,10 @@ void AdaptiveLearner::finish_observation(
     update_average(learning.average_post_speed_delta, post_speed_delta);
     const float minimum_rpm = learning_minimum_rpm_after_ ==
         std::numeric_limits<float>::max() ? observed_rpm : learning_minimum_rpm_after_;
-    learning.minimum_rpm_after = learning.attempts == 1
-        ? minimum_rpm : std::min(learning.minimum_rpm_after, minimum_rpm);
+    learning.minimum_rpm_after =
+        learning.minimum_rpm_after <= 0.0f || learning.attempts == 1
+            ? minimum_rpm
+            : std::min(learning.minimum_rpm_after, minimum_rpm);
     learning.peak_rpm_after = std::max(
         learning.peak_rpm_after,
         learning_peak_rpm_after_ > 0.0f ? learning_peak_rpm_after_ : observed_rpm);
@@ -323,6 +345,8 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
               value.average_speed_loss >> value.average_rpm_after) ||
             (has_context_fields &&
              !(row >> value.average_rpm_before >>
+               value.average_start_speed >> value.average_throttle >>
+               value.average_cargo_mass_kg >> value.acknowledgement_failures >>
                value.average_grade_percent >> value.average_cruise_target_mps >>
                value.average_brake >> value.average_clutch >>
                value.average_retarder_level >> value.average_shift_ack_updates >>
@@ -337,6 +361,9 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             !std::isfinite(value.average_speed_loss) ||
             !std::isfinite(value.average_rpm_after) ||
             !std::isfinite(value.average_rpm_before) ||
+            !std::isfinite(value.average_start_speed) ||
+            !std::isfinite(value.average_throttle) ||
+            !std::isfinite(value.average_cargo_mass_kg) ||
             !std::isfinite(value.average_grade_percent) ||
             !std::isfinite(value.average_cruise_target_mps) ||
             !std::isfinite(value.average_brake) ||
@@ -351,6 +378,9 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             value.average_rpm_after < 0.0f ||
             value.average_rpm_after > 20000.0f ||
             value.average_rpm_before < 0.0f || value.average_rpm_before > 20000.0f ||
+            value.average_start_speed < 0.0f || value.average_start_speed > 200.0f ||
+            value.average_throttle < 0.0f || value.average_throttle > 1.0f ||
+            value.average_cargo_mass_kg < 0.0f || value.average_cargo_mass_kg > 1000000.0f ||
             value.average_cruise_target_mps < 0.0f || value.average_cruise_target_mps > 100.0f ||
             value.average_brake < 0.0f || value.average_brake > 1.0f ||
             value.average_clutch < 0.0f || value.average_clutch > 1.0f ||
@@ -391,6 +421,10 @@ bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
                << ' ' << value.average_speed_loss << ' '
                << value.average_rpm_after << ' '
                << value.average_rpm_before << ' '
+               << value.average_start_speed << ' '
+               << value.average_throttle << ' '
+               << value.average_cargo_mass_kg << ' '
+               << value.acknowledgement_failures << ' '
                << value.average_grade_percent << ' '
                << value.average_cruise_target_mps << ' '
                << value.average_brake << ' ' << value.average_clutch << ' '
