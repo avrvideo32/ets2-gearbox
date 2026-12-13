@@ -130,6 +130,7 @@ private:
     std::atomic<float> input_throttle_{0.0f};
     std::atomic<float> input_brake_{0.0f};
     std::atomic<float> clutch_{0.0f};
+    std::atomic<std::uint64_t> clutch_sample_sequence_{0};
     std::atomic<int> gear_{0};
     std::atomic<float> cruise_control_{0.0f};
     std::atomic<float> fuel_{0.0f};
