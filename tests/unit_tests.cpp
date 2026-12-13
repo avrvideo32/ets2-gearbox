@@ -2568,11 +2568,16 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     shifter.set_multi_shift_active(true, 3);
     CHECK(input.request_command(InputDevice::Command::gear_up));
 
-    for (int i = 0; i < 40; ++i)
+    for (int i = 0; i < 89; ++i)
     {
         shifter.on_gear_update(
             input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
     }
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    shifter.on_gear_update(
+        input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
 
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
@@ -2666,7 +2671,8 @@ TEST_CASE(shifter_timeout_uses_elapsed_time_not_callback_count)
     shifter.set_requested_gear(5);
     shifter.set_shift_purpose(ShiftPurpose::automatic);
 
-    for (int i = 0; i < 79; ++i)
+    // 179 half-updates total 89.5 update-equivalents: still below 90.
+    for (int i = 0; i < 179; ++i)
         shifter.on_gear_update(
             input, 3, 3, 6, config, coasting, learner, tracker, quiet_log, 0.5f);
 
