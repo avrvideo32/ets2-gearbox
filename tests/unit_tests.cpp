@@ -2424,7 +2424,9 @@ TEST_CASE(input_device_deactivation_cancels_queued_commands_and_releases_a_press
     host.set_active(true);
     CHECK(!input.is_inactive());
     CHECK_EQ(
-        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_after_activation),
+        host.poll(event,
+            SCS_INPUT_EVENT_CALLBACK_FLAG_first_after_activation |
+            SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 0);
@@ -2471,7 +2473,9 @@ TEST_CASE(input_device_deactivation_releases_a_held_clutch_when_device_reactivat
 
     host.set_active(true);
     CHECK_EQ(
-        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_after_activation),
+        host.poll(event,
+            SCS_INPUT_EVENT_CALLBACK_FLAG_first_after_activation |
+            SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 4u);
     CHECK_EQ(event.value_bool.value, 0);
