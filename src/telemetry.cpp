@@ -817,6 +817,9 @@ void Telemetry::save_learning_for_current_truck()
     if (learning_file_path_.empty() || !adaptive_learner_.has_data())
         return;
 
+    // Throttle retries too: a read-only plugin directory must not cause a
+    // failed file write and log message on every telemetry frame.
+    last_learning_save_time_ = std::chrono::steady_clock::now();
     const std::string temporary_path = learning_file_path_ + ".tmp";
     {
         std::ofstream output(temporary_path, std::ios::out | std::ios::trunc);
