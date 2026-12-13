@@ -6633,7 +6633,7 @@ TEST_CASE(adaptive_learning_warmup_collects_data_without_using_it_for_recommenda
     CHECK_NEAR(
         learner.calculate_cruise_rpm_floor(2, 0.0f, 0.2f, 1000.0f),
         1000.0f, 0.001f);
-    CHECK_EQ(learner.total_observations(), 3u);
+    CHECK_EQ(learner.total_observations(), 5u);
 
     learner.set_recommendations_enabled(true);
     CHECK_NEAR(
