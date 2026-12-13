@@ -43,14 +43,18 @@ public:
         int current_gear,
         bool logging_enabled,
         const std::function<void(const char*)>& logger,
-        float elapsed_updates = 1.0f);
+        float elapsed_updates = 1.0f,
+        float maximum_rpm = 2300.0f);
 
     void finish_observation(
         float observed_speed,
         float observed_rpm,
         bool left_gear_early,
         bool logging_enabled,
-        const std::function<void(const char*)>& logger);
+        const std::function<void(const char*)>& logger,
+        float maximum_rpm = 2300.0f);
+
+    std::size_t discard_observations_above_rpm(float maximum_rpm);
 
     float calculate_cruise_rpm_floor(
         int current_gear,
