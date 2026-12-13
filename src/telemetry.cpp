@@ -1528,6 +1528,7 @@ void Telemetry::load_truck_knowledge_catalog()
         std::istringstream input(*pending);
         if (truck_knowledge_catalog_.load_from_stream(input))
         {
+            pending_learning_saves_.discard(truck_knowledge_file_path_);
             log("EcoDrive: restored deferred truck knowledge catalogue.");
             return;
         }
