@@ -158,6 +158,7 @@ struct FakeTelemetryRegistrationApi
     std::vector<std::string> registered_channels;
     std::vector<std::string> unregistered_channels;
     std::vector<scs_event_t> registered_events;
+    std::vector<scs_telemetry_event_callback_t> registered_event_callbacks;
     std::vector<scs_event_t> unregistered_events;
     std::vector<std::string> log_messages;
 };
@@ -189,7 +190,7 @@ SCSAPI_RESULT fake_unregister_telemetry_channel(
 }
 
 SCSAPI_RESULT fake_register_telemetry_event(
-    const scs_event_t event, const scs_telemetry_event_callback_t,
+    const scs_event_t event, const scs_telemetry_event_callback_t callback,
     const scs_context_t)
 {
     if (!g_fake_telemetry_registration)
@@ -199,6 +200,7 @@ SCSAPI_RESULT fake_register_telemetry_event(
     if (state.event_calls == state.fail_event_call)
         return state.event_failure;
     state.registered_events.push_back(event);
+    state.registered_event_callbacks.push_back(callback);
     return SCS_RESULT_ok;
 }
 
@@ -217,6 +219,11 @@ SCSAPI_VOID fake_telemetry_channel_callback(
 }
 
 SCSAPI_VOID fake_telemetry_event_callback(
+    const scs_event_t, const void* const, const scs_context_t)
+{
+}
+
+SCSAPI_VOID fake_telemetry_frame_end_callback(
     const scs_event_t, const void* const, const scs_context_t)
 {
 }
@@ -242,7 +249,7 @@ TEST_CASE(telemetry_registration_optional_failures_are_reported_but_do_not_abort
     const TelemetryEventRegistration events[] =
     {
         { SCS_TELEMETRY_EVENT_configuration, "configuration", false, fake_telemetry_event_callback },
-        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true, fake_telemetry_event_callback }
+        { SCS_TELEMETRY_EVENT_frame_end, "frame_end", true, fake_telemetry_frame_end_callback }
     };
     TelemetryRegistrationState state;
     const scs_result_t result = register_telemetry_callbacks(
@@ -258,6 +265,8 @@ TEST_CASE(telemetry_registration_optional_failures_are_reported_but_do_not_abort
     CHECK_EQ(api.registered_channels.size(), 2u);
     CHECK_EQ(api.registered_events.size(), 1u);
     CHECK_EQ(api.registered_events[0], SCS_TELEMETRY_EVENT_frame_end);
+    CHECK_EQ(api.registered_event_callbacks.size(), 1u);
+    CHECK_EQ(api.registered_event_callbacks[0], fake_telemetry_frame_end_callback);
     CHECK_EQ(api.log_messages.size(), 2u);
 
     state.unregister_all(
