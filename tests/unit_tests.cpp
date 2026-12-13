@@ -682,6 +682,37 @@ TEST_CASE(telemetry_grade_estimate_uses_world_pitch_and_ignores_invalid_samples)
         0.001f);
 }
 
+
+void begin_multi_upshift_for_test(
+    Shifter& shifter,
+    InputDevice& input,
+    const Config& config,
+    CoastingController& coasting,
+    AdaptiveLearner& learner)
+{
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, standard_powertrain());
+}
+
+void consume_gear_up_pulse_for_test(InputDevice& input)
+{
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+
 TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sdk_callbacks)
 {
     TelemetryIntegrationFixture fixture;
@@ -4221,6 +4252,174 @@ TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_multi_step_upshift_accepts_delayed_acknowledgements_and_resets_each_step_timer)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    consume_gear_up_pulse_for_test(input);
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    // An acknowledgement at update 119 is late, but still inside the
+    // two-second window. It must schedule exactly one next step and restart
+    // that step's own acknowledgement timer.
+    for (int i = 0; i < 119; ++i)
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_NEAR(shifter.shift_wait_updates(), 119.0f, 0.001f);
+
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_NEAR(shifter.shift_wait_updates(), 0.0f, 0.001f);
+    consume_gear_up_pulse_for_test(input);
+
+    for (int i = 0; i < 119; ++i)
+        shifter.on_gear_update(
+            input, 4, 4, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_NEAR(shifter.shift_wait_updates(), 119.0f, 0.001f);
+
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_multi_step_upshift_aborts_after_an_ignored_pulse)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
+    consume_gear_up_pulse_for_test(input);
+
+    // The game ignored the pulse: gear telemetry stays unchanged for the
+    // entire acknowledgement window.
+    for (int i = 0; i < 120; ++i)
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_multi_step_timeout_cancels_unpolled_pulse_and_ignores_late_gear_ack)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
+    CHECK(shifter.is_shift_in_progress());
+
+    // Leave the first pulse queued as though the SCS input callback has not
+    // polled it yet. Timeout must remove it rather than deliver stale input.
+    for (int i = 0; i < 120; ++i)
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    // A delayed game-side gear change after timeout is now external telemetry;
+    // it must not resurrect the abandoned multi-step sequence.
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_multi_step_upshift_accepts_final_gear_when_intermediate_sample_is_skipped)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
+    consume_gear_up_pulse_for_test(input);
+
+    // The telemetry channel may report the final selected gear after more
+    // than one gearbox change occurred between frame-end callbacks. Reaching
+    // the requested target completes the burst without another blind pulse.
+    shifter.on_gear_update(
+        input, 5, 3, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_opposite_direction_manual_change_cancels_queued_next_burst_step)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
+    consume_gear_up_pulse_for_test(input);
+
+    // First step is acknowledged and the second gear-up pulse is queued.
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+
+    // The driver then shifts down before that queued pulse reaches SCS.
+    // The opposite-direction telemetry change must cancel the rest of the
+    // automatic burst and remember the driver's actual gear.
+    shifter.on_gear_update(
+        input, 3, 4, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(coasting.remembered_gear(), 3);
+    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_post_neutral_cruise_recovery_timeout_clears_recovery_gate)
