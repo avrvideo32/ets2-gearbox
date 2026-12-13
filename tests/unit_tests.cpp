@@ -2817,6 +2817,44 @@ TEST_CASE(cruise_sailing_does_not_resume_cruise_if_it_is_still_active)
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
+TEST_CASE(cruise_sailing_immediate_cruise_deactivation_preserves_saved_target_recovery)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+
+    // Some game versions may clear the cruise set-speed as soon as neutral is
+    // confirmed. If no post-neutral active sample was observed, the SDK data
+    // cannot distinguish that automatic clear from a player cancellation.
+    // Preserve the saved target and retain the established speed-based restore
+    // behavior rather than guessing that cruise was deliberately cancelled.
+    CHECK(!coasting.cruise_was_active_during_sailing());
+    CHECK_NEAR(coasting.remembered_cruise_speed(), 20.0f, 0.001f);
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 20.9f, 0.0f, 0.0f, false, false, false, context));
+
+    coasting.start_restore_if_needed(
+        input, 0, 20.9f, 0.0f, false, false, false,
+        1, 16, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+
+    const int target = coasting.restore_target_gear();
+    CHECK(target >= 1);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+
+    // This ambiguous immediate deactivation follows the normal saved-target
+    // path, so cruise resume remains queued after gear confirmation.
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK(!input.request_command(InputDevice::Command::gear_up));
+}
+
 TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise)
 {
     Config config;
