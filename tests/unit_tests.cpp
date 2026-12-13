@@ -1113,6 +1113,14 @@ TEST_CASE(telemetry_recovery_from_missing_samples_restarts_neutral_restore_once)
         1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
     CHECK(fixture.host.emit_frame_end());
 
+    // A fresh but still-released clutch sample must not authorize gear-up.
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 1.0f);
+    CHECK(fixture.host.emit_frame_end());
     CHECK_EQ(
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -3381,6 +3389,10 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
     coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
+    shift_in_progress = shifter.is_shift_in_progress();
+    requested_gear = shifter.requested_gear();
+    purpose = shifter.shift_purpose();
+    shift_wait_updates = shifter.shift_wait_updates();
     coasting.update_restore_logic(
         input, 6, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
