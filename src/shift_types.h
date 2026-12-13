@@ -63,31 +63,43 @@ struct PowertrainContext
     // FIX: use absolute speed so reverse / negative speed cannot break calculations.
     float calculate_engine_rpm(int gear, float speed_mps) const
     {
-        const float abs_speed = std::fabs(speed_mps);
+        if (!std::isfinite(speed_mps) ||
+            !std::isfinite(wheel_radius) ||
+            !std::isfinite(differential_ratio))
+        {
+            return 0.0f;
+        }
 
+        const float abs_speed = std::fabs(speed_mps);
         if (abs_speed <= 0.05f || gear < 1)
             return 0.0f;
 
         const float ratio = get_ratio(gear);
-
-        if (ratio > 0.001f &&
-            differential_ratio > 0.001f &&
-            wheel_radius > 0.1f)
+        if (!std::isfinite(ratio) ||
+            ratio <= 0.001f ||
+            differential_ratio <= 0.001f ||
+            wheel_radius <= 0.1f)
         {
-            constexpr float TWO_PI = 6.2831853f;
-
-            const float wheel_rpm =
-                (abs_speed / wheel_radius) * (60.0f / TWO_PI);
-
-            return wheel_rpm * ratio * differential_ratio;
+            return 0.0f;
         }
 
-        return 0.0f;
+        constexpr float TWO_PI = 6.2831853f;
+        const float wheel_rpm =
+            (abs_speed / wheel_radius) * (60.0f / TWO_PI);
+        const float engine_rpm = wheel_rpm * ratio * differential_ratio;
+
+        return std::isfinite(engine_rpm) ? engine_rpm : 0.0f;
     }
 
     // FIX: use absolute speed for wheel-radius calibration.
     void calibrate_wheel_radius(int gear, float speed_mps, float current_rpm)
     {
+        if (!std::isfinite(speed_mps) || !std::isfinite(current_rpm) ||
+            !std::isfinite(wheel_radius) || !std::isfinite(differential_ratio))
+        {
+            return;
+        }
+
         const float abs_speed = std::fabs(speed_mps);
 
         if (gear < 1 || abs_speed < 5.0f || current_rpm < 800.0f)
