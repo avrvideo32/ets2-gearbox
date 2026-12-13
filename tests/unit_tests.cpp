@@ -3076,6 +3076,9 @@ TEST_CASE(coasting_recovers_external_neutral_on_rolling_active_cruise)
     CHECK(coasting.should_restore_from_neutral(
         0, 0.0f, true, true, config));
 
+    // This pre-existing sample is from before EcoDrive requests the hold and
+    // must not authorize the first restore pulse.
+    coasting.observe_effective_clutch(1.0f, 1);
     coasting.start_restore_if_needed(
         input, 0, 18.14f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
@@ -3212,6 +3215,14 @@ TEST_CASE(coasting_restore_requires_fresh_disengaged_clutch_readback_before_ever
     float shift_wait_updates = 0.0f;
     scs_input_event_t event{};
 
+    // The requested clutch hold itself must be delivered, but does not prove
+    // that the game has actually disengaged the clutch.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+
     // Missing readback, an old sequence, and a released/partially engaged
     // clutch must all prevent the gear-up command.
     for (int i = 0; i < 10; ++i)
@@ -3285,14 +3296,26 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     float shift_wait_updates = 0.0f;
     scs_input_event_t event{};
 
-    // The sample which preceded the hold request is not sufficient.
+    // Consume the requested clutch press. No gear command may follow until
+    // a sample newer than the pre-hold sample reports full disengagement.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
     CHECK(!shift_in_progress);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 
-    std::uint64_t clutch_sequence = 0;
+    std::uint64_t clutch_sequence = 1;
+    coasting.observe_effective_clutch(0.5f, ++clutch_sequence);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
     coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
 
     // Begin with one gear-up step from neutral to first.
@@ -3304,16 +3327,13 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK_EQ(requested_gear, 1);
     CHECK_EQ(purpose, ShiftPurpose::restore);
 
-    // Clutch engagement is emitted before the first gear-up input pulse.
+    // The clutch press was already delivered before waiting for readback.
+    // Once confirmed, exactly one gear-up press and release is emitted.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
-
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
