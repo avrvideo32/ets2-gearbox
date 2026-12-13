@@ -10,8 +10,8 @@ namespace ecodrive
         InputDevice* g_device = nullptr;
 
         constexpr unsigned CRUISE_RESUME_MAX_ATTEMPTS = 12;
-        constexpr std::int64_t CRUISE_RESUME_INITIAL_DELAY_NS = 17000000LL;
-        constexpr std::int64_t CRUISE_RESUME_RETRY_COOLDOWN_NS = 50000000LL;
+        constexpr std::int64_t CRUISE_RESUME_INITIAL_DELAY_NS = 16500000LL;
+        constexpr std::int64_t CRUISE_RESUME_RETRY_COOLDOWN_NS = 34000000LL;
 
         std::int64_t monotonic_time_ns()
         {
