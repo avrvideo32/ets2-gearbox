@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   pull_request:
     types: [opened, synchronize, reopened, closed]
 
@@ -19,13 +21,19 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure CMake
-        run: cmake -S . -B build -A x64
+        run: cmake -S . -B build -A x64 -DBUILD_TESTING=ON
 
       - name: Build Debug
         run: cmake --build build --config Debug
 
+      - name: Test Debug
+        run: ctest --test-dir build -C Debug --output-on-failure
+
       - name: Build Release
         run: cmake --build build --config Release
+
+      - name: Test Release
+        run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Upload Release DLL
         uses: actions/upload-artifact@v4
@@ -33,22 +41,22 @@ jobs:
           name: ets2-gearbox-release
           path: build/Release/*.dll
 
-      # Publish the first preview release from the next main-branch push only.
-      # The parent SHA guard prevents every future main push from reusing this tag.
+      # Publish only when an explicit version tag is pushed. Pull-request merges
+      # must never overwrite an existing preview tag with a different build.
       - name: Publish GitHub Release
-        if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0-preview.1
+          tag_name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          name: EcoDrive v0.1.0-preview.1
+          name: EcoDrive ${{ github.ref_name }}
           prerelease: true
           make_latest: false
           fail_on_unmatched_files: true
           overwrite_files: true
           files: build/Release/*.dll
           body: |
-            First preview build of EcoDrive's automatic gearbox features.
+            EcoDrive Windows x64 release build.
 
             **Included**
             - Automatic low-RPM and load-aware downshifting.
