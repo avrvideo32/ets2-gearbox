@@ -4684,6 +4684,51 @@ TEST_CASE(shifter_cruise_economy_rejection_block_is_independent_of_cancelled_lea
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(post_neutral_recovery_hold_diagnostics_are_rate_limited)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message) {
+        messages.emplace_back(message);
+    };
+
+    // No ratio metadata means no candidate can be proven safe at both speeds.
+    coasting.set_post_neutral_recovery(true);
+    for (int i = 0; i < 60; ++i)
+    {
+        shifter.on_rpm_tick();
+        shifter.update_automatic_shifter(
+            input, 3, 1500.0f, 12.0f, 0.0f, 0.0f, 0.0f,
+            true, 18.0f, false, 1, false, 6,
+            config, coasting, learner, logger, PowertrainContext{});
+    }
+
+    const auto count_hold_messages = [&messages]() {
+        return std::count_if(
+            messages.begin(), messages.end(),
+            [](const std::string& message) {
+                return message.find("cruise recovery held") != std::string::npos;
+            });
+    };
+    CHECK_EQ(count_hold_messages(), 1);
+
+    // After the configured 120-update interval, one concise reminder is
+    // emitted; the 60-frame burst no longer floods the log.
+    for (int i = 0; i < 70; ++i)
+    {
+        shifter.on_rpm_tick();
+        shifter.update_automatic_shifter(
+            input, 3, 1500.0f, 12.0f, 0.0f, 0.0f, 0.0f,
+            true, 18.0f, false, 1, false, 6,
+            config, coasting, learner, logger, PowertrainContext{});
+    }
+    CHECK_EQ(count_hold_messages(), 2);
+}
+
 TEST_CASE(cruise_torque_demand_alone_does_not_trigger_load_downshift)
 {
     Config config;
