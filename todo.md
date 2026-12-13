@@ -4,7 +4,7 @@ Audit date: 2026-12-13
 Branch reviewed: `main`  
 Log reviewed: `ecodrive.log` (3,669 lines; 454,638 bytes at audit time)  
 Latest main CI at audit time: the five most recent workflow runs completed successfully, including the latest `main` push.  
-Latest work-branch CI: PR #11 run [#333](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49153547416) passed Debug build/CTest, Release build/CTest, and Release DLL artifact upload for source/test commit `84755ff`. Passing CI does not validate SCS input behavior in ETS2/ATS.
+Latest work-branch CI: PR #11 run [#351](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49156964937) passed Debug build/CTest, Release build/CTest, and Release DLL artifact upload for the current P0/P1/P2 code and tests. Earlier P0 baseline run [#333](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49153547416) also passed. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
 
@@ -37,12 +37,12 @@ This checklist records issues found by comparing the latest log with the current
 
 - [ ] **P1 — Preserve active cargo data when truck configuration is refreshed.** The original log showed a valid 20,991 kg job mass being erased by a later truck-configuration callback, causing telemetry snapshots to report `Cargo 0.0t`.
   - **Implemented on PR #11:** keep the latest job payload independently of truck metadata. A truck refresh now rebuilds ratios, RPM limit and truck identity while restoring the active cargo mass/`has_job` state. A subsequent job callback replaces the cached payload; an empty job clears both the cached and live context. Lifecycle reset clears the cache.
-  - **Automated proof added:** integration coverage exercises incomplete truck config → job config → complete truck refresh, verifies the 30-tonne load survives and still drives the heavy-cargo takeoff floor, and checks an empty job clears it. Debug CTest passed on PR #11 run #349; Release validation is still running.
+  - **Automated proof added:** integration coverage exercises incomplete truck config → job config → complete truck refresh, verifies the 30-tonne load survives and still drives the heavy-cargo takeoff floor, and checks an empty job clears it. PR #11 run #351 passed Debug and Release CTest and Release DLL artifact upload.
   - **In-game proof:** confirm cargo remains visible in telemetry after the New Actros configuration settles and that loaded takeoff behavior is appropriate.
 
 - [ ] **P1 — Separate cruise torque demand from load-downshift decisions to stop cruise gear hunting.** The original log records 54 `LOAD downshift` events while in `CRUISE_ECO`, including repeated 12→11→12 cycles around 931–937 RPM.
   - **Implemented on PR #11:** when cruise is inactive, the existing sustained-load downshift behavior is unchanged. When cruise is active, effective throttle still represents engine torque demand, but it no longer triggers a load downshift at stable speed; the controller requires a sustained measurable speed loss of at least 0.05 m/s per update before treating the current ratio as inadequate. The existing stable-update requirement and load-downshift upshift holdoff remain in force. Genuine falling-speed protective downshifts are still allowed.
-  - **Automated proof added:** stable-speed cruise torque demand produces no load downshift; sustained speed loss still permits a safe protective downshift. PR #11 Debug CTest passed in run #349; Release validation is still running.
+  - **Automated proof added:** stable-speed cruise torque demand produces no load downshift; sustained speed loss still permits a safe protective downshift. PR #11 run #351 passed Debug and Release CTest and Release DLL artifact upload.
   - **In-game proof:** verify the logged 12↔11 pattern is gone under steady cruise, while a genuine uphill/load speed loss can still trigger a protective downshift.
 
 - [ ] **P1 — Prevent invalid high-RPM observations from contaminating adaptive learning.** The original log contained 18 of 82 adaptive results above 2,300 RPM, including a 14,174 RPM 1→2 result.
@@ -68,7 +68,7 @@ This checklist records issues found by comparing the latest log with the current
 
 - [ ] **P2 — Rate-limit repeated “cruise recovery held” diagnostics.** The original log emitted this message 60 times in one hold period.
   - **Implemented on PR #11:** log the hold on entry and at most once per 120 telemetry updates. The diagnostic now includes current gear, current speed, saved cruise target, candidate gear range and RPM limit. The safety hold itself is unchanged.
-  - **Automated proof added:** a 60-update hold emits one message; a further 70 updates emit only one additional reminder. CI validation is running.
+  - **Automated proof added:** a 60-update hold emits one message; a further 70 updates emit only one additional reminder. PR #11 run #351 passed Debug and Release CTest and Release DLL artifact upload.
 
 - [ ] **P2 — Make cruise-economy rejection decisions easier to diagnose.** There are 52 `cruise economy rejected gear` events. These are protective blocks rather than automatically bugs, but the log does not provide enough context to tell whether rejection is caused by a genuinely weak gear, a grade/load transition, or an overly aggressive shift decision. Log the source gear, target gear, cruise set speed before/after, throttle source/value, speed loss, and block expiry. Review whether retry is correctly suppressed until the stated timer/gear/target condition changes.
 
@@ -99,15 +99,14 @@ This checklist records issues found by comparing the latest log with the current
 
 ## Suggested work order
 
-1. **Merge PR #11 only after review, then run M11 in ETS2 on the New Actros.** Verify that the clutch readback reaches at least 0.95 before each restore pulse, that it stays held through the final gear acknowledgement, and that release happens only after a new post-acknowledgement sample.
-2. **During M11, investigate the neutral-to-first acknowledgement.** Record the semantic `dclutch` and `gearup` press/release events, effective-clutch readback, gear, speed and RPM. Check normal recovery, a controlled failed/late acknowledgement if reproducible safely, bounded retries, and manual takeover. Repeat on another transmission type.
-3. **Run M13 in ETS2.** Start cruise sailing only 1.5–2.0 m/s above the set speed, confirm a genuine neutral coast interval, then verify the saved-speed and overspeed exits and their logged reason. Confirm the selected gear is safe and cruise resumes only after confirmation.
-4. P1 preserve cargo-state data across truck configuration refreshes.
-5. P1 separate cruise torque demand from load-downshift decisions and remove the confirmed gear hunting.
-6. P1 reject high-RPM adaptive observations and prevent learning before neutral recovery is complete.
-7. P1 verify saved cruise target monitoring, explicit cancellation, and exact set-speed restoration.
-8. P2 verify fuel telemetry units and consumption reporting; handle unavailable retarder telemetry.
-9. P2 handle incomplete truck callbacks and reduce repetitive recovery diagnostics.
-10. P3 complete remaining manual validation and release notes.
+1. **Merge PR #11 only after review, then run M11 in ETS2 on the New Actros.** Verify clutch readback before every restore pulse, final gear acknowledgement, safe clutch release, first-step acknowledgement, timeout behavior and manual takeover.
+2. **Repeat M11 on a second transmission type.** Check whether the neutral-to-first semantic input is acknowledged there and compare effective-clutch readback, gear, speed and RPM.
+3. **Run M13 in ETS2.** Verify the +1.5 to +2.0 m/s entry window, real neutral coast interval, saved-speed/overspeed exits, exact exit diagnostics and cruise resume behavior.
+4. **P1 saved cruise target:** verify zero live cruise telemetry during neutral does not erase the saved target; confirm original set-speed restoration and determine whether explicit cancellation can be distinguished.
+5. **P2 retarder telemetry:** verify the SCS channel name/type/result and gate retarder-dependent behavior when unavailable.
+6. **P2 incomplete truck configuration:** defer incomplete callbacks and ensure shifting stays safely gated until truck identity/gear metadata is usable.
+7. **P2 fuel reporting:** verify SCS fuel units and compare trip consumption against in-game fuel decrease.
+8. **P2 cruise-economy rejection diagnostics:** add enough context to explain blocked gear choices and verify retry timing.
+9. **P3:** complete remaining manual scenarios, grade validation and reproducible test manifests.
 
-PR #11 has passing automated Debug/Release CI, but its three P0 code fixes remain unchecked until the in-game scenarios above are recorded.
+Cargo preservation, cruise/load gear-hunting mitigation, high-RPM adaptive-learning rejection, and repeated recovery-hold log rate limiting are implemented on PR #11. Run #351 passed Debug/Release CI. The three P0 items and all truck/game behavior checks remain open until you perform the in-game tests.
