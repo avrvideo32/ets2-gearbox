@@ -29,7 +29,28 @@ bool parse_int(const std::string& text, int& output)
 }
 bool parse_unsigned(const std::string& text, unsigned& output)
 {
-    try { std::size_t p = 0; unsigned long v = std::stoul(text, &p); if (p != text.size() || v > std::numeric_limits<unsigned>::max()) return false; output = static_cast<unsigned>(v); return true; } catch (...) { return false; }
+    // std::stoul accepts a leading minus sign and converts it to an unsigned
+    // value. Reject it explicitly instead of turning "-1" into UINT_MAX.
+    if (text.empty() || text.front() == '-')
+        return false;
+
+    try
+    {
+        std::size_t parsed = 0;
+        const unsigned long value = std::stoul(text, &parsed);
+        if (parsed != text.size() ||
+            value > std::numeric_limits<unsigned>::max())
+        {
+            return false;
+        }
+
+        output = static_cast<unsigned>(value);
+        return true;
+    }
+    catch (...)
+    {
+        return false;
+    }
 }
 bool parse_bool(const std::string& text, bool& output)
 {
@@ -159,33 +180,72 @@ bool Config::check_and_reload_if_modified(scs_log_t log)
 bool Config::load(scs_log_t log)
 {
     set_defaults();
+
     const std::string path = get_config_path();
-    if (path.empty()) { write_log(log, "EcoDrive: could not determine DLL directory; using defaults"); return false; }
+    if (path.empty())
+    {
+        write_log(log, "EcoDrive: could not determine DLL directory; using defaults");
+        return false;
+    }
+
     std::ifstream file(path);
     if (!file.is_open())
     {
-        if (!write_default_file(path.c_str(), log)) { write_log(log, "EcoDrive: could not create ecodrive.cfg; using defaults"); return false; }
+        if (!write_default_file(path.c_str(), log))
+        {
+            write_log(log, "EcoDrive: could not create ecodrive.cfg; using defaults");
+            return false;
+        }
+
         WIN32_FILE_ATTRIBUTE_DATA attr{};
         if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
-            last_file_write_time_ = (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) | static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+        {
+            last_file_write_time_ =
+                (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
+                static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+        }
         return true;
     }
+
     WIN32_FILE_ATTRIBUTE_DATA attr{};
     if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
-        last_file_write_time_ = (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) | static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+    {
+        last_file_write_time_ =
+            (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
+            static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+    }
+
+    return load_from_stream(file, log);
+}
+
+bool Config::load_from_stream(std::istream& stream, scs_log_t log)
+{
+    if (!stream.good() && !stream.eof())
+        return false;
+
+    set_defaults();
 
     std::string line;
-    unsigned line_number = 0;
     bool logging_level_set = false;
-    while (std::getline(file, line))
+
+    while (std::getline(stream, line))
     {
-        ++line_number;
         const std::string trimmed = trim(line);
-        if (trimmed.empty() || trimmed[0] == '#' || trimmed[0] == ';' || trimmed[0] == '[') continue;
+        if (trimmed.empty() ||
+            trimmed[0] == '#' ||
+            trimmed[0] == ';' ||
+            trimmed[0] == '[')
+        {
+            continue;
+        }
+
         const std::size_t equals = trimmed.find('=');
-        if (equals == std::string::npos) continue;
+        if (equals == std::string::npos)
+            continue;
+
         const std::string key = trim(trimmed.substr(0, equals));
         const std::string value = trim(trimmed.substr(equals + 1));
+
         if (key == "upshift_rpm") parse_float(value, upshift_rpm);
         else if (key == "downshift_rpm") parse_float(value, downshift_rpm);
         else if (key == "min_upshift_throttle") parse_float(value, min_upshift_throttle);
@@ -215,37 +275,86 @@ bool Config::load(scs_log_t log)
         else if (key == "logging_level")
         {
             std::string level = value;
-            std::transform(level.begin(), level.end(), level.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (level == "off") { telemetry_logging = false; shift_logging = false; logging_level_set = true; }
-            else if (level == "shifts") { telemetry_logging = false; shift_logging = true; logging_level_set = true; }
-            else if (level == "verbose") { telemetry_logging = true; shift_logging = true; logging_level_set = true; }
+            std::transform(
+                level.begin(), level.end(), level.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+            if (level == "off")
+            {
+                telemetry_logging = false;
+                shift_logging = false;
+                logging_level_set = true;
+            }
+            else if (level == "shifts")
+            {
+                telemetry_logging = false;
+                shift_logging = true;
+                logging_level_set = true;
+            }
+            else if (level == "verbose")
+            {
+                telemetry_logging = true;
+                shift_logging = true;
+                logging_level_set = true;
+            }
         }
-        else if (key == "telemetry_logging" && !logging_level_set) parse_bool(value, telemetry_logging);
-        else if (key == "shift_logging" && !logging_level_set) parse_bool(value, shift_logging);
+        else if (key == "telemetry_logging" && !logging_level_set)
+        {
+            parse_bool(value, telemetry_logging);
+        }
+        else if (key == "shift_logging" && !logging_level_set)
+        {
+            parse_bool(value, shift_logging);
+        }
     }
-    file.close();
+
+    if (stream.bad())
+        return false;
 
     upshift_rpm = std::clamp(upshift_rpm, 800.0f, 2500.0f);
     downshift_rpm = std::clamp(downshift_rpm, 500.0f, 2000.0f);
-    if (downshift_rpm >= upshift_rpm - 100.0f) downshift_rpm = std::max(500.0f, upshift_rpm - 150.0f);
+    if (downshift_rpm >= upshift_rpm - 100.0f)
+    {
+        downshift_rpm = std::max(500.0f, upshift_rpm - 150.0f);
+    }
+
     min_upshift_throttle = std::clamp(min_upshift_throttle, 0.01f, 1.0f);
     restore_throttle = std::clamp(restore_throttle, 0.01f, 1.0f);
     max_forward_gear = std::clamp(max_forward_gear, 1, 32);
     takeoff_gear = std::clamp(takeoff_gear, 1, 8);
     multi_upshift_max_gear = std::clamp(multi_upshift_max_gear, 1, 32);
     restore_wait_updates = std::clamp(restore_wait_updates, 1u, 100u);
-    coast_zero_throttle_delay_updates = std::clamp(coast_zero_throttle_delay_updates, 5u, 300u);
-    automatic_shift_cooldown_ms = std::clamp(automatic_shift_cooldown_ms, 50u, 5000u);
-    hillclimb_throttle_threshold = std::clamp(hillclimb_throttle_threshold, 0.10f, 1.0f);
-    hillclimb_rpm_threshold = std::clamp(hillclimb_rpm_threshold, 600.0f, 2200.0f);
+    coast_zero_throttle_delay_updates =
+        std::clamp(coast_zero_throttle_delay_updates, 5u, 300u);
+    automatic_shift_cooldown_ms =
+        std::clamp(automatic_shift_cooldown_ms, 50u, 5000u);
+    hillclimb_throttle_threshold =
+        std::clamp(hillclimb_throttle_threshold, 0.10f, 1.0f);
+    hillclimb_rpm_threshold =
+        std::clamp(hillclimb_rpm_threshold, 600.0f, 2200.0f);
     load_downshift_rpm = std::clamp(load_downshift_rpm, 500.0f, 2000.0f);
-    cruise_economy_min_rpm = std::clamp(cruise_economy_min_rpm, 600.0f, 2200.0f);
-    brake_downshift_threshold = std::clamp(brake_downshift_threshold, 0.05f, 1.0f);
-    trip_summary_interval_minutes = std::clamp(trip_summary_interval_minutes, 0u, 120u);
+    cruise_economy_min_rpm =
+        std::clamp(cruise_economy_min_rpm, 600.0f, 2200.0f);
+    brake_downshift_threshold =
+        std::clamp(brake_downshift_threshold, 0.05f, 1.0f);
+    trip_summary_interval_minutes =
+        std::clamp(trip_summary_interval_minutes, 0u, 120u);
 
     char message[512]{};
-    std::snprintf(message, sizeof(message), "EcoDrive: config loaded | upshift %.0f | downshift %.0f | cruise economy floor %.0f | coast: %s | multi-up: %s | grade: %s | retarder: %s | load-adapt: %s", upshift_rpm, downshift_rpm, cruise_economy_min_rpm, neutral_coasting_enabled ? "ON" : "OFF", multi_upshift_enabled ? "ON" : "OFF", grade_detection_enabled ? "ON" : "OFF", retarder_downshift_enabled ? "ON" : "OFF", load_adaptive_shifting_enabled ? "ON" : "OFF");
+    std::snprintf(
+        message, sizeof(message),
+        "EcoDrive: config loaded | upshift %.0f | downshift %.0f | cruise economy floor %.0f | coast: %s | multi-up: %s | grade: %s | retarder: %s | load-adapt: %s",
+        upshift_rpm, downshift_rpm, cruise_economy_min_rpm,
+        neutral_coasting_enabled ? "ON" : "OFF",
+        multi_upshift_enabled ? "ON" : "OFF",
+        grade_detection_enabled ? "ON" : "OFF",
+        retarder_downshift_enabled ? "ON" : "OFF",
+        load_adaptive_shifting_enabled ? "ON" : "OFF");
     write_log(log, message);
     return true;
+}
+}
+
+
 }
 }
