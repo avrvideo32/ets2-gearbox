@@ -77,6 +77,7 @@ extern "C"
 
     SCSAPI_VOID scs_input_shutdown()
     {
+        g_input_device.shutdown();
         log_message(
             "EcoDrive: SCS Input API shutdown.");
     }
