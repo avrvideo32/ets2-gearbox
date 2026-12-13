@@ -127,6 +127,11 @@ namespace ecodrive
         return gear_up_burst_count_.load(std::memory_order_acquire);
     }
 
+    void InputDevice::set_logger(std::function<void(const char*)> logger)
+    {
+        logger_ = std::move(logger);
+    }
+
     void InputDevice::set_clutch_hold(bool hold)
     {
         clutch_hold_.store(hold, std::memory_order_release);
@@ -159,7 +164,7 @@ namespace ecodrive
             }
 
             if (release_input_index_ == INPUT_CRUISE_RESUME)
-                std::printf("EcoDrive: INPUT cruiectrlres -> RELEASE\n");
+                if (logger_) logger_("EcoDrive: INPUT cruiectrlres -> RELEASE");
 
             return SCS_RESULT_ok;
         }
@@ -214,7 +219,8 @@ namespace ecodrive
             cruise_resume_delay_updates_ = CRUISE_RESUME_DELAY_UPDATES;
             cruise_resume_attempts_left_.store(CRUISE_RESUME_MAX_ATTEMPTS, std::memory_order_release);
             cruise_resume_cooldown_updates_ = 0;
-            std::printf("EcoDrive: cruise resume queued; protected recovery started.\n");
+            if (logger_)
+                logger_("EcoDrive: cruise resume queued; protected recovery started.");
         }
 
         unsigned attempts_left = cruise_resume_attempts_left_.load(std::memory_order_acquire);
@@ -239,10 +245,15 @@ namespace ecodrive
             release_pending_ = true;
             cruise_resume_cooldown_updates_ = CRUISE_RESUME_RETRY_COOLDOWN;
 
-            std::printf(
-                "EcoDrive: INPUT cruiectrlres -> PRESS (attempt %u/%u)\n",
-                CRUISE_RESUME_MAX_ATTEMPTS - attempts_left,
-                CRUISE_RESUME_MAX_ATTEMPTS);
+            if (logger_)
+            {
+                char message[128];
+                std::snprintf(message, sizeof(message),
+                    "EcoDrive: INPUT cruiectrlres -> PRESS (attempt %u/%u)",
+                    CRUISE_RESUME_MAX_ATTEMPTS - attempts_left,
+                    CRUISE_RESUME_MAX_ATTEMPTS);
+                logger_(message);
+            }
 
             return SCS_RESULT_ok;
         }
@@ -273,7 +284,8 @@ namespace ecodrive
             event_info->value_bool.value = 1;
             release_input_index_ = INPUT_CRUISE_RESUME;
             release_pending_ = true;
-            std::printf("EcoDrive: INPUT cruiectrlres -> PRESS (compat)\n");
+            if (logger_)
+                logger_("EcoDrive: INPUT cruiectrlres -> PRESS (compat)");
             return SCS_RESULT_ok;
 
         case Command::none:
