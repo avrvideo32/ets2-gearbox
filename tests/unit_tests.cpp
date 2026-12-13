@@ -356,9 +356,40 @@ SCSAPI_VOID fake_host_log(const scs_log_type_t, const scs_string_t message)
         g_fake_scs_host->log_messages.emplace_back(message);
 }
 
+struct FakeSCSInputHost
+{
+    scs_input_device_t device{};
+    bool registered = false;
+
+    void set_active(bool active) const
+    {
+        if (device.input_active_callback)
+            device.input_active_callback(active ? 1 : 0, device.callback_context);
+    }
+
+    scs_result_t poll(scs_input_event_t& event, scs_u32_t flags) const
+    {
+        if (!registered || !device.input_event_callback)
+            return SCS_RESULT_not_found;
+        return device.input_event_callback(&event, flags, device.callback_context);
+    }
+};
+
+FakeSCSInputHost* g_fake_scs_input_host = nullptr;
+
+SCSAPI_RESULT fake_input_register_device(const scs_input_device_t* const device)
+{
+    if (!g_fake_scs_input_host || !device)
+        return SCS_RESULT_invalid_parameter;
+    g_fake_scs_input_host->device = *device;
+    g_fake_scs_input_host->registered = true;
+    return SCS_RESULT_ok;
+}
+
 struct TelemetryIntegrationFixture
 {
     FakeSCSHost host;
+    FakeSCSInputHost input_host;
     InputDevice input;
     Telemetry telemetry;
     scs_result_t initialization_result = SCS_RESULT_generic_error;
@@ -367,6 +398,9 @@ struct TelemetryIntegrationFixture
         : telemetry(input)
     {
         g_fake_scs_host = &host;
+        g_fake_scs_input_host = &input_host;
+        CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+        input_host.set_active(true);
         scs_telemetry_init_params_v100_t params{};
         params.common.game_name = "Euro Truck Simulator 2";
         params.common.game_id = "eurotrucks2";
@@ -382,7 +416,9 @@ struct TelemetryIntegrationFixture
     ~TelemetryIntegrationFixture()
     {
         telemetry.shutdown();
+        input.shutdown();
         g_fake_scs_host = nullptr;
+        g_fake_scs_input_host = nullptr;
     }
 
     void emit_required_samples(
@@ -2324,6 +2360,210 @@ TEST_CASE(coasting_sends_one_downshift_and_waits_for_gear_confirmation)
     CHECK(!coasting.is_in_gear_coasting());
     CHECK_EQ(coasting.coast_target_gear(), 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+
+TEST_CASE(input_device_activation_preserves_a_command_queued_before_first_activation)
+{
+    InputDevice input;
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+
+    // Registration occurs before SCS reports the first active transition.
+    // The queued command is intentional and must not be discarded by
+    // activation itself.
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    host.set_active(true);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(input_device_deactivation_cancels_queued_commands_and_releases_a_pressed_button_on_reactivation)
+{
+    InputDevice input;
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    scs_input_event_t event{};
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+
+    // SCS deactivates the device while the gear-up pulse is still held.
+    host.set_active(false);
+    CHECK(input.is_inactive());
+    CHECK(!input.request_command(InputDevice::Command::gear_down));
+    CHECK(!input.request_priority_gear_step(InputDevice::Command::gear_down));
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // The pending release is retained across deactivation and emitted before
+    // any new command after activation.
+    host.set_active(true);
+    CHECK(!input.is_inactive());
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_after_activation),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // A fresh command is accepted normally after activation.
+    CHECK(input.request_command(InputDevice::Command::gear_down));
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(input_device_deactivation_releases_a_held_clutch_when_device_reactivates)
+{
+    InputDevice input;
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    scs_input_event_t event{};
+    input.set_clutch_hold(true);
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK(input.is_clutch_held());
+
+    host.set_active(false);
+    CHECK(input.is_inactive());
+    CHECK(!input.is_clutch_held());
+
+    host.set_active(true);
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_after_activation),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(!input.is_clutch_held());
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(input_device_shutdown_is_idempotent_and_allows_clean_reregistration)
+{
+    InputDevice input;
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    input.set_clutch_hold(true);
+    input.shutdown();
+    CHECK(input.is_inactive());
+    CHECK(!input.request_command(InputDevice::Command::gear_down));
+    input.shutdown();
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // The SDK calls scs_input_init again after a later input lifecycle. The
+    // same object must be reusable with no old input or clutch state.
+    host.registered = false;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+    CHECK(input.request_command(InputDevice::Command::gear_down));
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(telemetry_frame_orchestration_pauses_when_scs_input_device_deactivates)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.65f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    fixture.input_host.set_active(false);
+    CHECK(fixture.input.is_inactive());
+
+    // Even current telemetry cannot cause more input while the semantic
+    // device is inactive.
+    fixture.emit_required_samples(
+        1900.0f, 15.1f, 0.65f, 0.65f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_frame_end());
+    scs_input_event_t inactive_event{};
+    CHECK_EQ(
+        fixture.input_host.poll(inactive_event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("semantic input device inactive; automatic control paused") != std::string::npos;
+        }));
+
+    // Once SCS activates the device and fresh telemetry arrives, automatic
+    // shifting resumes without a stale pre-pause command.
+    fixture.input_host.set_active(true);
+    fixture.emit_required_samples(
+        1000.0f, 15.2f, 0.0f, 0.0f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_frame_end());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        fixture.input_host.poll(event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("semantic input device active again; automatic control resumed") != std::string::npos;
+        }));
 }
 
 // -----------------------------------------------------------------------------
