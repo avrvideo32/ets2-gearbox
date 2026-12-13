@@ -2451,6 +2451,104 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
 }
 
+TEST_CASE(shifter_post_neutral_cruise_recovery_timeout_clears_recovery_gate)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    coasting.set_post_neutral_recovery(true);
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+    shifter.set_multi_shift_active(true, 1, true);
+    CHECK(coasting.is_post_neutral_recovery());
+
+    for (int i = 0; i < 119; ++i)
+    {
+        shifter.on_gear_update(
+            input, 1, 1, 6, config, coasting, learner, tracker, quiet_log);
+    }
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK(coasting.is_post_neutral_recovery());
+
+    shifter.on_gear_update(
+        input, 1, 1, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!coasting.is_post_neutral_recovery());
+    CHECK_EQ(shifter.requested_gear(), 0);
+
+    // Normal automatic shifting must be allowed to resume rather than
+    // repeatedly re-issuing the abandoned post-neutral recovery plan.
+    scs_input_event_t event{};
+    shifter.update_automatic_shifter(
+        input, 1, 1900.0f, 15.0f, 0.1f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, standard_powertrain());
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_queue_failure_clears_recovery_gate)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    coasting.set_post_neutral_recovery(true);
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+    shifter.set_multi_shift_active(true, 1, true);
+
+    // Simulate another priority action occupying the single priority slot
+    // when telemetry acknowledges the first recovery gear.
+    CHECK(input.request_priority_gear_step(InputDevice::Command::gear_down));
+    shifter.on_gear_update(
+        input, 2, 1, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!coasting.is_post_neutral_recovery());
+    CHECK_EQ(shifter.requested_gear(), 0);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_manual_override_clears_recovery_gate)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    coasting.set_post_neutral_recovery(true);
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+    shifter.set_multi_shift_active(true, 1, true);
+
+    // Gear 6 is outside the expected 1->5 recovery sequence.
+    shifter.on_gear_update(
+        input, 6, 1, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!coasting.is_post_neutral_recovery());
+    CHECK_EQ(coasting.remembered_gear(), 6);
+}
+
 TEST_CASE(shifter_post_neutral_cruise_recovery_uses_priority_single_steps)
 {
     Config config;
