@@ -40,9 +40,9 @@ Multi-upshifts require valid gearbox and differential ratios so EcoDrive can cal
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
 | `neutral_coasting_enabled` | `true` | Boolean | Enables automatic neutral coasting. |
-| `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before coasting. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time.
+| `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before coasting. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
 | `restore_throttle` | 0.10 | 0.01–1.00 | Driver-throttle threshold used to request restoration from neutral. |
-| `restore_wait_updates` | 2 | 1–100 nominal updates | Delay before the restoration gear-up burst starts. The value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time.
+| `restore_wait_updates` | 2 | 1–100 nominal updates | Delay before the restoration gear-up burst starts. The value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
 
 Coasting is also gated by speed, brake activity, manual driver input, the post-shift grace period, and the estimated uphill grade. The controller restores a gear when the driver requests power, cruise recovery requires it, or speed falls to the low-speed safety threshold.
 
