@@ -20,9 +20,6 @@ public:
         const Config& config,
         float elapsed_updates = 1.0f);
 
-    // FIX: added speed sample for low-speed debounce.
-    void on_speed_sample(float speed);
-
     bool should_start_coasting(
         bool manual_driver_wants_drive,
         float grace_updates,
