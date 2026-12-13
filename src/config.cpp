@@ -232,7 +232,7 @@ bool Config::load(scs_log_t log)
     restore_throttle = std::clamp(restore_throttle, 0.01f, 1.0f);
     max_forward_gear = std::clamp(max_forward_gear, 1, 32);
     takeoff_gear = std::clamp(takeoff_gear, 1, 8);
-    multi_upshift_max_gear = std::clamp(multi_upshift_max_gear, 1, 32);
+    multi_upshift_max_gear = std::clamp(multi_upshift_max_gear, 1, 16);
     restore_wait_updates = std::clamp(restore_wait_updates, 1u, 100u);
     coast_zero_throttle_delay_updates = std::clamp(coast_zero_throttle_delay_updates, 5u, 300u);
     automatic_shift_cooldown_ms = std::clamp(automatic_shift_cooldown_ms, 50u, 5000u);
