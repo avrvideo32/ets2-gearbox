@@ -269,7 +269,12 @@ void CoastingController::stop_gear_coasting()
     coast_wait_updates_ = 0.0f;
 }
 
-int CoastingController::calculate_speed_matched_gear(float speed, int takeoff_gear, int remembered, int effective_max_gear, const PowertrainContext& context) const
+int CoastingController::calculate_speed_matched_gear(
+    float speed,
+    int takeoff_gear,
+    int remembered,
+    int effective_max_gear,
+    const PowertrainContext& context) const
 {
     // Normalize caller-supplied limits before using std::clamp; clamp requires
     // its lower bound to be no greater than its upper bound.
@@ -288,37 +293,61 @@ int CoastingController::calculate_speed_matched_gear(float speed, int takeoff_ge
 
     if (context.has_exact_ratios())
     {
-        int best_gear = rolling_minimum;
+        const float configured_limit =
+            std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+                ? context.rpm_limit
+                : 2300.0f;
+        constexpr float RESTORE_RPM_SAFETY_MARGIN = 150.0f;
+        constexpr float MAX_REENGAGE_RPM = 1700.0f;
+        const float safe_landing_rpm_max =
+            std::min(MAX_REENGAGE_RPM, configured_limit - RESTORE_RPM_SAFETY_MARGIN);
+
+        int best_gear = 0;
         float best_diff = 99999.0f;
         constexpr float TARGET_REENGAGE_RPM = 1250.0f;
 
-        for (int g = maximum_gear; g >= rolling_minimum; --g)
+        // Only consider gears with a real ratio and a predicted landing RPM
+        // below the truck's configured engine limit minus a safety margin.
+        for (int gear = maximum_gear; gear >= rolling_minimum; --gear)
         {
-            const float landing_rpm = context.calculate_engine_rpm(g, abs_speed);
-            if (landing_rpm >= 1050.0f && landing_rpm <= 1700.0f)
+            const float landing_rpm = context.calculate_engine_rpm(gear, abs_speed);
+            if (!std::isfinite(landing_rpm) ||
+                landing_rpm < 500.0f ||
+                landing_rpm > safe_landing_rpm_max)
             {
-                const float diff = std::fabs(landing_rpm - TARGET_REENGAGE_RPM);
-                if (diff < best_diff)
-                {
-                    best_diff = diff;
-                    best_gear = g;
-                }
+                continue;
+            }
+
+            const float diff = std::fabs(landing_rpm - TARGET_REENGAGE_RPM);
+            if (diff < best_diff)
+            {
+                best_diff = diff;
+                best_gear = gear;
             }
         }
 
-        if (best_diff < 90000.0f)
-            return std::clamp(best_gear, rolling_minimum, maximum_gear);
+        // Zero explicitly means that no ratio-backed gear is safe at this
+        // road speed. Do not fall back to takeoff gear and risk an over-rev.
+        return best_gear;
     }
 
+    // Without exact transmission ratios, retain the conservative speed-based
+    // estimate. There is no trustworthy RPM calculation available in this case.
     const float max_speed_reference = 25.0f;
     const float speed_per_gear = max_speed_reference / static_cast<float>(maximum_gear);
     int speed_gear = static_cast<int>(std::round(abs_speed / speed_per_gear));
     speed_gear = std::clamp(speed_gear, rolling_minimum, maximum_gear);
 
-    if (remembered >= safe_takeoff_gear && remembered <= maximum_gear && coasting_start_speed_ > STANDSTILL_SPEED_THRESHOLD)
+    if (remembered >= safe_takeoff_gear &&
+        remembered <= maximum_gear &&
+        coasting_start_speed_ > STANDSTILL_SPEED_THRESHOLD)
     {
-        const float speed_ratio = std::clamp(abs_speed / coasting_start_speed_, 0.20f, 1.05f);
-        const int scaled_gear = std::clamp(static_cast<int>(std::round(remembered * speed_ratio)), rolling_minimum, remembered);
+        const float speed_ratio =
+            std::clamp(abs_speed / coasting_start_speed_, 0.20f, 1.05f);
+        const int scaled_gear = std::clamp(
+            static_cast<int>(std::round(remembered * speed_ratio)),
+            rolling_minimum,
+            remembered);
         speed_gear = std::max(speed_gear, scaled_gear);
     }
 
@@ -345,21 +374,31 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     const int safe_minimum = (minimum_gear >= 1 && minimum_gear <= safe_max) ? minimum_gear : 1;
     const int remembered = (remembered_gear_ >= 1 && remembered_gear_ <= safe_max) ? remembered_gear_ : takeoff;
 
-    // Cruise recovery deliberately starts from first gear. Do not replay the
-    // remembered gear: the cruise controller must be re-engaged first, then
-    // normal EcoDrive shifting can climb through the gears as required.
-    if (has_cruise_memory)
+    const int recovery_minimum = std::max(takeoff, safe_minimum);
+
+    // Takeoff gear is only appropriate at standstill/very low speed. When
+    // rolling, use the actual transmission ratios and road speed even when
+    // restoring remembered cruise control; a remembered cruise session must
+    // never force a first-gear engagement at highway speed.
+    if (abs_speed <= NEUTRAL_COASTING_RESTORE_SPEED)
     {
-        restore_target_gear_ = takeoff;
+        restore_target_gear_ = recovery_minimum;
     }
     else
     {
-        restore_target_gear_ = (abs_speed <= STANDSTILL_SPEED_THRESHOLD)
-            ? takeoff
-            : calculate_speed_matched_gear(speed, takeoff, remembered, safe_max, context);
+        restore_target_gear_ = calculate_speed_matched_gear(
+            speed, recovery_minimum, remembered, safe_max, context);
+
+        if (restore_target_gear_ < recovery_minimum)
+        {
+            if (config.shift_logging && logger)
+                logger("EcoDrive: neutral recovery deferred; no RPM-safe gear is available at current speed.");
+            return;
+        }
     }
 
-    restore_target_gear_ = std::clamp(std::max(safe_minimum, restore_target_gear_), takeoff, safe_max);
+    restore_target_gear_ =
+        std::clamp(restore_target_gear_, recovery_minimum, safe_max);
     post_neutral_recovery_ = false;
     restore_in_progress_ = true;
     restore_wait_updates_ = 0;
@@ -386,13 +425,12 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
         remembered_gear_ = current_gear;
         post_neutral_recovery_ = true;
 
-        // For cruise recovery the target is deliberately gear 1. The cruise
-        // resume command is queued as soon as gear 1 is confirmed; subsequent
-        // upshifts are handled by normal EcoDrive logic.
+        // Cruise is resumed only after the speed-matched (or standstill takeoff)
+        // restoration target has been confirmed.
         if (remembered_cruise_speed() > 0.10f)
         {
             input.request_command(InputDevice::Command::cruise_resume);
-            if (config.shift_logging && logger) logger("EcoDrive: gear 1 restoration complete -> queued cruise resume.");
+            if (config.shift_logging && logger) logger("EcoDrive: safe restoration gear confirmed -> queued cruise resume.");
         }
         else if (config.shift_logging && logger)
         {
