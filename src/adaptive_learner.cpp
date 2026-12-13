@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <iomanip>
 #include <istream>
+#include <limits>
 #include <ostream>
 #include <sstream>
 
@@ -267,6 +268,19 @@ bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
     }
 
     return stream.good();
+}
+
+std::uint64_t AdaptiveLearner::total_observations() const
+{
+    std::uint64_t total = 0;
+    for (const ShiftLearning& value : shift_learning_)
+    {
+        if (value.attempts >
+            std::numeric_limits<std::uint64_t>::max() - total)
+            return std::numeric_limits<std::uint64_t>::max();
+        total += value.attempts;
+    }
+    return total;
 }
 
 bool AdaptiveLearner::has_data() const
