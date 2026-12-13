@@ -17,14 +17,15 @@ public:
         float driver_throttle,
         int current_gear,
         bool shift_in_progress,
-        const Config& config);
+        const Config& config,
+        float elapsed_updates = 1.0f);
 
     // FIX: added speed sample for low-speed debounce.
     void on_speed_sample(float speed);
 
     bool should_start_coasting(
         bool manual_driver_wants_drive,
-        unsigned grace_updates,
+        float grace_updates,
         bool brake_active,
         float sim_throttle,
         int current_gear,
@@ -70,7 +71,7 @@ public:
         bool& shift_in_progress,
         int& requested_gear,
         ShiftPurpose& shift_purpose,
-        unsigned& shift_wait_updates,
+        float& shift_wait_updates,
         const PowertrainContext& context = {});
 
     void update_restore_logic(
@@ -83,7 +84,8 @@ public:
         bool& shift_in_progress,
         int& requested_gear,
         ShiftPurpose& shift_purpose,
-        unsigned& shift_wait_updates);
+        float& shift_wait_updates,
+        float elapsed_updates = 1.0f);
 
     void on_shift_confirmed(
         InputDevice& input,
@@ -175,12 +177,9 @@ private:
     float remembered_cruise_speed_ = 0.0f;
     float coasting_start_speed_ = 0.0f;
 
-    unsigned restore_wait_updates_ = 0;
-    unsigned restore_throttle_updates_ = 0;
-    unsigned effective_throttle_zero_updates_ = 0;
-
-    // FIX: debounce low-speed neutral entry.
-    unsigned low_speed_updates_ = 0;
+    float restore_wait_updates_ = 0.0f;
+    float restore_throttle_updates_ = 0.0f;
+    float effective_throttle_zero_updates_ = 0.0f;
 };
 
 }
