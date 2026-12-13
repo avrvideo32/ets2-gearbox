@@ -1031,6 +1031,78 @@ TEST_CASE(cruise_sailing_does_not_resume_cruise_if_it_is_still_active)
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
+TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+
+    // The game previously had cruise active; the player switches it off while
+    // EcoDrive is sailing in neutral, at a speed still near the saved target.
+    coasting.observe_cruise_state(true);
+    CHECK(coasting.cruise_was_active_during_sailing());
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 20.9f, 0.0f, 0.0f, false, false, false, context));
+
+    const bool cruise_cancel_exit =
+        coasting.cruise_was_active_during_sailing() && true;
+    CHECK(cruise_cancel_exit);
+
+    // Telemetry marks this as a forced restore and explicitly denies cruise
+    // resume because the driver cancelled cruise.
+    coasting.start_restore_if_needed(
+        input, 0, 20.9f, 0.0f, false, false, false,
+        1, 16, config, quiet_log, context,
+        true, false);
+    CHECK(coasting.is_restore_in_progress());
+
+    const int target = coasting.restore_target_gear();
+    CHECK(target >= 1);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+
+    // The restore is complete, but no cruise-resume command was queued.
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    input.cancel_gear_command();
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(cruise_sailing_forced_safety_restore_resumes_cruise_only_when_authorized)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+
+    // Explicit authorization is retained for a forced safety exit that should
+    // restore cruise after a safe gear has been confirmed.
+    coasting.start_restore_if_needed(
+        input, 0, 20.9f, 0.0f, false, false, false,
+        1, 16, config, quiet_log, context,
+        true, true);
+    CHECK(coasting.is_restore_in_progress());
+
+    const int target = coasting.restore_target_gear();
+    CHECK(target >= 1);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+
+    // Cruise resume is queued only because the caller explicitly authorized it.
+    CHECK(!input.request_command(InputDevice::Command::gear_up));
+}
+
 TEST_CASE(cruise_sailing_neutralize_timeout_cancels_the_queued_input)
 {
     Config config;
