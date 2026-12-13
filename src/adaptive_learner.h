@@ -18,12 +18,33 @@ public:
         float speed_loss = 0.0f;
     };
 
+    struct ShiftContext
+    {
+        float rpm_before = 0.0f;
+        float grade_percent = 0.0f;
+        float cruise_target_mps = 0.0f;
+        float brake = 0.0f;
+        float clutch = 0.0f;
+        int retarder_level = 0;
+        bool motor_brake_active = false;
+    };
+
     struct ShiftLearning
     {
         unsigned attempts = 0;
         unsigned successful = 0;
         float average_speed_loss = 0.0f;
         float average_rpm_after = 0.0f;
+        float average_rpm_before = 0.0f;
+        float average_grade_percent = 0.0f;
+        float average_cruise_target_mps = 0.0f;
+        float average_brake = 0.0f;
+        float average_clutch = 0.0f;
+        float average_retarder_level = 0.0f;
+        float average_shift_ack_updates = 0.0f;
+        float average_post_speed_delta = 0.0f;
+        float minimum_rpm_after = 0.0f;
+        float peak_rpm_after = 0.0f;
     };
 
     static constexpr std::size_t LEARNING_GEAR_COUNT = 33;
@@ -44,7 +65,8 @@ public:
         float speed,
         float throttle,
         float speed_delta,
-        float cargo_mass_kg = 0.0f);
+        float cargo_mass_kg = 0.0f,
+        const ShiftContext& context = {});
 
     std::vector<CompletedObservation> take_completed_observations();
 
@@ -85,6 +107,13 @@ public:
 
     // FIX: allow cancellation on manual override / shift timeout / engine stop.
     void cancel_observation();
+    void mark_shift_acknowledged(float elapsed_updates);
+    const ShiftLearning& learning_for(
+        int from_gear, int to_gear, float throttle, float speed_delta) const
+    {
+        return shift_learning_[learning_bucket_index(
+            from_gear, to_gear, throttle, speed_delta)];
+    }
 
     bool load_from_stream(std::istream& stream);
     bool save_to_stream(std::ostream& stream) const;
@@ -122,6 +151,14 @@ private:
     float learning_shift_throttle_ = 0.0f;
     float learning_shift_speed_delta_ = 0.0f;
     float learning_shift_cargo_mass_kg_ = 0.0f;
+    ShiftContext learning_context_{};
+    bool learning_shift_acknowledged_ = false;
+    float learning_shift_ack_updates_ = 0.0f;
+    float learning_last_observed_speed_ = 0.0f;
+    float learning_post_speed_delta_sum_ = 0.0f;
+    unsigned learning_post_speed_delta_samples_ = 0;
+    float learning_minimum_rpm_after_ = 0.0f;
+    float learning_peak_rpm_after_ = 0.0f;
 };
 
 }
