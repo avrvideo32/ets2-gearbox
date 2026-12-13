@@ -723,13 +723,23 @@ void Telemetry::on_frame_end()
         shifter_.set_shift_wait_updates(wait_updates);
     }    else if (coasting_.is_restore_in_progress() || current_gear == 0)
     {
-        // Explicit standstill takeoff request is made even when throttle has not
-        // reached the normal driver-demand debounce state yet.
-        if (current_gear == 0 && speed_abs <= STANDSTILL_SPEED_THRESHOLD &&
-            (driver_throttle > THROTTLE_RELEASE_THRESHOLD || cruise_active()) &&
-            !coasting_.is_restore_in_progress())
+        // Recover an externally selected neutral as soon as the driver asks
+        // for power or cruise is active, even while the truck is still moving.
+        // An intentional manual neutral remains untouched without such a request.
+        if (coasting_.should_restore_from_neutral(
+                current_gear,
+                driver_throttle,
+                driver_wants_drive(),
+                cruise_active(),
+                config_))
         {
-            coasting_.start_restore_if_needed(input_device_, current_gear, speed_abs, driver_throttle, cruise_active(), true, shift_prog, minimum_gear_, max_gear, config_, logger, context, false);
+            const bool drive_request =
+                driver_wants_drive() ||
+                driver_throttle >= config_.restore_throttle;
+            coasting_.start_restore_if_needed(
+                input_device_, current_gear, speed_abs, driver_throttle,
+                cruise_active(), drive_request, shift_prog,
+                minimum_gear_, max_gear, config_, logger, context, false);
         }
 
         coasting_.update_restore_logic(
