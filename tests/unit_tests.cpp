@@ -3604,6 +3604,10 @@ TEST_CASE(shifter_restore_timeout_preserves_recovery_and_retries_only_after_fres
     CHECK_EQ(coasting.restore_target_gear(), 6);
     CHECK_EQ(shifter.requested_gear(), 0);
     CHECK(!coasting.is_restore_retry_exhausted());
+    shift_in_progress = shifter.is_shift_in_progress();
+    requested_gear = shifter.requested_gear();
+    purpose = shifter.shift_purpose();
+    shift_wait_updates = shifter.shift_wait_updates();
 
     // A timeout does not immediately retry from a cached clutch value.
     coasting.update_restore_logic(
@@ -3661,6 +3665,10 @@ TEST_CASE(shifter_accepts_a_late_restore_acknowledgement_without_dropping_recove
 
     CHECK(!shifter.is_shift_in_progress());
     CHECK(coasting.is_restore_in_progress());
+    shift_in_progress = shifter.is_shift_in_progress();
+    requested_gear = shifter.requested_gear();
+    purpose = shifter.shift_purpose();
+    shift_wait_updates = shifter.shift_wait_updates();
 
     // The exact timed-out target arriving late is accepted as its delayed
     // acknowledgement, not mistaken for a driver override.
@@ -3756,6 +3764,10 @@ TEST_CASE(shifter_restore_retries_are_bounded_and_manual_gear_change_takes_over)
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
     CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+    shift_in_progress = shifter.is_shift_in_progress();
+    requested_gear = shifter.requested_gear();
+    purpose = shifter.shift_purpose();
+    shift_wait_updates = shifter.shift_wait_updates();
 
     // Permanent failure never creates another automatic pulse, even after a
     // new clutch sample and a long elapsed interval.
