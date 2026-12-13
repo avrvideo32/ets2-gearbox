@@ -131,6 +131,7 @@ namespace ecodrive
 
     void InputDevice::cancel_pending_commands()
     {
+        std::lock_guard<std::mutex> lock(event_mutex_);
         pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
         cruise_resume_pending_.store(false, std::memory_order_release);
         cruise_resume_attempts_left_.store(0, std::memory_order_release);
@@ -177,6 +178,8 @@ namespace ecodrive
     {
         if (!event_info)
             return SCS_RESULT_invalid_parameter;
+
+        std::lock_guard<std::mutex> event_lock(event_mutex_);
 
         if (release_pending_)
         {
