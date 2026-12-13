@@ -1397,6 +1397,7 @@ TEST_CASE(config_load_from_path_creates_missing_file_with_defaults)
         (std::istreambuf_iterator<char>(generated)),
         std::istreambuf_iterator<char>());
     CHECK(contents.find("takeoff_gear=1") != std::string::npos);
+    generated.close();
     std::filesystem::remove_all(directory);
 }
 
