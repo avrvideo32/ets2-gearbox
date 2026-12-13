@@ -86,7 +86,7 @@ This checklist records issues found by comparing the latest log with the current
 ## Findings that are not automatically defects
 
 - The two “required telemetry missing or stale” / “telemetry current again” transitions show the safety pause and recovery path working; investigate only if the pauses occurred during normal uninterrupted gameplay.
-- The 31 “cruise economy block cleared after cruise target change” messages may correspond to real cruise-target changes. The current code intentionally clears the failed-gear block when the target changes materially. Log the old/new targets before changing this behavior.
+- The 39 “cruise economy block cleared after cruise target change” messages may correspond to real cruise-target changes. The current code intentionally clears the failed-gear block when the target changes materially. Log the old/new targets before changing this behavior.
 - The 52 rejected cruise-economy shifts indicate the protection is engaging; the priority is to explain why the attempted gear loses speed and ensure the load-downshift and cruise-economy strategies do not fight.
 - Latest GitHub Actions runs were green. That verifies the current code builds/tests in CI, not that the semantic clutch, gear, cruise, or retarder inputs work in-game.
 
