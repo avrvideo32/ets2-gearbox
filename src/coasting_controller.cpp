@@ -521,7 +521,7 @@ void CoastingController::on_shift_confirmed(
             {
                 input.request_command(InputDevice::Command::cruise_resume);
                 if (config.shift_logging && logger)
-                    logger("EcoDrive: gear 1 restoration complete -> queued cruise resume.");
+                    logger("EcoDrive: RPM-safe restoration target confirmed -> queued cruise resume.");
             }
             else if (config.shift_logging && logger)
             {
