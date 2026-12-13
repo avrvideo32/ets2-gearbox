@@ -90,6 +90,11 @@ int find_post_neutral_cruise_gear(
          candidate <= maximum_gear;
          ++candidate)
     {
+        // Recovery sends acknowledged single-step commands through every
+        // intermediate gear. Never skip a gear whose ratio cannot be checked.
+        if (!context.has_ratio_for_gear(candidate))
+            break;
+
         const float current_landing =
             context.calculate_engine_rpm(candidate, current_speed);
         const float cruise_landing =
