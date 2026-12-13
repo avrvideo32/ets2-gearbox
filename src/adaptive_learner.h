@@ -50,6 +50,11 @@ public:
         float average_post_speed_delta = 0.0f;
         float minimum_rpm_after = 0.0f;
         float peak_rpm_after = 0.0f;
+        float speed_loss_m2 = 0.0f;
+        float rpm_after_m2 = 0.0f;
+        float confidence = 0.0f;
+        float sample_quality = 0.0f;
+        std::uint64_t last_updated_unix_seconds = 0;
     };
 
     static constexpr std::size_t LEARNING_GEAR_COUNT = 33;
@@ -120,6 +125,9 @@ public:
         return shift_learning_[learning_bucket_index(
             from_gear, to_gear, throttle, speed_delta)];
     }
+    float confidence_at(
+        int from_gear, int to_gear, float throttle, float speed_delta,
+        std::uint64_t now_unix_seconds) const;
 
     bool load_from_stream(std::istream& stream);
     bool save_to_stream(std::ostream& stream) const;
