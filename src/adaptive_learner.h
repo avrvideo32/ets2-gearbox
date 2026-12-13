@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <iosfwd>
 
 namespace ecodrive
 {
@@ -41,7 +42,8 @@ public:
         float current_rpm,
         int current_gear,
         bool logging_enabled,
-        const std::function<void(const char*)>& logger);
+        const std::function<void(const char*)>& logger,
+        float elapsed_updates = 1.0f);
 
     void finish_observation(
         float observed_speed,
@@ -69,6 +71,10 @@ public:
     // FIX: allow cancellation on manual override / shift timeout / engine stop.
     void cancel_observation();
 
+    bool load_from_stream(std::istream& stream);
+    bool save_to_stream(std::ostream& stream) const;
+    bool has_data() const;
+
     void reset();
 
 private:
@@ -81,7 +87,7 @@ private:
     std::array<ShiftLearning, LEARNING_BUCKET_COUNT> shift_learning_{};
 
     bool learning_observation_pending_ = false;
-    unsigned learning_observation_updates_ = 0;
+    float learning_observation_updates_ = 0.0f;
 
     int learning_shift_from_gear_ = 0;
     int learning_shift_to_gear_ = 0;
