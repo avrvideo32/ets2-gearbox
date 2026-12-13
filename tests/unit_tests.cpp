@@ -6674,3 +6674,18 @@ TEST_CASE(truck_knowledge_preserves_incomplete_ratio_metadata_without_unsafe_reu
     CHECK_EQ(restored.cards()[0].descriptor.forward_ratios.size(), 3u);
     CHECK_NEAR(restored.cards()[0].descriptor.forward_ratios[1], 0.0f, 0.0f);
 }
+
+
+TEST_CASE(adaptive_observations_keep_the_job_cargo_mass_for_load_history)
+{
+    AdaptiveLearner learner;
+    const auto logger = [](const char*) {};
+    learner.start_observation(4, 5, 30.0f, 0.3f, 0.0f, 28000.0f);
+    learner.finish_observation(29.7f, 1500.0f, false, false, logger);
+
+    const auto completed = learner.take_completed_observations();
+    CHECK_EQ(completed.size(), 1u);
+    CHECK_NEAR(completed[0].cargo_mass_kg, 28000.0f, 0.001f);
+    CHECK_NEAR(completed[0].speed_loss, 0.3f, 0.001f);
+    CHECK(learner.take_completed_observations().empty());
+}
