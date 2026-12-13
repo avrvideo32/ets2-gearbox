@@ -1042,6 +1042,8 @@ TEST_CASE(telemetry_registration_optional_failures_are_reported_but_do_not_abort
     CHECK_EQ(api.registered_event_callbacks.size(), 1u);
     CHECK_EQ(api.registered_event_callbacks[0], fake_telemetry_frame_end_callback);
     CHECK_EQ(api.log_messages.size(), 2u);
+    for (const auto& message : api.log_messages)
+        std::cerr << "TELEMETRY REGISTRATION TEST LOG: [" << message << "]\\n";
     CHECK(api.log_messages[0].find(
         "WARNING optional telemetry channel truck.fuel.amount registration failed") != std::string::npos);
     CHECK(api.log_messages[1].find(
