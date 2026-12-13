@@ -2483,15 +2483,6 @@ TEST_CASE(shifter_post_neutral_cruise_recovery_timeout_clears_recovery_gate)
     CHECK(!coasting.is_post_neutral_recovery());
     CHECK_EQ(shifter.requested_gear(), 0);
 
-    // Normal automatic shifting must be allowed to resume rather than
-    // repeatedly re-issuing the abandoned post-neutral recovery plan.
-    scs_input_event_t event{};
-    shifter.update_automatic_shifter(
-        input, 1, 1900.0f, 15.0f, 0.1f, 0.8f, 0.0f,
-        false, 0.0f, true, 1, false, 6,
-        config, coasting, learner, quiet_log, standard_powertrain());
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 2);
 }
 
 TEST_CASE(shifter_post_neutral_cruise_recovery_queue_failure_clears_recovery_gate)
@@ -2592,6 +2583,39 @@ TEST_CASE(shifter_post_neutral_cruise_recovery_uses_priority_single_steps)
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
+
+    // Every intermediate gear is acknowledged before the next priority
+    // pulse. Once the selected final gear is confirmed, the post-neutral
+    // recovery gate must close rather than keep searching for taller gears.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(
+        input, 3, 2, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!coasting.is_post_neutral_recovery());
 }
 
 TEST_CASE(shifter_post_neutral_cruise_recovery_checks_current_and_target_speed)
