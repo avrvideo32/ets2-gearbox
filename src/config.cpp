@@ -256,7 +256,14 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
 
         const std::size_t equals = trimmed.find('=');
         if (equals == std::string::npos)
+        {
+            char message[192];
+            std::snprintf(message, sizeof(message),
+                "EcoDrive: ecodrive.cfg line %zu: expected key=value; line ignored.",
+                line_number);
+            write_log(log, message);
             continue;
+        }
 
         const std::string key = trim(trimmed.substr(0, equals));
         const std::string value = trim(trimmed.substr(equals + 1));
