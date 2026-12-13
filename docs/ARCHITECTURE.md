@@ -27,7 +27,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 4. **Input delivery — `input_device.cpp`**
    - Controllers enqueue semantic commands rather than directly changing the game state.
    - The SCS input callback emits a button press and holds it until the first callback of the following game frame emits the release. Further polling in the same frame returns `SCS_RESULT_not_found`.
-   - Multi-gear requests are not queued as blind input bursts. The shifter emits one `gearup` or `geardown` press, waits for `truck.engine.gear` to confirm that change, then queues the next step toward the selected destination. A missing acknowledgement times out the current step and cancels any unconsumed gear command. A separate single-step priority slot preserves safe post-neutral cruise recovery while cruise-resume retries are pending.
+   - Multi-gear requests are not queued as blind input bursts. The shifter emits one `gearup` or `geardown` press, waits for `truck.engine.gear` to confirm that change, then queues the next step toward the selected destination. A missing acknowledgement times out the current step and cancels any unconsumed gear command. A separate single-step priority slot preserves safe post-neutral cruise recovery while cruise-resume retries are pending. Once telemetry reports a nonzero selected cruise speed, pending resume requests and remaining retries are cancelled; any already-delivered cruise button press is still released on the next input frame.
 
 ## Source map
 
