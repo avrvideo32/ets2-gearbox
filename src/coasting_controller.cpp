@@ -14,6 +14,8 @@ constexpr float NEUTRAL_COASTING_RESTORE_SPEED = 2.5f;
 constexpr float RESTORE_THROTTLE_DEBOUNCE_UPDATES = 4.0f;
 constexpr float COAST_DOWNSHIFT_RPM_MARGIN = 200.0f;
 constexpr float COAST_DOWNSHIFT_FALLBACK_RATIO = 1.20f;
+constexpr unsigned MAX_NEUTRAL_RESTORE_FAILURES = 3;
+constexpr float NEUTRAL_RESTORE_RETRY_DELAY_UPDATES = 60.0f;
 
 float safe_coast_landing_rpm_limit(const PowertrainContext& context)
 {
@@ -591,6 +593,10 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     restore_in_progress_ = true;
     restore_wait_updates_ = 0;
     restore_throttle_updates_ = 0;
+    restore_failure_count_ = 0;
+    restore_pending_gear_ = 0;
+    restore_retry_delay_updates_ = 0.0f;
+    restore_retry_exhausted_ = false;
     // Ignore any clutch sample received before the hold was requested.
     restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
     restore_clutch_wait_logged_ = false;
@@ -616,7 +622,7 @@ void CoastingController::update_restore_logic(
     float& shift_wait_updates,
     float elapsed_updates)
 {
-    if (!restore_in_progress_ || shift_in_progress)
+    if (!restore_in_progress_ || shift_in_progress || restore_retry_exhausted_)
         return;
 
     (void)driver_wants_drive;
@@ -646,6 +652,14 @@ void CoastingController::update_restore_logic(
     }
     restore_clutch_wait_logged_ = false;
 
+    if (restore_retry_delay_updates_ > 0.0f)
+    {
+        restore_retry_delay_updates_ = std::max(
+            0.0f, restore_retry_delay_updates_ - std::max(0.0f, elapsed_updates));
+        if (restore_retry_delay_updates_ > 0.0f)
+            return;
+    }
+
     // The final gear acknowledgement is not enough on its own: require a
     // fresh, still-disengaged clutch sample after that acknowledgement before
     // releasing the clutch hold or resuming cruise.
@@ -655,6 +669,10 @@ void CoastingController::update_restore_logic(
         restore_target_gear_ = 0;
         restore_wait_updates_ = 0;
         restore_last_clutch_sample_sequence_ = 0;
+        restore_pending_gear_ = 0;
+        restore_retry_delay_updates_ = 0.0f;
+        restore_retry_exhausted_ = false;
+        restore_failure_count_ = 0;
         input.set_clutch_hold(false);
         remembered_gear_ = current_gear;
         post_neutral_recovery_ = true;
@@ -695,6 +713,7 @@ void CoastingController::update_restore_logic(
         shift_purpose = ShiftPurpose::restore;
         shift_wait_updates = 0;
         restore_wait_updates_ = config.restore_wait_updates;
+        restore_pending_gear_ = requested_gear;
         restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
 
         if (config.shift_logging && logger)
@@ -707,6 +726,93 @@ void CoastingController::update_restore_logic(
             logger(b);
         }
     }
+}
+
+void CoastingController::on_restore_step_timeout(
+    InputDevice& input,
+    int actual_gear,
+    int requested_gear,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (!restore_in_progress_ || requested_gear < 1)
+        return;
+
+    // The timed-out button may still have a scheduled release callback, but
+    // its queued command is cancelled. Never release the clutch here.
+    input.cancel_gear_command();
+    input.set_clutch_hold(true);
+    restore_pending_gear_ = requested_gear;
+    restore_wait_updates_ = 0.0f;
+    restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
+    restore_clutch_wait_logged_ = false;
+    ++restore_failure_count_;
+
+    if (restore_failure_count_ >= MAX_NEUTRAL_RESTORE_FAILURES)
+    {
+        restore_retry_exhausted_ = true;
+        restore_retry_delay_updates_ = 0.0f;
+        if (config.shift_logging && logger)
+        {
+            char message[240];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: neutral restore step %d -> %d timed out (%u/%u); automatic retries exhausted, saved target retained and clutch hold remains active. Select a gear manually to take over.",
+                actual_gear, requested_gear,
+                restore_failure_count_, MAX_NEUTRAL_RESTORE_FAILURES);
+            logger(message);
+        }
+        return;
+    }
+
+    restore_retry_exhausted_ = false;
+    restore_retry_delay_updates_ = NEUTRAL_RESTORE_RETRY_DELAY_UPDATES;
+    if (config.shift_logging && logger)
+    {
+        char message[240];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: neutral restore step %d -> %d timed out (%u/%u); recovery state and clutch hold retained. Retry after 1s and a fresh effective-clutch readback.",
+            actual_gear, requested_gear,
+            restore_failure_count_, MAX_NEUTRAL_RESTORE_FAILURES);
+        logger(message);
+    }
+}
+
+bool CoastingController::accept_late_restore_step_acknowledgement(
+    int confirmed_gear,
+    int effective_max_gear,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (!restore_in_progress_ ||
+        restore_pending_gear_ < 1 ||
+        confirmed_gear != restore_pending_gear_ ||
+        confirmed_gear > effective_max_gear)
+    {
+        return false;
+    }
+
+    remembered_gear_ = confirmed_gear;
+    restore_pending_gear_ = 0;
+    restore_retry_delay_updates_ = 0.0f;
+    restore_retry_exhausted_ = false;
+    restore_wait_updates_ = 0.0f;
+    // This readback may predate the delayed gear acknowledgement. Require a
+    // newer sample before another gear command or clutch release.
+    restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
+    restore_clutch_wait_logged_ = false;
+
+    if (config.shift_logging && logger)
+    {
+        char message[192];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: late restore acknowledgement accepted -> gear %d; recovery remains protected.",
+            confirmed_gear);
+        logger(message);
+    }
+    return true;
 }
 
 void CoastingController::on_shift_confirmed(
@@ -742,6 +848,8 @@ void CoastingController::on_shift_confirmed(
         // Gear telemetry acknowledges the step. The restore state machine
         // releases the clutch only after a newer clutch readback arrives.
         remembered_gear_ = confirmed_gear;
+        restore_pending_gear_ = 0;
+        restore_retry_delay_updates_ = 0.0f;
         restore_wait_updates_ = 0.0f;
         restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
         restore_clutch_wait_logged_ = false;
@@ -764,6 +872,10 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
     resume_cruise_after_restore_ = false;
     restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
     restore_clutch_wait_logged_ = false;
+    restore_retry_exhausted_ = false;
+    restore_failure_count_ = 0;
+    restore_pending_gear_ = 0;
+    restore_retry_delay_updates_ = 0.0f;
     input.cancel_gear_command();
     input.set_clutch_hold(false);
 
@@ -800,5 +912,9 @@ void CoastingController::reset()
     clutch_sample_sequence_ = 0;
     restore_last_clutch_sample_sequence_ = 0;
     restore_clutch_wait_logged_ = false;
+    restore_retry_exhausted_ = false;
+    restore_failure_count_ = 0;
+    restore_pending_gear_ = 0;
+    restore_retry_delay_updates_ = 0.0f;
 }
 }
