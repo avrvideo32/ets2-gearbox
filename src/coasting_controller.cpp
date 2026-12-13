@@ -9,10 +9,69 @@ namespace
 {
 constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
-constexpr float NEUTRAL_COASTING_MIN_SPEED = 4.5f;
+constexpr float IN_GEAR_COASTING_MIN_SPEED = 4.5f;
 constexpr float NEUTRAL_COASTING_RESTORE_SPEED = 2.5f;
 constexpr float RESTORE_THROTTLE_DEBOUNCE_UPDATES = 4.0f;
+constexpr float COAST_DOWNSHIFT_RPM_MARGIN = 200.0f;
+constexpr float COAST_DOWNSHIFT_FALLBACK_RATIO = 1.20f;
 constexpr unsigned MAX_RECOVERY_BURST = 16;
+
+float safe_coast_landing_rpm_limit(const PowertrainContext& context)
+{
+    const float limit = std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+        ? context.rpm_limit
+        : 2300.0f;
+    return std::max(800.0f, limit - COAST_DOWNSHIFT_RPM_MARGIN);
+}
+
+bool coast_downshift_is_safe(
+    int target_gear,
+    float speed,
+    float current_rpm,
+    const PowertrainContext& context)
+{
+    if (target_gear < 1 || !std::isfinite(speed))
+        return false;
+
+    float landing_rpm = 0.0f;
+    if (context.has_exact_ratios())
+    {
+        landing_rpm = context.calculate_engine_rpm(target_gear, speed);
+    }
+    else
+    {
+        if (!std::isfinite(current_rpm) || current_rpm <= 0.0f)
+            return false;
+        landing_rpm = current_rpm * COAST_DOWNSHIFT_FALLBACK_RATIO;
+    }
+
+    return std::isfinite(landing_rpm) &&
+           landing_rpm > 0.0f &&
+           landing_rpm <= safe_coast_landing_rpm_limit(context);
+}
+
+int select_safe_coast_target(
+    int current_gear,
+    float speed,
+    float current_rpm,
+    int minimum_gear,
+    unsigned requested_steps,
+    const PowertrainContext& context)
+{
+    const int lower_bound = std::clamp(minimum_gear, 1, std::max(1, current_gear));
+    const unsigned steps = std::min<unsigned>(
+        requested_steps,
+        static_cast<unsigned>(std::max(0, current_gear - lower_bound)));
+
+    for (unsigned step = steps; step > 0; --step)
+    {
+        const int candidate = current_gear - static_cast<int>(step);
+        if (coast_downshift_is_safe(candidate, speed, current_rpm, context))
+            return candidate;
+    }
+
+    return current_gear;
+}
 
 int rolling_recovery_min_gear(float speed, int takeoff_gear, int effective_max_gear)
 {
@@ -47,52 +106,161 @@ void CoastingController::on_throttle_sample(float sim_throttle, float driver_thr
         effective_throttle_zero_updates_ = 0;
 }
 
-bool CoastingController::should_start_coasting(bool manual_driver_wants_drive, float grace_updates, bool brake_active, float sim_throttle, int current_gear, float current_speed, const Config& config, const PowertrainContext& context) const
+bool CoastingController::should_start_coasting(
+    bool manual_driver_wants_drive,
+    float grace_updates,
+    bool brake_active,
+    float sim_throttle,
+    int current_gear,
+    float current_speed,
+    const Config& config,
+    const PowertrainContext& context,
+    bool cruise_active) const
 {
-    if (!config.neutral_coasting_enabled)
+    if (!config.in_gear_coasting_enabled ||
+        in_gear_coasting_ ||
+        cruise_active)
+    {
         return false;
+    }
 
     if (!std::isfinite(current_speed) || !std::isfinite(sim_throttle))
         return false;
 
     const float abs_speed = std::fabs(current_speed);
-    if (abs_speed < NEUTRAL_COASTING_MIN_SPEED)
+    if (abs_speed < IN_GEAR_COASTING_MIN_SPEED || current_gear <= 1)
         return false;
     if (config.grade_detection_enabled && context.grade_percent > 2.5f)
         return false;
     if (manual_driver_wants_drive || grace_updates > 0 || brake_active)
         return false;
-    if (sim_throttle > THROTTLE_RELEASE_THRESHOLD || current_gear <= 0)
+    if (sim_throttle > THROTTLE_RELEASE_THRESHOLD)
         return false;
 
     return effective_throttle_zero_updates_ >= config.coast_zero_throttle_delay_updates;
 }
 
-void CoastingController::start_coasting(int current_gear, float current_speed, float current_cruise, const Config& config, const std::function<void(const char*)>& logger)
+bool CoastingController::start_coasting(
+    int current_gear,
+    float current_speed,
+    float current_rpm,
+    int minimum_gear,
+    int effective_max_gear,
+    const Config& config,
+    const PowertrainContext& context,
+    const std::function<void(const char*)>& logger)
 {
-    if (current_gear <= 0 || !std::isfinite(current_speed) || !std::isfinite(current_cruise))
+    if (current_gear <= 1 ||
+        current_gear > effective_max_gear ||
+        !std::isfinite(current_speed) ||
+        !std::isfinite(current_rpm))
     {
-        neutral_in_progress_ = false;
-        return;
+        return false;
     }
 
-    neutral_in_progress_ = true;
-    restore_in_progress_ = false;
+    const int target = select_safe_coast_target(
+        current_gear,
+        std::fabs(current_speed),
+        current_rpm,
+        minimum_gear,
+        config.coast_downshift_gears,
+        context);
+
+    if (target >= current_gear)
+        return false;
+
+    in_gear_coasting_ = true;
     remembered_gear_ = current_gear;
+    coast_target_gear_ = target;
     coasting_start_speed_ = std::fabs(current_speed);
-    remembered_cruise_speed_ = (current_cruise > 0.10f) ? current_cruise : 0.0f;
-    restore_target_gear_ = 0;
-    restore_wait_updates_ = 0;
+    remembered_cruise_speed_ = 0.0f;
+    coast_wait_updates_ = 0.0f;
 
     if (config.shift_logging && logger)
     {
-        char b[220];
-        if (remembered_cruise_speed() > 0.10f)
-            std::snprintf(b, sizeof(b), "EcoDrive: coasting -> neutral from gear %d (remembered %d, cruise %.2f m/s)", current_gear, remembered_gear_, remembered_cruise_speed_);
-        else
-            std::snprintf(b, sizeof(b), "EcoDrive: coasting -> neutral from gear %d (remembered %d)", current_gear, remembered_gear_);
-        logger(b);
+        char message[240];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: in-gear coast %d -> %d (target, up to %u downshift%s) | speed %.2f m/s",
+            current_gear, target, static_cast<unsigned>(current_gear - target),
+            current_gear - target == 1 ? "" : "s", std::fabs(current_speed));
+        logger(message);
     }
+
+    return true;
+}
+
+void CoastingController::update_gear_coasting(
+    InputDevice& input,
+    int current_gear,
+    float current_speed,
+    float current_rpm,
+    int minimum_gear,
+    int effective_max_gear,
+    float drive_grace_updates,
+    const Config& config,
+    const std::function<void(const char*)>& logger,
+    bool& shift_in_progress,
+    int& requested_gear,
+    ShiftPurpose& shift_purpose,
+    float& shift_wait_updates,
+    const PowertrainContext& context,
+    float elapsed_updates)
+{
+    if (!in_gear_coasting_)
+        return;
+
+    if (current_gear < 1 || current_gear > effective_max_gear ||
+        current_gear <= coast_target_gear_)
+    {
+        if (current_gear < 1 || current_gear > effective_max_gear)
+            stop_gear_coasting();
+        return;
+    }
+
+    if (shift_in_progress || drive_grace_updates > 0.0f)
+        return;
+
+    coast_wait_updates_ += std::max(0.0f, elapsed_updates);
+    if (coast_wait_updates_ < static_cast<float>(config.restore_wait_updates))
+        return;
+
+    const int next_gear = current_gear - 1;
+    const int safe_minimum = std::clamp(minimum_gear, 1, effective_max_gear);
+    if (next_gear < safe_minimum ||
+        !coast_downshift_is_safe(next_gear, current_speed, current_rpm, context))
+    {
+        if (config.shift_logging && logger)
+            logger("EcoDrive: in-gear coast stopped; next downshift is not RPM-safe.");
+        stop_gear_coasting();
+        return;
+    }
+
+    if (!input.request_command(InputDevice::Command::gear_down))
+        return;
+
+    shift_in_progress = true;
+    requested_gear = next_gear;
+    shift_purpose = ShiftPurpose::coast_downshift;
+    shift_wait_updates = 0.0f;
+    coast_wait_updates_ = 0.0f;
+
+    if (config.shift_logging && logger)
+    {
+        char message[180];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: COAST downshift request %d -> %d (one acknowledged step)",
+            current_gear, next_gear);
+        logger(message);
+    }
+}
+
+void CoastingController::stop_gear_coasting()
+{
+    in_gear_coasting_ = false;
+    coast_target_gear_ = 0;
+    coast_wait_updates_ = 0.0f;
 }
 
 int CoastingController::calculate_speed_matched_gear(float speed, int takeoff_gear, int remembered, int effective_max_gear, const PowertrainContext& context) const
@@ -188,7 +356,6 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     restore_target_gear_ = std::clamp(std::max(safe_minimum, restore_target_gear_), takeoff, safe_max);
     post_neutral_recovery_ = false;
     restore_in_progress_ = true;
-    neutral_in_progress_ = false;
     restore_wait_updates_ = 0;
     restore_throttle_updates_ = 0;
 
@@ -197,51 +364,6 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
         char b[280];
         std::snprintf(b, sizeof(b), "EcoDrive: neutral -> FAST restoring gear %d (remembered %d, speed %.2f m/s%s%s)", restore_target_gear_, remembered, abs_speed, cruise_restore_needed ? ", cruise speed threshold reached" : "", force_restore ? ", forced safety restore" : "");
         logger(b);
-    }
-}
-
-void CoastingController::update_neutral_logic(InputDevice& input, int current_gear, float speed, float speed_delta, float driver_throttle, bool cruise_active, bool driver_wants_drive, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, bool& shift_in_progress, int& requested_gear, ShiftPurpose& shift_purpose, float& shift_wait_updates, const PowertrainContext& context)
-{
-    (void)speed_delta;
-    const float abs_speed = std::fabs(speed);
-    const bool has_cruise_memory = remembered_cruise_speed() > 0.10f;
-    const bool speed_below_cruise = has_cruise_memory && abs_speed <= remembered_cruise_speed() - 0.05f;
-    const bool driver_throttle_request = driver_throttle >= config.restore_throttle || restore_throttle_updates_ >= RESTORE_THROTTLE_DEBOUNCE_UPDATES;
-
-    if (current_gear == 0 && neutral_in_progress_ && (driver_throttle_request || speed_below_cruise || abs_speed <= NEUTRAL_COASTING_RESTORE_SPEED))
-    {
-        start_restore_if_needed(input, current_gear, speed, driver_throttle, cruise_active, driver_throttle_request || speed_below_cruise, shift_in_progress, minimum_gear, effective_max_gear, config, logger, context, false);
-        return;
-    }
-
-    if (current_gear == 0 && neutral_in_progress_)
-        return;
-
-    if (current_gear <= 0)
-    {
-        neutral_in_progress_ = false;
-        restore_throttle_updates_ = 0;
-        return;
-    }
-
-    if (shift_in_progress)
-        return;
-    if (driver_wants_drive && !cruise_active)
-        return;
-
-    if (input.request_command(InputDevice::Command::neutral))
-    {
-        shift_in_progress = true;
-        requested_gear = 0;
-        shift_purpose = ShiftPurpose::neutralize;
-        shift_wait_updates = 0;
-
-        if (config.shift_logging && logger)
-        {
-            char b[180];
-            std::snprintf(b, sizeof(b), "EcoDrive: COAST request %d -> %d", current_gear, requested_gear);
-            logger(b);
-        }
     }
 }
 
@@ -314,22 +436,27 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
     }
 }
 
-void CoastingController::on_shift_confirmed(InputDevice& input, ShiftPurpose purpose, int confirmed_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger)
+void CoastingController::on_shift_confirmed(
+    InputDevice& input,
+    ShiftPurpose purpose,
+    int confirmed_gear,
+    int effective_max_gear,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
 {
     if (purpose == ShiftPurpose::neutralize)
     {
-        neutral_in_progress_ = (confirmed_gear == 0);
-        restore_in_progress_ = false;
-        restore_target_gear_ = 0;
-
-        if (confirmed_gear == 0)
-        {
-            input.cancel_burst();
-            input.set_clutch_hold(false);
-            if (config.shift_logging && logger) logger("EcoDrive: neutral confirmed; coasting state active.");
-        }
+        input.cancel_burst();
+        input.set_clutch_hold(false);
     }
-    else if (purpose == ShiftPurpose::restore && confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
+    else if (purpose == ShiftPurpose::coast_downshift &&
+             confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
+    {
+        remembered_gear_ = confirmed_gear;
+        coast_wait_updates_ = 0.0f;
+    }
+    else if (purpose == ShiftPurpose::restore &&
+             confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
     {
         remembered_gear_ = confirmed_gear;
         if (confirmed_gear >= restore_target_gear_)
@@ -342,7 +469,8 @@ void CoastingController::on_shift_confirmed(InputDevice& input, ShiftPurpose pur
             if (remembered_cruise_speed() > 0.10f)
             {
                 input.request_command(InputDevice::Command::cruise_resume);
-                if (config.shift_logging && logger) logger("EcoDrive: gear 1 restoration complete -> queued cruise resume.");
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: gear 1 restoration complete -> queued cruise resume.");
             }
             else if (config.shift_logging && logger)
             {
@@ -354,10 +482,10 @@ void CoastingController::on_shift_confirmed(InputDevice& input, ShiftPurpose pur
 
 void CoastingController::on_manual_override(InputDevice& input, int confirmed_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger)
 {
+    stop_gear_coasting();
     restore_in_progress_ = false;
     restore_target_gear_ = 0;
     restore_wait_updates_ = 0;
-    neutral_in_progress_ = false;
     post_neutral_recovery_ = false;
     remembered_cruise_speed_ = 0.0f;
     input.cancel_burst();
@@ -380,7 +508,7 @@ void CoastingController::reset()
     remembered_gear_ = 0;
     coasting_start_speed_ = 0.0f;
     remembered_cruise_speed_ = 0.0f;
-    neutral_in_progress_ = false;
+    stop_gear_coasting();
     restore_in_progress_ = false;
     restore_target_gear_ = 0;
     restore_wait_updates_ = 0;
