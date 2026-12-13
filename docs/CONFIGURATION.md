@@ -84,7 +84,7 @@ The learner groups observations by source/target gear, throttle band, and speed 
 | --- | --- | --- | --- |
 | `brake_downshift_enabled` | `true` | Boolean | Enables automatic downshifts while the driver is braking, above the minimum speed threshold. |
 | `brake_downshift_threshold` | 0.15 | 0.05–1.00 | Normalized brake-input threshold. Braking must remain active for several telemetry updates, and throttle must be nearly released, before a downshift is requested. |
-| `grade_detection_enabled` | `false` | Boolean | Opts into the experimental filtered grade estimate and its shift-threshold/coasting bias. Disabled by default until in-game comparisons establish that the Z component of local linear acceleration tracks road pitch rather than acceleration/braking.
+| `grade_detection_enabled` | `false` | Boolean | Opts into the experimental filtered grade estimate and its shift-threshold/coasting bias. Disabled by default until in-game comparisons establish that the Z component of local linear acceleration tracks road pitch rather than acceleration/braking. |
 | `retarder_downshift_enabled` | `true` | Boolean | Enables downshifts when either the retarder or motor brake is active, subject to speed and safe landing-RPM checks. |
 | `speed_limit_awareness_enabled` | `true` | Boolean | Enables the speed-limit hold that suppresses upshifts near the detected navigation speed limit. When disabled, the gearbox ignores that hold condition. |
 
