@@ -858,6 +858,80 @@ TEST_CASE(coasting_keeps_manual_neutral_without_a_drive_request)
     CHECK(!input.is_clutch_held());
 }
 
+TEST_CASE(coasting_preserves_intentional_manual_neutral_without_drive_request)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+
+    // Neutral without an explicit request remains the driver's choice.
+    CHECK(!coasting.should_restore_from_neutral(
+        0, 0.0f, false, false, config));
+    CHECK(!coasting.should_restore_from_neutral(
+        0, config.restore_throttle - 0.01f, false, false, config));
+    CHECK(!coasting.should_restore_from_neutral(
+        0, std::numeric_limits<float>::quiet_NaN(), false, false, config));
+
+    // Do not change gear, hold clutch, or queue input while the player
+    // remains in neutral without throttle or active cruise.
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, false, false, false,
+        1, 6, config, quiet_log, standard_powertrain());
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 0);
+    CHECK(!input.is_clutch_held());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(coasting_neutral_recovery_only_applies_in_neutral_and_when_idle)
+{
+    Config config;
+    CoastingController coasting;
+
+    // Any selected gear other than neutral must bypass neutral recovery.
+    CHECK(!coasting.should_restore_from_neutral(
+        1, 1.0f, true, true, config));
+    CHECK(!coasting.should_restore_from_neutral(
+        6, 1.0f, true, true, config));
+    CHECK(!coasting.should_restore_from_neutral(
+        -1, 1.0f, true, true, config));
+
+    // Do not start a second recovery while one is already in progress.
+    coasting.set_restore_in_progress(true);
+    CHECK(!coasting.should_restore_from_neutral(
+        0, 1.0f, true, true, config));
+}
+
+TEST_CASE(coasting_rolling_neutral_drive_request_defers_without_safe_ratios)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+
+    CHECK(coasting.should_restore_from_neutral(
+        0, 0.25f, false, false, config));
+
+    // The request is recognized, but no guessed moving gear is engaged when
+    // the transmission ratios needed to prove safe landing RPM are missing.
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.25f, false, true, false,
+        1, 6, config, quiet_log, PowertrainContext{});
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 0);
+    CHECK(!input.is_clutch_held());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(coasting_recovers_external_neutral_on_rolling_driver_throttle)
 {
     Config config;
