@@ -14,7 +14,7 @@ constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 
 // FIX: reject fuel noise and impossible single-sample fuel drops.
 constexpr float FUEL_NOISE_THRESHOLD = 0.005f;
-constexpr float FUEL_MAX_DROP_PER_SAMPLE = 0.20f;
+constexpr float MAX_METRIC_SAMPLE_SECONDS = 0.25f;
 
 }
 
@@ -23,6 +23,9 @@ void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
     if (!std::isfinite(dt) || dt <= 0.0f || dt >= 1.0f || !std::isfinite(speed))
         return;
 
+    // A long rendering stall must not be interpreted as continuous travel
+    // using one stale speed sample. Match the control loop's 250 ms resume cap.
+    dt = std::min(dt, MAX_METRIC_SAMPLE_SECONDS);
     const float abs_speed = std::fabs(speed);
     auto update = [&](Metrics& metrics)
     {
@@ -48,6 +51,14 @@ void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
     update(session_metrics_);
 }
 
+void TripTracker::reset_fuel_baseline()
+{
+    metrics_.initial_fuel = -1.0f;
+    metrics_.current_fuel = -1.0f;
+    session_metrics_.initial_fuel = -1.0f;
+    session_metrics_.current_fuel = -1.0f;
+}
+
 void TripTracker::on_fuel_sample(float fuel_amount)
 {
     if (!std::isfinite(fuel_amount) || fuel_amount < 0.0f)
@@ -63,15 +74,11 @@ void TripTracker::on_fuel_sample(float fuel_amount)
         }
 
         const float delta = metrics.current_fuel - fuel_amount;
-        if (delta > FUEL_MAX_DROP_PER_SAMPLE)
-        {
-            // Likely telemetry glitch/refuel snap. Resync but do not consume.
-        }
-        else if (delta > FUEL_NOISE_THRESHOLD)
-        {
+        if (delta > FUEL_NOISE_THRESHOLD)
             metrics.fuel_consumed += delta;
-        }
 
+        // An increase is a refuel or tank adjustment; moving the baseline
+        // forward prevents the increase from cancelling earlier consumption.
         metrics.current_fuel = fuel_amount;
     };
 

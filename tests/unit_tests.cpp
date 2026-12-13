@@ -1008,6 +1008,22 @@ TEST_CASE(telemetry_frame_end_orchestration_pauses_shifting_when_required_channe
 
 
 
+
+TEST_CASE(telemetry_fuel_channel_requests_each_frame_updates)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    const auto fuel_subscription = std::find_if(
+        fixture.host.channels.begin(), fixture.host.channels.end(),
+        [](const FakeSCSChannelSubscription& channel) {
+            return channel.name == "truck.fuel.amount";
+        });
+    CHECK(fuel_subscription != fixture.host.channels.end());
+    if (fuel_subscription != fixture.host.channels.end())
+        CHECK((fuel_subscription->flags & SCS_TELEMETRY_CHANNEL_FLAG_each_frame) != 0);
+}
+
 TEST_CASE(telemetry_registration_optional_failures_are_reported_but_do_not_abort)
 {
     FakeTelemetryRegistrationApi api;
@@ -1752,7 +1768,6 @@ TEST_CASE(trip_tracker_ignores_invalid_sample_durations_and_non_finite_telemetry
     TripTracker tracker;
     tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.0f);
     tracker.on_rpm_sample(1000.0f, 10.0f, 3, -0.5f);
-    tracker.on_rpm_sample(1000.0f, 10.0f, 3, 1.0f);
     tracker.on_rpm_sample(
         1000.0f, 10.0f, 3, std::numeric_limits<float>::quiet_NaN());
     tracker.on_rpm_sample(
@@ -1761,6 +1776,19 @@ TEST_CASE(trip_tracker_ignores_invalid_sample_durations_and_non_finite_telemetry
     CHECK_NEAR(tracker.metrics().distance_meters, 0.0f, 0.001f);
     CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.0f, 0.001f);
     CHECK_EQ(tracker.metrics().rpm_sample_count, 0ull);
+}
+
+TEST_CASE(trip_tracker_caps_long_frame_pauses_before_integrating_distance)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.9f);
+    tracker.on_rpm_sample(1100.0f, 20.0f, 3, 10.0f);
+
+    // Both samples are limited to 250 ms so a stale speed after a pause
+    // cannot generate a large fictitious distance or drive time.
+    CHECK_NEAR(tracker.metrics().distance_meters, 7.5f, 0.001f);
+    CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.5f, 0.001f);
+    CHECK_EQ(tracker.metrics().rpm_sample_count, 2ull);
 }
 
 TEST_CASE(trip_tracker_does_not_add_invalid_rpm_to_average)
@@ -1774,7 +1802,7 @@ TEST_CASE(trip_tracker_does_not_add_invalid_rpm_to_average)
     CHECK_EQ(tracker.metrics().rpm_sample_count, 0ull);
 }
 
-TEST_CASE(trip_tracker_filters_fuel_noise_and_large_single_sample_drops)
+TEST_CASE(trip_tracker_counts_fuel_drops_between_change_only_or_sparse_samples)
 {
     TripTracker tracker;
     tracker.on_fuel_sample(100.0f);
@@ -1784,12 +1812,40 @@ TEST_CASE(trip_tracker_filters_fuel_noise_and_large_single_sample_drops)
     tracker.on_fuel_sample(99.897f);
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.1f, 0.001f);
 
-    // Large discontinuity is treated as a refuel/glitch and used as a new base.
+    // A drop greater than 0.20 L can be real consumption between updates.
     tracker.on_fuel_sample(99.50f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.1f, 0.001f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.497f, 0.001f);
 
-    tracker.on_fuel_sample(99.35f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.25f, 0.001f);
+    // Refuelling moves the baseline forward but never subtracts prior use.
+    tracker.on_fuel_sample(150.0f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.497f, 0.001f);
+    tracker.on_fuel_sample(149.70f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.797f, 0.001f);
+}
+
+
+TEST_CASE(trip_tracker_rebases_fuel_after_vehicle_change_without_clearing_session_totals)
+{
+    TripTracker tracker;
+    tracker.on_fuel_sample(100.0f);
+    tracker.on_fuel_sample(99.8f);
+    tracker.on_rpm_sample(1200.0f, 10.0f, 4, 0.25f);
+
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.2f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
+    const float distance_before_swap = tracker.session_metrics().distance_meters;
+
+    tracker.reset_fuel_baseline();
+    tracker.on_fuel_sample(35.0f); // First value for the newly selected truck.
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.2f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
+    CHECK_NEAR(tracker.metrics().initial_fuel, 35.0f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().current_fuel, 35.0f, 0.001f);
+
+    tracker.on_fuel_sample(34.7f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.5f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.5f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().distance_meters, distance_before_swap, 0.001f);
 }
 
 TEST_CASE(trip_tracker_ignores_non_finite_and_negative_fuel_samples)

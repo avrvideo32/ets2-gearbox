@@ -27,7 +27,6 @@ constexpr const char* CHANNEL_WORLD_PLACEMENT = "truck.world.placement";
 constexpr const char* CHANNEL_MOTOR_BRAKE = "truck.brake.motor";
 constexpr const char* CHANNEL_RETARDER_LEVEL = "truck.brake.retarder";
 constexpr const char* CHANNEL_SPEED_LIMIT = "truck.navigation.speed.limit";
-constexpr const char* CHANNEL_AVG_CONSUMPTION = "truck.fuel.consumption.average";
 
 constexpr float THROTTLE_ACTIVE_THRESHOLD = 0.05f;
 constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
@@ -166,7 +165,7 @@ void Telemetry::reset_runtime_state()
     clutch_.store(0.0f, std::memory_order_relaxed);
     gear_.store(0, std::memory_order_relaxed);
     cruise_control_.store(0.0f, std::memory_order_relaxed);
-    fuel_.store(0.0f, std::memory_order_relaxed);
+    fuel_.store(-1.0f, std::memory_order_relaxed);
 
     last_rpm_update_ns_.store(0, std::memory_order_relaxed);
     last_speed_update_ns_.store(0, std::memory_order_relaxed);
@@ -225,12 +224,11 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
 
         { CHANNEL_CRUISE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
-        { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
-        { CHANNEL_AVG_CONSUMPTION, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false }
     };
 
     const TelemetryEventRegistration events[] =
@@ -443,15 +441,6 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
             powertrain_context_.speed_limit_mps = sample;
         }
     }
-    else if (std::strcmp(name, CHANNEL_AVG_CONSUMPTION) == 0 && value->type == SCS_VALUE_TYPE_float)
-    {
-        const float sample = value->value_float.value;
-        if (std::isfinite(sample) && sample >= 0.0f && sample <= 1000.0f)
-        {
-            std::lock_guard<std::mutex> lock(state_mutex_);
-            powertrain_context_.avg_fuel_consumption = sample;
-        }
-    }
 }
 void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config)
 {
@@ -488,7 +477,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             powertrain_context_.motor_brake_active = false;
             powertrain_context_.retarder_level = 0;
             powertrain_context_.speed_limit_mps = 0.0f;
-            powertrain_context_.avg_fuel_consumption = 0.0f;
+            fuel_.store(-1.0f, std::memory_order_relaxed);
             detected_forward_gears_ = 0;
             detected_rpm_limit_ = 2300.0f;
 
@@ -591,6 +580,9 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
 
     if (truck_configuration)
     {
+        // Fuel values belong to the selected vehicle. Wait for a fresh channel
+        // sample instead of comparing the new tank against the previous truck.
+        trip_tracker_.reset_fuel_baseline();
         if (!configured_learning_key.empty())
         {
             load_learning_for_truck(configured_learning_key);

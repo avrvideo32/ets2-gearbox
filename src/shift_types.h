@@ -42,8 +42,7 @@ struct PowertrainContext
     // Navigation Speed Limit
     float speed_limit_mps{0.0f};
 
-    // Fuel Consumption & RPM Limit
-    float avg_fuel_consumption{0.0f};
+    // Engine RPM Limit
     float rpm_limit{2300.0f};
 
     bool has_valid_differential_ratio() const
