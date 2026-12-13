@@ -11,8 +11,6 @@ namespace ecodrive
 {
 namespace
 {
-Telemetry* g_telemetry = nullptr;
-
 constexpr const char* CHANNEL_RPM = "truck.engine.rpm";
 constexpr const char* CHANNEL_SPEED = "truck.speed";
 constexpr const char* CHANNEL_THROTTLE = "truck.effective.throttle";
@@ -95,17 +93,65 @@ std::string learning_path_for_id(const std::string& id)
 Telemetry::Telemetry(InputDevice& input_device)
     : input_device_(input_device)
 {
-    g_telemetry = this;
+}
+
+void Telemetry::reset_runtime_state()
+{
+    input_device_.cancel_pending_commands();
+    shifter_.reset();
+    coasting_.reset();
+    adaptive_learner_.cancel_observation();
+
+    powertrain_context_ = {};
+    detected_forward_gears_ = 0;
+    detected_rpm_limit_ = 0.0f;
+    truck_brand_.clear();
+    truck_name_.clear();
+    truck_id_.clear();
+
+    rpm_.store(0.0f, std::memory_order_relaxed);
+    speed_.store(0.0f, std::memory_order_relaxed);
+    throttle_.store(0.0f, std::memory_order_relaxed);
+    input_throttle_.store(0.0f, std::memory_order_relaxed);
+    input_brake_.store(0.0f, std::memory_order_relaxed);
+    clutch_.store(0.0f, std::memory_order_relaxed);
+    gear_.store(0, std::memory_order_relaxed);
+    cruise_control_.store(0.0f, std::memory_order_relaxed);
+    fuel_.store(0.0f, std::memory_order_relaxed);
+
+    last_rpm_update_ns_.store(0, std::memory_order_relaxed);
+    last_speed_update_ns_.store(0, std::memory_order_relaxed);
+    last_throttle_update_ns_.store(0, std::memory_order_relaxed);
+    last_input_throttle_update_ns_.store(0, std::memory_order_relaxed);
+    last_brake_update_ns_.store(0, std::memory_order_relaxed);
+    last_gear_update_ns_.store(0, std::memory_order_relaxed);
+    telemetry_stale_warning_active_ = false;
+    input_inactive_warning_active_ = false;
+
+    minimum_gear_ = 0;
+    engine_running_ = false;
+    minimum_gear_locked_ = false;
+    previous_gear_ = 0;
+    previous_speed_ = 0.0f;
+    speed_delta_ = 0.0f;
+    previous_cruise_ = 0.0f;
+    last_frame_time_ = {};
+    throttle_active_ = false;
+    throttle_active_updates_ = 0.0f;
+    throttle_inactive_updates_ = 0.0f;
+    telemetry_log_counter_ = 0;
+    file_log_flush_counter_ = 0;
 }
 
 scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& params)
 {
-    if (initialized_)
+    if (initialized_.load(std::memory_order_acquire))
         return SCS_RESULT_already_registered;
     if (!params.register_for_channel || !params.unregister_from_channel ||
         !params.register_for_event || !params.unregister_from_event)
         return SCS_RESULT_invalid_parameter;
 
+    reset_runtime_state();
     log_ = params.common.log;
     unregister_from_channel_ = params.unregister_from_channel;
     unregister_from_event_ = params.unregister_from_event;
@@ -167,7 +213,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         return registration_result;
     }
 
-    initialized_ = true;
+    initialized_.store(true, std::memory_order_release);
     minimum_gear_ = calculate_dynamic_takeoff_gear();
     log("EcoDrive: Telemetry subsystem successfully initialized.");
     return SCS_RESULT_ok;
@@ -175,22 +221,24 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 
 void Telemetry::shutdown()
 {
-    if (!initialized_ && registration_state_.empty() && !file_log_.is_open())
+    if (!initialized_.load(std::memory_order_acquire) &&
+        registration_state_.empty() && !file_log_.is_open())
         return;
 
+    // Make any late SDK callback a no-op before unregistering subscriptions.
+    initialized_.store(false, std::memory_order_release);
     registration_state_.unregister_all(
         unregister_from_channel_,
         unregister_from_event_,
         [this](const char* message) { this->log(message); });
 
     save_learning_for_current_truck();
-    input_device_.cancel_pending_commands();
+    reset_runtime_state();
     input_device_.set_logger({});
     close_file_log();
     unregister_from_channel_ = nullptr;
     unregister_from_event_ = nullptr;
     log_ = nullptr;
-    initialized_ = false;
 }
 
 SCSAPI_VOID Telemetry::telemetry_channel_callback(const scs_string_t name, const scs_u32_t index, const scs_value_t* const value, const scs_context_t context)
@@ -202,14 +250,20 @@ SCSAPI_VOID Telemetry::telemetry_channel_callback(const scs_string_t name, const
 SCSAPI_VOID Telemetry::telemetry_configuration_callback(const scs_event_t, const void* const event_info, const scs_context_t context)
 {
     auto* self = static_cast<Telemetry*>(context);
-    if (self && event_info)
-        self->handle_configuration(static_cast<const scs_telemetry_configuration_t*>(event_info));
+    if (self &&
+        self->initialized_.load(std::memory_order_acquire) &&
+        event_info)
+    {
+        self->handle_configuration(
+            static_cast<const scs_telemetry_configuration_t*>(event_info));
+    }
 }
 
 SCSAPI_VOID Telemetry::telemetry_frame_end_callback(const scs_event_t, const void* const, const scs_context_t context)
 {
     auto* self = static_cast<Telemetry*>(context);
-    if (self) self->on_frame_end();
+    if (self && self->initialized_.load(std::memory_order_acquire))
+        self->on_frame_end();
 }
 
 void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, const scs_value_t* const value)
