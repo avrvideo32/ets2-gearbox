@@ -295,7 +295,8 @@ void Shifter::on_speed_sample(
     const Config& config,
     AdaptiveLearner& learner,
     const std::function<void(const char*)>& logger,
-    float elapsed_updates)
+    float elapsed_updates,
+    float engine_rpm_limit)
 {
     const float elapsed = std::max(0.0f, elapsed_updates);
     if (!shift_in_progress_ &&
@@ -370,7 +371,8 @@ void Shifter::on_speed_sample(
             learner.observation_target_gear() == current_gear)
         {
             learner.finish_observation(
-                new_speed, current_rpm, true, config.shift_logging, logger);
+                new_speed, current_rpm, true, config.shift_logging, logger,
+                engine_rpm_limit);
         }
 
         if (config.shift_logging && logger)
@@ -391,7 +393,7 @@ void Shifter::on_speed_sample(
     {
         learner.on_speed_update(
             new_speed, current_rpm, current_gear, config.shift_logging, logger,
-            elapsed);
+            elapsed, engine_rpm_limit);
     }
 
     if (cruise_blocked_upshift_gear_ > 0 &&
