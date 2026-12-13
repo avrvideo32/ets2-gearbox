@@ -459,8 +459,14 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
 }
 void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config)
 {
-    if (!config || !config->id || !config->attributes)
+    if (!config || !config->id)
         return;
+
+    // Treat a null attribute list as an empty configuration snapshot. In
+    // particular, it must not bypass the incomplete-truck safety gate.
+    scs_named_value_t empty_attributes{};
+    const scs_named_value_t* attributes =
+        config->attributes ? config->attributes : &empty_attributes;
 
     const bool truck_configuration =
         std::strcmp(config->id, SCS_TELEMETRY_CONFIG_truck) == 0;
@@ -500,7 +506,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             fuel_.store(-1.0f, std::memory_order_relaxed);
             detected_forward_gears_ = 0;
 
-            for (const scs_named_value_t* current = config->attributes;
+            for (const scs_named_value_t* current = attributes;
                  current->name != nullptr; ++current)
             {
                 if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand) == 0 &&
@@ -594,7 +600,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             active_job_cargo_mass_kg_ = 0.0f;
             powertrain_context_.has_job = false;
             powertrain_context_.cargo_mass_kg = 0.0f;
-            for (const scs_named_value_t* current = config->attributes;
+            for (const scs_named_value_t* current = attributes;
                  current->name != nullptr; ++current)
             {
                 if (std::strcmp(current->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_mass) == 0 &&
