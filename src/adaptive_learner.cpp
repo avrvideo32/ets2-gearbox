@@ -519,6 +519,19 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             value.confidence = std::min(
                 0.5f, 0.5f * static_cast<float>(value.attempts) /
                           ADAPTIVE_CONFIDENCE_SAMPLE_TARGET);
+            if (value.attempts > 1)
+            {
+                // Unknown historical spread must not become falsely certain
+                // after just one new sample is appended to a legacy profile.
+                value.speed_loss_m2 =
+                    ADAPTIVE_SPEED_LOSS_STABILITY_SCALE *
+                    ADAPTIVE_SPEED_LOSS_STABILITY_SCALE *
+                    static_cast<float>(value.attempts - 1);
+                value.rpm_after_m2 =
+                    ADAPTIVE_RPM_STABILITY_SCALE *
+                    ADAPTIVE_RPM_STABILITY_SCALE *
+                    static_cast<float>(value.attempts - 1);
+            }
         }
         seen[index] = true;
         loaded[index] = value;
