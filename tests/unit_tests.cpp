@@ -6,6 +6,7 @@
 #include "shift_types.h"
 #include "trip_tracker.h"
 #include "telemetry_registration.h"
+#include "telemetry.h"
 
 #include <chrono>
 #include <cmath>
@@ -17,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <algorithm>
 
 namespace test
 {
@@ -228,9 +230,233 @@ SCSAPI_VOID fake_telemetry_frame_end_callback(
 {
 }
 
+
+namespace
+{
+struct FakeSCSChannelSubscription
+{
+    std::string name;
+    scs_u32_t index = SCS_U32_NIL;
+    scs_value_type_t type = SCS_VALUE_TYPE_INVALID;
+    scs_telemetry_channel_callback_t callback = nullptr;
+    scs_context_t context = nullptr;
+};
+
+struct FakeSCSEventSubscription
+{
+    scs_event_t event = SCS_TELEMETRY_EVENT_invalid;
+    scs_telemetry_event_callback_t callback = nullptr;
+    scs_context_t context = nullptr;
+};
+
+struct FakeSCSHost
+{
+    std::vector<FakeSCSChannelSubscription> channels;
+    std::vector<FakeSCSEventSubscription> events;
+    std::vector<std::string> log_messages;
+
+    bool emit_float(const char* name, float sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_float;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_float;
+        value.value_float.value = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
+    bool emit_s32(const char* name, scs_s32_t sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_s32;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_s32;
+        value.value_s32.value = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
+    bool emit_frame_end()
+    {
+        const auto it = std::find_if(events.begin(), events.end(),
+            [](const auto& event) { return event.event == SCS_TELEMETRY_EVENT_frame_end; });
+        if (it == events.end())
+            return false;
+        it->callback(SCS_TELEMETRY_EVENT_frame_end, nullptr, it->context);
+        return true;
+    }
+};
+
+FakeSCSHost* g_fake_scs_host = nullptr;
+
+SCSAPI_RESULT fake_host_register_channel(
+    const scs_string_t name, const scs_u32_t index,
+    const scs_value_type_t type, const scs_u32_t,
+    const scs_telemetry_channel_callback_t callback,
+    const scs_context_t context)
+{
+    if (!g_fake_scs_host || !name || !callback)
+        return SCS_RESULT_invalid_parameter;
+    g_fake_scs_host->channels.push_back({ name, index, type, callback, context });
+    return SCS_RESULT_ok;
+}
+
+SCSAPI_RESULT fake_host_unregister_channel(
+    const scs_string_t name, const scs_u32_t index,
+    const scs_value_type_t type)
+{
+    if (!g_fake_scs_host || !name)
+        return SCS_RESULT_invalid_parameter;
+    auto& channels = g_fake_scs_host->channels;
+    const auto it = std::find_if(channels.begin(), channels.end(),
+        [name, index, type](const auto& entry) {
+            return entry.name == name && entry.index == index && entry.type == type;
+        });
+    if (it == channels.end())
+        return SCS_RESULT_not_found;
+    channels.erase(it);
+    return SCS_RESULT_ok;
+}
+
+SCSAPI_RESULT fake_host_register_event(
+    const scs_event_t event, const scs_telemetry_event_callback_t callback,
+    const scs_context_t context)
+{
+    if (!g_fake_scs_host || !callback)
+        return SCS_RESULT_invalid_parameter;
+    g_fake_scs_host->events.push_back({ event, callback, context });
+    return SCS_RESULT_ok;
+}
+
+SCSAPI_RESULT fake_host_unregister_event(const scs_event_t event)
+{
+    if (!g_fake_scs_host)
+        return SCS_RESULT_invalid_parameter;
+    auto& events = g_fake_scs_host->events;
+    const auto it = std::find_if(events.begin(), events.end(),
+        [event](const auto& entry) { return entry.event == event; });
+    if (it == events.end())
+        return SCS_RESULT_not_found;
+    events.erase(it);
+    return SCS_RESULT_ok;
+}
+
+SCSAPI_VOID fake_host_log(const scs_log_type_t, const scs_string_t message)
+{
+    if (g_fake_scs_host && message)
+        g_fake_scs_host->log_messages.emplace_back(message);
+}
+
+struct TelemetryIntegrationFixture
+{
+    FakeSCSHost host;
+    InputDevice input;
+    Telemetry telemetry;
+    scs_result_t initialization_result = SCS_RESULT_generic_error;
+
+    TelemetryIntegrationFixture()
+        : telemetry(input)
+    {
+        g_fake_scs_host = &host;
+        scs_telemetry_init_params_v100_t params{};
+        params.common.game_name = "Euro Truck Simulator 2";
+        params.common.game_id = "eurotrucks2";
+        params.common.game_version = 1;
+        params.common.log = fake_host_log;
+        params.register_for_channel = fake_host_register_channel;
+        params.unregister_from_channel = fake_host_unregister_channel;
+        params.register_for_event = fake_host_register_event;
+        params.unregister_from_event = fake_host_unregister_event;
+        initialization_result = telemetry.initialize(params);
+    }
+
+    ~TelemetryIntegrationFixture()
+    {
+        telemetry.shutdown();
+        g_fake_scs_host = nullptr;
+    }
+
+    void emit_required_samples(
+        float rpm, float speed, float effective_throttle,
+        float driver_throttle, float brake, int gear, float clutch)
+    {
+        CHECK(host.emit_float("truck.engine.rpm", rpm));
+        CHECK(host.emit_float("truck.speed", speed));
+        CHECK(host.emit_float("truck.effective.throttle", effective_throttle));
+        CHECK(host.emit_float("truck.input.throttle", driver_throttle));
+        CHECK(host.emit_float("truck.input.brake", brake));
+        CHECK(host.emit_s32("truck.engine.gear", gear));
+        CHECK(host.emit_float("truck.effective.clutch", clutch));
+    }
+};
+}
+
 // -----------------------------------------------------------------------------
 // Configuration defaults, parsing, precedence and validation.
 // -----------------------------------------------------------------------------
+
+
+TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sdk_callbacks)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    CHECK_EQ(fixture.host.channels.size(), 15u);
+    CHECK_EQ(fixture.host.events.size(), 2u);
+
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.65f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+TEST_CASE(telemetry_frame_end_orchestration_pauses_shifting_when_required_channel_is_missing)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    // All required samples except the brake channel are current. Even with a
+    // strong engine torque request, frame-end orchestration must stay idle.
+    CHECK(fixture.host.emit_float("truck.engine.rpm", 1800.0f));
+    CHECK(fixture.host.emit_float("truck.speed", 15.0f));
+    CHECK(fixture.host.emit_float("truck.effective.throttle", 0.65f));
+    CHECK(fixture.host.emit_float("truck.input.throttle", 0.65f));
+    CHECK(fixture.host.emit_s32("truck.engine.gear", 3));
+    CHECK(fixture.host.emit_float("truck.effective.clutch", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message) {
+            return message.find("required telemetry is missing or stale") != std::string::npos;
+        }));
+}
+
+
 
 
 TEST_CASE(telemetry_registration_optional_failures_are_reported_but_do_not_abort)
