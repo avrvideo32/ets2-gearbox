@@ -44,6 +44,7 @@ public:
         float average_cruise_target_mps = 0.0f;
         float average_brake = 0.0f;
         float average_clutch = 0.0f;
+        float average_motor_brake_active = 0.0f;
         float average_retarder_level = 0.0f;
         float average_shift_ack_updates = 0.0f;
         float average_post_speed_delta = 0.0f;
