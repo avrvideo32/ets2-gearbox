@@ -645,14 +645,6 @@ TEST_CASE(trip_tracker_counts_coast_downshifts_as_automatic_downshifts)
     CHECK_EQ(tracker.metrics().automatic_downshifts, 2u);
 }
 
-TEST_CASE(trip_tracker_counts_coast_downshifts_as_automatic_downshifts)
-{
-    TripTracker tracker;
-    tracker.on_shift_confirmed(ShiftPurpose::coast_downshift, 6, 4);
-    CHECK_EQ(tracker.metrics().total_shifts, 2u);
-    CHECK_EQ(tracker.metrics().automatic_downshifts, 2u);
-}
-
 TEST_CASE(trip_tracker_keeps_session_totals_when_a_job_resets)
 {
     TripTracker tracker;
