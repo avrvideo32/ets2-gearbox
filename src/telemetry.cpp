@@ -568,6 +568,8 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         {
             active_job_valid_ = false;
             active_job_cargo_mass_kg_ = 0.0f;
+            powertrain_context_.has_job = false;
+            powertrain_context_.cargo_mass_kg = 0.0f;
             for (const scs_named_value_t* current = config->attributes;
                  current->name != nullptr; ++current)
             {
