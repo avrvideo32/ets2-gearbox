@@ -44,7 +44,7 @@ Run these checks with `grade_detection_enabled=false`. The logged estimate can b
 |---|---|---|---|
 | M1 | Light cargo, flat road, automatic mode; accelerate through several gears. | Upshifts occur at the configured thresholds; each multi-step shift waits for game gear telemetry before the next step. No skipped or duplicate shifts. | |
 | M2 | Heavy cargo on the same route; compare with M1. | Load-aware behaviour responds to cargo and engine load without hunting between adjacent gears. | |
-| M3 | Set `takeoff_gear` above 1 and compare `load_adaptive_shifting_enabled` off/on with a medium load and a load above 25 t. | Disabled uses the configured takeoff gear; enabled may lower it for heavier cargo, bounded by the game-reported forward gear count. | |
+| M3 | Set `takeoff_gear` above 2 and compare `load_adaptive_shifting_enabled` off/on with a 18 t load and a load above 25 t. | Disabled uses the configured takeoff gear; enabled may lower it for heavier cargo, bounded by the game-reported forward gear count. | |
 | M4 | Use trucks with different forward gear counts and ratio coverage. | The configured maximum is capped to the truck's actual gear count. Missing ratios do not cause speculative multi-gear jumps; unsafe targets are deferred. | |
 | M5 | Repeat representative shifts in automatic, sequential and manual transmission setups. | No command is emitted in a direction the game does not support; manual input cancels automated sequences and the actual gear is remembered. | |
 | M6 | Approach a sustained uphill section with meaningful throttle and falling speed. | A hillclimb downshift occurs only after the stable-loss threshold and RPM / gear safety checks; a brief speed dip does not trigger it. | |
