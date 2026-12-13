@@ -6556,6 +6556,7 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_EQ(catalog.cards()[card].load_history[1].jobs, 1u);
     CHECK_EQ(catalog.cards()[card].load_history[1].observations, 8u);
     CHECK_NEAR(catalog.cards()[card].load_history[1].average_speed_loss, 0.15f, 0.0001f);
+    CHECK(catalog.begin_job(card, 30000.0f)); // A job can finish with no learning samples.
 
     TruckKnowledgeDescriptor second_descriptor = descriptor;
     second_descriptor.forward_ratios[1] = 0.98f;
@@ -6573,6 +6574,8 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
     CHECK_EQ(restored.cards()[0].load_history[1].jobs, 1u);
     CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
+    CHECK_EQ(restored.cards()[0].load_history[3].jobs, 1u);
+    CHECK_EQ(restored.cards()[0].load_history[3].observations, 0u);
     CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
     CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
 }
