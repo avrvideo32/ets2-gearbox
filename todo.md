@@ -132,12 +132,13 @@ Cargo preservation, cruise/load gear-hunting mitigation, high-RPM adaptive-learn
 
 These are planned enhancements, not implemented behavior. Learning must happen automatically during ordinary gameplay; do not require the user to record telemetry, label shifts, or perform special calibration drives. Preserve the existing safety rule: learned data may refine decisions only inside authoritative RPM, ratio, clutch, and gear-safety limits.
 
-- [ ] **P1 — Enrich automatic shift observations with driving context.** For each accepted shift observation, retain the relevant context rather than only the resulting RPM/outcome:
-  - source and destination gear; speed and RPM immediately before and after the shift; shift duration and acknowledgement quality;
-  - throttle/torque demand, speed change/acceleration, grade, cargo mass, cruise state/set speed, braking/retarder/motor-brake state, and transmission configuration;
-  - whether the following seconds show stable acceleration, excessive RPM, lugging, or a reversal/hunt back to the previous gear.
-  - Keep sampling bounded and reject stale, contradictory, incomplete, or unsafe telemetry. Do not let a single anomalous sample become a learned rule.
-  - **Automated proof:** unit tests for context capture, missing/stale channels, outlier rejection, and correct attribution to the shift that produced the observation.
+- [x] **P1 — Enrich automatic shift observations with driving context.**
+  - **Implemented:** each accepted one-step cruise-economy upshift now captures source/destination gear (bucket identity), starting speed/RPM, throttle, cargo mass, grade, cruise set speed, brake/clutch state, retarder and motor-brake state. The 120-update follow-up window records speed change, speed loss, average/minimum/peak RPM, and shift acknowledgement delay.
+  - **Acknowledgement quality:** gear-command timeouts are stored as separate per-bucket failure counts. They do not inflate accepted observations or change the RPM-floor recommendation.
+  - **Persistence:** adaptive profile format v2 stores the added context summaries. Existing v1 profiles remain readable; missing historical context defaults to zero, and the next save writes v2.
+  - **Safety:** invalid context, stale/invalid elapsed samples, and any intermediate RPM above the configured engine limit discard the observation. Learning remains observational; the new fields do not change shift decisions.
+  - **Automated proof:** tests cover context capture and aggregation, acknowledgement delay and failure persistence, v2 round-trips, legacy v1 loading, invalid context, intermediate over-limit RPM, and heap-backed bucket storage. Windows Debug/Release builds and CTest passed in [run #444](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49173255900).
+  - **Deferred to the dedicated shift-quality task below:** explicit detection/scoring of a later reversal or gear-hunt sequence. The context and post-shift response data needed for that work are now retained.
 
 - [ ] **P1 — Add confidence and sample-quality tracking to every learned result.** Store sample count, confidence/quality, variance or spread, last-updated time, and the conditions represented for each gear-specific learned value. Weight reliable repeated observations more heavily; down-weight noisy or context-mismatched samples. New or low-confidence values must remain conservative and must not override established safe behavior.
   - Define minimum sample thresholds and confidence decay/aging so old or sparse data does not remain authoritative forever.
