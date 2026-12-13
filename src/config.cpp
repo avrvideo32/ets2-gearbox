@@ -283,13 +283,17 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         else if (key == "multi_upshift_max_gear") parse_checked(parse_int(value, multi_upshift_max_gear), key);
         else if (key == "neutral_coasting_enabled")
         {
-            parse_checked(parse_bool(value, legacy_neutral_coasting_value), key);
-            legacy_neutral_coasting_seen = true;
+            const bool valid = parse_bool(value, legacy_neutral_coasting_value);
+            parse_checked(valid, key);
+            if (valid)
+                legacy_neutral_coasting_seen = true;
         }
         else if (key == "in_gear_coasting_enabled")
         {
-            parse_checked(parse_bool(value, in_gear_coasting_enabled), key);
-            in_gear_coasting_setting_seen = true;
+            const bool valid = parse_bool(value, in_gear_coasting_enabled);
+            parse_checked(valid, key);
+            if (valid)
+                in_gear_coasting_setting_seen = true;
         }
         else if (key == "coast_downshift_gears")
             parse_checked(parse_unsigned(value, coast_downshift_gears), key);
