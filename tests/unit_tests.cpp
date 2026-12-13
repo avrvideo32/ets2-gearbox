@@ -955,6 +955,50 @@ TEST_CASE(cruise_sailing_waits_until_near_saved_target_and_honors_safety_exits)
         0, 21.5f, 0.0f, 0.0f, false, false, false, context));
 }
 
+TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_input)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    coasting.observe_cruise_state(true);
+
+    // The raw pedal channel remains zero, while effective throttle becomes
+    // positive because cruise control is requesting engine torque.
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.25f, false, true, false, context));
+
+    coasting.start_restore_if_needed(
+        input, 0, 22.0f, 0.0f, true, false, false,
+        1, 16, config, quiet_log, context, true, false);
+
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    const int target = coasting.restore_target_gear();
+    CHECK(target > 1);
+    CHECK(context.calculate_engine_rpm(target, 22.0f) <= 1700.0f);
+    CHECK(context.calculate_engine_rpm(target, 20.0f) <= 1700.0f);
+
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK(coasting.is_post_neutral_recovery());
+
+    // Cruise is still active, so re-engagement must not issue another
+    // cruise-resume button press.
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(cruise_sailing_reuses_only_the_measured_gear_when_ratios_are_unavailable)
 {
     Config config;
@@ -2449,6 +2493,47 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(tracker.metrics().total_shifts, 3u);
     CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
+}
+
+TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+
+    coasting.start_restore_if_needed(
+        input, 0, 20.9f, 0.0f, false, false, false,
+        1, 16, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    const int target = coasting.restore_target_gear();
+    CHECK(target > 1);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    CHECK(coasting.is_post_neutral_recovery());
+
+    // Telemetry's engine-stop path first cancels queued inputs (including
+    // clutch hold/cruise resume), then resets the coasting state machine.
+    input.cancel_pending_commands();
+    coasting.reset();
+
+    CHECK(!coasting.is_post_neutral_recovery());
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+    CHECK(!input.is_clutch_held());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_post_neutral_cruise_recovery_timeout_clears_recovery_gate)
