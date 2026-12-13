@@ -2,6 +2,7 @@
 #include "shift_types.h"
 #include "config.h"
 #include "input_device.h"
+#include <cstdint>
 #include <functional>
 
 namespace ecodrive
@@ -114,6 +115,10 @@ public:
         bool force_restore = false,
         bool resume_cruise_on_forced_restore = false);
 
+    // Feed the latest accepted simulation clutch sample. Restore gear pulses
+    // require a new sample after the clutch hold was requested / prior pulse.
+    void observe_effective_clutch(float effective_clutch, std::uint64_t sample_sequence);
+
     void update_restore_logic(
         InputDevice& input,
         int current_gear,
@@ -203,6 +208,11 @@ private:
     bool resume_cruise_after_restore_ = false;
     bool restore_in_progress_ = false;
     bool post_neutral_recovery_ = false;
+    bool restore_clutch_wait_logged_ = false;
+
+    float effective_clutch_readback_ = 0.0f;
+    std::uint64_t clutch_sample_sequence_ = 0;
+    std::uint64_t restore_last_clutch_sample_sequence_ = 0;
 
     int remembered_gear_ = 0;
     int coast_target_gear_ = 0;
