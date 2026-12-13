@@ -6652,6 +6652,7 @@ TEST_CASE(truck_knowledge_preserves_incomplete_ratio_metadata_without_unsafe_reu
         TruckKnowledgeMatch::exact);
     TruckKnowledgeDescriptor no_geometry = unknown_diff;
     no_geometry.forward_ratios.clear();
+    CHECK(!TruckKnowledgeCatalog::valid_descriptor(no_geometry));
     CHECK_EQ(
         TruckKnowledgeCatalog::compare(no_geometry, no_geometry),
         TruckKnowledgeMatch::none);
