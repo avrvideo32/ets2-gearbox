@@ -333,6 +333,25 @@ int CoastingController::calculate_speed_matched_gear(
     return best_gear;
 }
 
+bool CoastingController::should_restore_from_neutral(
+    int current_gear,
+    float driver_throttle,
+    bool driver_wants_drive,
+    bool cruise_active,
+    const Config& config) const
+{
+    if (current_gear != 0 || restore_in_progress_)
+        return false;
+
+    const bool direct_throttle_request =
+        std::isfinite(driver_throttle) &&
+        driver_throttle >= config.restore_throttle;
+
+    // Manual neutral is left alone until the driver asks for power or cruise
+    // remains active. This applies at standstill and while rolling.
+    return direct_throttle_request || driver_wants_drive || cruise_active;
+}
+
 void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore)
 {
     if (shift_in_progress || restore_in_progress_ || current_gear != 0)
@@ -350,7 +369,11 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     const bool cruise_restore_needed = has_cruise_memory && abs_speed <= remembered_cruise_speed() - 0.05f;
     const bool standstill_takeoff_request = abs_speed <= STANDSTILL_SPEED_THRESHOLD && (driver_throttle > THROTTLE_RELEASE_THRESHOLD || cruise_active);
     const bool low_speed_safety_restore = abs_speed <= NEUTRAL_COASTING_RESTORE_SPEED;
-    const bool driver_restore_needed = driver_wants_drive && (driver_throttle >= config.restore_throttle || restore_throttle_updates_ >= RESTORE_THROTTLE_DEBOUNCE_UPDATES);
+    const bool driver_restore_needed =
+        (driver_wants_drive &&
+         (driver_throttle >= config.restore_throttle ||
+          restore_throttle_updates_ >= RESTORE_THROTTLE_DEBOUNCE_UPDATES)) ||
+        cruise_active;
 
     if (!force_restore && !cruise_restore_needed && !driver_restore_needed && !standstill_takeoff_request && !low_speed_safety_restore)
         return;
