@@ -11,7 +11,14 @@ namespace
     ecodrive::Telemetry g_telemetry(g_input_device);
 
     scs_log_t g_log = nullptr;
+    bool g_input_api_active = false;
+    bool g_telemetry_api_active = false;
 
+    void clear_log_if_apis_are_shutdown()
+    {
+        if (!g_input_api_active && !g_telemetry_api_active)
+            g_log = nullptr;
+    }
 
     void log_message(const char* message)
     {
@@ -62,11 +69,11 @@ extern "C"
         {
             log_message(
                 "EcoDrive: failed to register input device.");
-
+            clear_log_if_apis_are_shutdown();
             return result;
         }
 
-
+        g_input_api_active = true;
         log_message(
             "EcoDrive: semantic input device registered.");
 
@@ -78,8 +85,10 @@ extern "C"
     SCSAPI_VOID scs_input_shutdown()
     {
         g_input_device.shutdown();
+        g_input_api_active = false;
         log_message(
             "EcoDrive: SCS Input API shutdown.");
+        clear_log_if_apis_are_shutdown();
     }
 
 
@@ -121,11 +130,11 @@ extern "C"
         {
             log_message(
                 "EcoDrive: failed to initialize telemetry.");
-
+            clear_log_if_apis_are_shutdown();
             return result;
         }
 
-
+        g_telemetry_api_active = true;
         log_message(
             "EcoDrive: telemetry channels registered.");
 
@@ -137,10 +146,11 @@ extern "C"
     SCSAPI_VOID scs_telemetry_shutdown()
     {
         g_telemetry.shutdown();
-
+        g_telemetry_api_active = false;
 
         log_message(
             "EcoDrive: SCS Telemetry API shutdown.");
+        clear_log_if_apis_are_shutdown();
     }
 
 }
