@@ -76,11 +76,9 @@ namespace ecodrive
         if (command == Command::none)
             return false;
 
-        // During cruise re-engagement, do not allow the normal gearbox logic
-        // to issue another neutral or RPM-driven gear change. Gear 1 is only
-        // a staging gear; ETS2 must receive cruise resume before we continue
-        // climbing the gearbox. Recovery bursts remain available because they
-        // are handled separately in handle_event().
+        // During cruise re-engagement, normal gearbox commands remain blocked
+        // until cruise resume is acknowledged. A separate recovery-priority
+        // slot carries exactly one gear step at a time when required.
         if (cruise_resume_pending_.load(std::memory_order_acquire) ||
             cruise_resume_attempts_left_.load(std::memory_order_acquire) > 0)
         {
@@ -98,12 +96,57 @@ namespace ecodrive
             return true;
         }
 
-        int expected = static_cast<int>(Command::none);
+        if (priority_gear_command_.load(std::memory_order_acquire) !=
+            static_cast<int>(Command::none))
+        {
+            return false;
+        }
 
+        int expected = static_cast<int>(Command::none);
         return pending_command_.compare_exchange_strong(
             expected,
             static_cast<int>(command),
             std::memory_order_acq_rel);
+    }
+
+    bool InputDevice::request_priority_gear_step(Command command)
+    {
+        if (command != Command::gear_up && command != Command::gear_down)
+            return false;
+
+        if (pending_command_.load(std::memory_order_acquire) !=
+            static_cast<int>(Command::none))
+        {
+            return false;
+        }
+
+        int expected = static_cast<int>(Command::none);
+        return priority_gear_command_.compare_exchange_strong(
+            expected,
+            static_cast<int>(command),
+            std::memory_order_acq_rel);
+    }
+
+    void InputDevice::cancel_gear_command()
+    {
+        int pending = pending_command_.load(std::memory_order_acquire);
+        while (pending == static_cast<int>(Command::gear_up) ||
+               pending == static_cast<int>(Command::gear_down) ||
+               pending == static_cast<int>(Command::neutral))
+        {
+            if (pending_command_.compare_exchange_weak(
+                    pending,
+                    static_cast<int>(Command::none),
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire))
+            {
+                break;
+            }
+        }
+
+        priority_gear_command_.store(
+            static_cast<int>(Command::none), std::memory_order_release);
+        cancel_burst();
     }
 
     void InputDevice::request_gear_up_burst(unsigned count)
@@ -128,6 +171,8 @@ namespace ecodrive
     {
         std::lock_guard<std::mutex> lock(event_mutex_);
         pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
+        priority_gear_command_.store(
+            static_cast<int>(Command::none), std::memory_order_release);
         cruise_resume_pending_.store(false, std::memory_order_release);
         cruise_resume_attempts_left_.store(0, std::memory_order_release);
         cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
@@ -244,9 +289,25 @@ namespace ecodrive
             return SCS_RESULT_ok;
         }
 
-        // Recovery bursts deliberately have priority over the normal command
-        // slot. Once cruise is confirmed by the game, the shifter can use a
-        // burst to leave staging gear 1 immediately.
+        // Post-neutral cruise recovery can send one priority gear step. The
+        // shifter will not schedule another until telemetry confirms this one.
+        const int priority_command = priority_gear_command_.exchange(
+            static_cast<int>(Command::none), std::memory_order_acq_rel);
+        if (priority_command == static_cast<int>(Command::gear_up) ||
+            priority_command == static_cast<int>(Command::gear_down))
+        {
+            const unsigned input_index =
+                priority_command == static_cast<int>(Command::gear_up)
+                    ? INPUT_GEAR_UP
+                    : INPUT_GEAR_DOWN;
+            event_info->input_index = static_cast<scs_u32_t>(input_index);
+            event_info->value_bool.value = 1;
+            release_input_index_ = input_index;
+            release_pending_ = true;
+            log_input_event(input_index, true);
+            return SCS_RESULT_ok;
+        }
+
         unsigned burst_up = gear_up_burst_count_.load(std::memory_order_relaxed);
         if (burst_up > 0)
         {
