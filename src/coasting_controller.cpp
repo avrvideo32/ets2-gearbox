@@ -14,7 +14,6 @@ constexpr float NEUTRAL_COASTING_RESTORE_SPEED = 2.5f;
 constexpr float RESTORE_THROTTLE_DEBOUNCE_UPDATES = 4.0f;
 constexpr float COAST_DOWNSHIFT_RPM_MARGIN = 200.0f;
 constexpr float COAST_DOWNSHIFT_FALLBACK_RATIO = 1.20f;
-constexpr unsigned MAX_RECOVERY_BURST = 16;
 
 float safe_coast_landing_rpm_limit(const PowertrainContext& context)
 {
@@ -400,6 +399,9 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     restore_target_gear_ =
         std::clamp(restore_target_gear_, recovery_minimum, safe_max);
     post_neutral_recovery_ = false;
+    // Keep the drivetrain disconnected while moving through intermediate
+    // gears. The clutch is released only after the RPM-safe target is selected.
+    input.set_clutch_hold(true);
     restore_in_progress_ = true;
     restore_wait_updates_ = 0;
     restore_throttle_updates_ = 0;
@@ -422,6 +424,7 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
         restore_in_progress_ = false;
         restore_target_gear_ = 0;
         restore_wait_updates_ = 0;
+        input.set_clutch_hold(false);
         remembered_gear_ = current_gear;
         post_neutral_recovery_ = true;
 
@@ -446,6 +449,7 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
         restore_in_progress_ = false;
         restore_target_gear_ = 0;
         restore_wait_updates_ = 0;
+        input.set_clutch_hold(false);
         return;
     }
 
@@ -459,22 +463,24 @@ void CoastingController::update_restore_logic(InputDevice& input, int current_ge
     if (current_gear >= effective_max_gear)
         return;
 
-    const unsigned remaining = static_cast<unsigned>(restore_target_gear_ - std::max(0, current_gear));
-    const unsigned burst = std::min<unsigned>(remaining, MAX_RECOVERY_BURST);
-
-    if (burst > 0)
+    // Recovery is deliberately acknowledged one gear at a time. Holding the
+    // clutch prevents a high-speed intermediate gear from loading the engine.
+    const int next_gear = current_gear + 1;
+    if (input.request_command(InputDevice::Command::gear_up))
     {
-        input.request_gear_up_burst(burst);
         shift_in_progress = true;
-        requested_gear = current_gear + static_cast<int>(burst);
+        requested_gear = next_gear;
         shift_purpose = ShiftPurpose::restore;
         shift_wait_updates = 0;
         restore_wait_updates_ = config.restore_wait_updates;
 
         if (config.shift_logging && logger)
         {
-            char b[220];
-            std::snprintf(b, sizeof(b), "EcoDrive: FAST RESTORE burst %d -> %d | target %d | %u gear-up pulses", current_gear, requested_gear, restore_target_gear_, burst);
+            char b[200];
+            std::snprintf(
+                b, sizeof(b),
+                "EcoDrive: FAST RESTORE step %d -> %d | RPM-safe target %d",
+                current_gear, requested_gear, restore_target_gear_);
             logger(b);
         }
     }
@@ -508,6 +514,7 @@ void CoastingController::on_shift_confirmed(
             restore_in_progress_ = false;
             restore_target_gear_ = 0;
             restore_wait_updates_ = 0;
+            input.set_clutch_hold(false);
             post_neutral_recovery_ = true;
 
             if (remembered_cruise_speed() > 0.10f)
