@@ -437,7 +437,7 @@ TEST_CASE(adaptive_learner_persistence_round_trips_trained_buckets)
 TEST_CASE(adaptive_learner_persistence_rejects_unknown_file_versions)
 {
     AdaptiveLearner learner;
-    std::stringstream invalid("ECODRIVE_LEARNING 99\\n");
+    std::stringstream invalid("ECODRIVE_LEARNING 99\n");
     CHECK(!learner.load_from_stream(invalid));
     CHECK(!learner.has_data());
 }
