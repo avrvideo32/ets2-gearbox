@@ -412,6 +412,49 @@ TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
     CHECK(!learner.is_observation_pending());
 }
 
+TEST_CASE(adaptive_learner_persistence_round_trips_trained_buckets)
+{
+    AdaptiveLearner original;
+    for (int i = 0; i < 3; ++i)
+    {
+        original.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        original.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+
+    std::stringstream saved;
+    CHECK(original.has_data());
+    CHECK(original.save_to_stream(saved));
+
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(saved));
+    CHECK(restored.has_data());
+    CHECK_NEAR(
+        restored.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        original.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        0.001f);
+}
+
+TEST_CASE(adaptive_learner_persistence_rejects_unknown_file_versions)
+{
+    AdaptiveLearner learner;
+    std::stringstream invalid("ECODRIVE_LEARNING 99\\n");
+    CHECK(!learner.load_from_stream(invalid));
+    CHECK(!learner.has_data());
+}
+
+TEST_CASE(adaptive_learner_observation_duration_scales_with_elapsed_time)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+
+    for (int i = 0; i < 239; ++i)
+        learner.on_speed_update(39.9f, 1200.0f, 6, false, {}, 0.5f);
+
+    CHECK(learner.is_observation_pending());
+    learner.on_speed_update(39.9f, 1200.0f, 6, false, {}, 0.5f);
+    CHECK(!learner.is_observation_pending());
+}
+
 TEST_CASE(adaptive_learner_raises_floor_after_three_failed_shift_observations)
 {
     AdaptiveLearner learner;
@@ -590,6 +633,28 @@ TEST_CASE(trip_tracker_counts_multi_step_shift_purposes)
     CHECK_EQ(metrics.restore_shifts, 1u);
 }
 
+TEST_CASE(trip_tracker_keeps_session_totals_when_a_job_resets)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(1200.0f, 10.0f, 4, 0.5f);
+    tracker.on_fuel_sample(100.0f);
+    tracker.on_fuel_sample(99.8f);
+    tracker.on_shift_confirmed(ShiftPurpose::automatic, 3, 4);
+
+    CHECK_NEAR(tracker.metrics().distance_meters, 5.0f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().distance_meters, 5.0f, 0.001f);
+    CHECK_EQ(tracker.metrics().total_shifts, 1u);
+    CHECK_EQ(tracker.session_metrics().total_shifts, 1u);
+
+    tracker.reset_job();
+    CHECK_NEAR(tracker.metrics().distance_meters, 0.0f, 0.001f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+    CHECK_NEAR(tracker.session_metrics().distance_meters, 5.0f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
+    CHECK_EQ(tracker.session_metrics().total_shifts, 1u);
+}
+
 TEST_CASE(trip_tracker_ignores_unconfirmed_and_no_op_shifts)
 {
     TripTracker tracker;
@@ -650,6 +715,22 @@ TEST_CASE(coasting_requires_the_configured_zero_throttle_debounce)
     coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config);
     CHECK(coasting.should_start_coasting(
         false, 0, false, 0.0f, 6, 10.0f, config));
+}
+
+TEST_CASE(coasting_zero_throttle_debounce_uses_fractional_elapsed_updates)
+{
+    Config config;
+    config.coast_zero_throttle_delay_updates = 3;
+    CoastingController coasting;
+
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config, 1.25f);
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config, 1.25f);
+    CHECK(!coasting.should_start_coasting(
+        false, 0.0f, false, 0.0f, 6, 10.0f, config));
+
+    coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config, 0.5f);
+    CHECK(coasting.should_start_coasting(
+        false, 0.0f, false, 0.0f, 6, 10.0f, config));
 }
 
 TEST_CASE(coasting_is_blocked_by_driver_intent_braking_grace_slope_and_low_speed)
@@ -930,6 +1011,19 @@ TEST_CASE(shifter_requests_general_low_rpm_downshift_after_stable_samples)
     CHECK_EQ(event.value_bool.value, 1);
 }
 
+TEST_CASE(shifter_brake_debounce_uses_fractional_elapsed_updates)
+{
+    Config config;
+    Shifter shifter;
+
+    shifter.on_brake_sample(0.5f, config, 1.25f);
+    shifter.on_brake_sample(0.5f, config, 1.25f);
+    CHECK(!shifter.is_brake_active());
+
+    shifter.on_brake_sample(0.5f, config, 0.5f);
+    CHECK(shifter.is_brake_active());
+}
+
 TEST_CASE(shifter_requests_brake_downshift_after_brake_debounce)
 {
     Config config;
@@ -1115,6 +1209,29 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
+}
+
+TEST_CASE(shifter_timeout_uses_elapsed_time_not_callback_count)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+
+    for (int i = 0; i < 79; ++i)
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log, 0.5f);
+
+    CHECK(shifter.is_shift_in_progress());
+    shifter.on_gear_update(
+        input, 3, 3, 6, config, coasting, learner, tracker, quiet_log, 0.5f);
+    CHECK(!shifter.is_shift_in_progress());
 }
 
 TEST_CASE(shifter_manual_override_cancels_burst_and_remembers_actual_gear)
