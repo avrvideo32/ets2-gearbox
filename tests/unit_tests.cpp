@@ -2172,7 +2172,7 @@ TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
 TEST_CASE(adaptive_learner_persistence_round_trips_trained_buckets)
 {
     AdaptiveLearner original;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         original.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
         original.finish_observation(39.6f, 1300.0f, false, false, {});
@@ -2203,7 +2203,7 @@ TEST_CASE(adaptive_learner_persistence_rejects_unknown_file_versions)
 TEST_CASE(adaptive_learner_persistence_rejects_corrupt_rows_without_erasing_current_data)
 {
     AdaptiveLearner learner;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
         learner.finish_observation(39.6f, 1300.0f, false, false, {});
@@ -2247,10 +2247,10 @@ TEST_CASE(adaptive_learner_observation_duration_scales_with_elapsed_time)
     CHECK(!learner.is_observation_pending());
 }
 
-TEST_CASE(adaptive_learner_raises_floor_after_three_failed_shift_observations)
+TEST_CASE(adaptive_learner_raises_floor_after_five_consistent_failed_shift_observations)
 {
     AdaptiveLearner learner;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
         learner.finish_observation(39.6f, 1300.0f, false, false, {});
@@ -2261,10 +2261,10 @@ TEST_CASE(adaptive_learner_raises_floor_after_three_failed_shift_observations)
     CHECK_NEAR(floor, 1200.0f, 0.001f);
 }
 
-TEST_CASE(adaptive_learner_does_not_penalize_three_successful_observations)
+TEST_CASE(adaptive_learner_does_not_penalize_five_successful_observations)
 {
     AdaptiveLearner learner;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
         learner.finish_observation(40.0f, 1300.0f, false, false, {});
@@ -2278,7 +2278,7 @@ TEST_CASE(adaptive_learner_does_not_penalize_three_successful_observations)
 TEST_CASE(adaptive_learner_keeps_load_and_speed_trend_buckets_separate)
 {
     AdaptiveLearner learner;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(5, 6, 40.0f, 0.2f, 0.0f);
         learner.finish_observation(39.5f, 1300.0f, false, false, {});
@@ -6619,7 +6619,7 @@ TEST_CASE(adaptive_learning_warmup_collects_data_without_using_it_for_recommenda
 {
     AdaptiveLearner learner;
     const auto logger = [](const char*) {};
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(2, 3, 20.0f, 0.2f, 0.0f);
         learner.finish_observation(19.5f, 1400.0f, false, false, logger);
@@ -6840,4 +6840,72 @@ TEST_CASE(adaptive_learning_rejects_invalid_context_and_over_limit_intermediate_
     learner.on_speed_update(20.0f, 2400.0f, 3, false, {}, 1.0f, 2300.0f);
     CHECK(!learner.is_observation_pending());
     CHECK_EQ(learner.total_observations(), 0u);
+}
+
+
+TEST_CASE(adaptive_learning_confidence_requires_repeated_stable_evidence_and_decays)
+{
+    AdaptiveLearner stable;
+    for (int i = 0; i < 4; ++i)
+    {
+        stable.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        stable.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+    CHECK(stable.confidence_at(5, 6, 0.8f, -0.02f, 2000000000ull) < 0.5f);
+    CHECK_NEAR(
+        stable.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1100.0f, 0.001f);
+
+    stable.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+    stable.finish_observation(39.6f, 1300.0f, false, false, {});
+    const auto& stable_learning = stable.learning_for(5, 6, 0.8f, -0.02f);
+    CHECK(stable_learning.confidence >= 0.5f);
+    CHECK(stable_learning.sample_quality > 0.99f);
+    CHECK(stable_learning.last_updated_unix_seconds > 0);
+    CHECK_NEAR(
+        stable.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1200.0f, 0.001f);
+    CHECK_NEAR(
+        stable.confidence_at(
+            5, 6, 0.8f, -0.02f,
+            stable_learning.last_updated_unix_seconds +
+                90ull * 24ull * 60ull * 60ull),
+        stable_learning.confidence * 0.5f, 0.001f);
+
+    AdaptiveLearner noisy;
+    const float losses[] = {0.0f, 1.0f, 0.0f, 1.0f, 0.0f};
+    for (float loss : losses)
+    {
+        noisy.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        noisy.finish_observation(40.0f - loss, 1300.0f, false, false, {});
+    }
+    const auto& noisy_learning = noisy.learning_for(5, 6, 0.8f, -0.02f);
+    CHECK(noisy_learning.sample_quality < 0.5f);
+    CHECK(noisy_learning.confidence < 0.5f);
+    CHECK_NEAR(
+        noisy.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1100.0f, 0.001f);
+}
+
+TEST_CASE(adaptive_learning_v3_persists_confidence_variance_and_update_time)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 5; ++i)
+    {
+        learner.start_observation(3, 4, 30.0f, 0.5f, 0.0f);
+        learner.finish_observation(29.8f, 1400.0f + i * 10.0f, false, false, {});
+    }
+    const auto before = learner.learning_for(3, 4, 0.5f, 0.0f);
+    std::stringstream saved;
+    CHECK(learner.save_to_stream(saved));
+    CHECK(saved.str().find("ECODRIVE_LEARNING 3") == 0);
+
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(saved));
+    const auto& after = restored.learning_for(3, 4, 0.5f, 0.0f);
+    CHECK_NEAR(after.confidence, before.confidence, 0.0001f);
+    CHECK_NEAR(after.sample_quality, before.sample_quality, 0.0001f);
+    CHECK_NEAR(after.speed_loss_m2, before.speed_loss_m2, 0.0001f);
+    CHECK_NEAR(after.rpm_after_m2, before.rpm_after_m2, 0.0001f);
+    CHECK_EQ(after.last_updated_unix_seconds, before.last_updated_unix_seconds);
 }
