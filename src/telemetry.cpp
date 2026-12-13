@@ -125,6 +125,7 @@ void Telemetry::reset_runtime_state()
     last_brake_update_ns_.store(0, std::memory_order_relaxed);
     last_gear_update_ns_.store(0, std::memory_order_relaxed);
     telemetry_stale_warning_active_ = false;
+    driver_throttle_warning_active_ = false;
     input_inactive_warning_active_ = false;
 
     minimum_gear_ = 0;
@@ -166,7 +167,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         { CHANNEL_RPM, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_SPEED, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
-        { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_GEAR, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, true },
@@ -629,7 +630,6 @@ void Telemetry::on_frame_end()
         fresh(last_rpm_update_ns_) &&
         fresh(last_speed_update_ns_) &&
         fresh(last_throttle_update_ns_) &&
-        fresh(last_input_throttle_update_ns_) &&
         fresh(last_brake_update_ns_) &&
         fresh(last_gear_update_ns_);
 
@@ -663,10 +663,27 @@ void Telemetry::on_frame_end()
         telemetry_stale_warning_active_ = false;
     }
 
+    const bool driver_throttle_available = fresh(last_input_throttle_update_ns_);
+    if (!driver_throttle_available && !driver_throttle_warning_active_)
+    {
+        log("EcoDrive: driver-throttle telemetry unavailable or stale; using effective throttle fallback and disabling cruise sailing.");
+        driver_throttle_warning_active_ = true;
+    }
+    else if (driver_throttle_available && driver_throttle_warning_active_)
+    {
+        log("EcoDrive: driver-throttle telemetry is current again.");
+        driver_throttle_warning_active_ = false;
+    }
+
     const float rpm = rpm_.load(std::memory_order_relaxed);
     const float raw_speed = speed_.load(std::memory_order_relaxed);
     const float sim_throttle = throttle_.load(std::memory_order_relaxed);
-    const float driver_throttle = input_throttle_.load(std::memory_order_relaxed);
+    // Effective throttle includes cruise-control demand. When the separate
+    // physical-pedal channel is unavailable, it is the safest fallback for
+    // ordinary shifting/coasting decisions.
+    const float driver_throttle = driver_throttle_available
+        ? input_throttle_.load(std::memory_order_relaxed)
+        : sim_throttle;
     const float brake = input_brake_.load(std::memory_order_relaxed);
     const float clutch = clutch_.load(std::memory_order_relaxed);
     const float cruise = cruise_control_.load(std::memory_order_relaxed);
@@ -804,7 +821,8 @@ void Telemetry::on_frame_end()
         coasting_.stop_gear_coasting();
     }
 
-    if (coasting_.should_start_cruise_sailing(
+    if (driver_throttle_available &&
+        coasting_.should_start_cruise_sailing(
             shift_prog,
             shifter_.post_shift_drive_grace_updates(),
             shifter_.is_brake_active(),
