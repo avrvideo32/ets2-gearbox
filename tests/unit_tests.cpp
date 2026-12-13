@@ -2214,12 +2214,12 @@ TEST_CASE(adaptive_learner_persistence_rejects_corrupt_rows_without_erasing_curr
 
     const char* corrupt_profiles[] =
     {
-        "ECODRIVE_LEARNING 1\\nnot-a-record\\n",
-        "ECODRIVE_LEARNING 1\\n999999 3 2 0.1 1200\\n",
-        "ECODRIVE_LEARNING 1\\n0 3 2 -1.0 1200\\n",
-        "ECODRIVE_LEARNING 1\\n0 3 2 0.1 1200 trailing\\n",
-        "ECODRIVE_LEARNING 1\\n0 3 2 0.1 1200\\n0 2 1 0.1 1200\\n",
-        "ECODRIVE_LEARNING 1\\n0 0 0 0.1 1200\\n"
+        "ECODRIVE_LEARNING 1\nnot-a-record\n",
+        "ECODRIVE_LEARNING 1\n999999 3 2 0.1 1200\n",
+        "ECODRIVE_LEARNING 1\n0 3 2 -1.0 1200\n",
+        "ECODRIVE_LEARNING 1\n0 3 2 0.1 1200 trailing\n",
+        "ECODRIVE_LEARNING 1\n0 3 2 0.1 1200\n0 2 1 0.1 1200\n",
+        "ECODRIVE_LEARNING 1\n0 0 0 0.1 1200\n"
     };
 
     for (const char* profile : corrupt_profiles)
@@ -6771,6 +6771,9 @@ TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shif
     const auto& learned = learner.learning_for(5, 6, 0.42f, -0.02f);
     CHECK_EQ(learned.attempts, 1u);
     CHECK_NEAR(learned.average_rpm_before, 1180.0f, 0.001f);
+    CHECK_NEAR(learned.average_start_speed, 25.0f, 0.001f);
+    CHECK_NEAR(learned.average_throttle, 0.42f, 0.001f);
+    CHECK_NEAR(learned.average_cargo_mass_kg, 18000.0f, 0.001f);
     CHECK_NEAR(learned.average_grade_percent, 3.5f, 0.001f);
     CHECK_NEAR(learned.average_cruise_target_mps, 25.0f, 0.001f);
     CHECK_NEAR(learned.average_retarder_level, 2.0f, 0.001f);
@@ -6786,6 +6789,7 @@ TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shif
     const auto& round_trip = restored.learning_for(5, 6, 0.42f, -0.02f);
     CHECK_EQ(round_trip.attempts, 1u);
     CHECK_NEAR(round_trip.average_grade_percent, 3.5f, 0.001f);
+    CHECK_NEAR(round_trip.average_cargo_mass_kg, 18000.0f, 0.001f);
     CHECK_NEAR(round_trip.average_shift_ack_updates, 4.0f, 0.001f);
     CHECK_NEAR(round_trip.peak_rpm_after, learned.peak_rpm_after, 0.001f);
 }
@@ -6793,10 +6797,28 @@ TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shif
 TEST_CASE(adaptive_learning_loads_legacy_v1_profiles_with_empty_context)
 {
     std::stringstream legacy;
-    legacy << "ECODRIVE_LEARNING 1\\n";
-    legacy << "5 2 1 0.12 1450\\n";
+    legacy << "ECODRIVE_LEARNING 1\n";
+    legacy << "5 2 1 0.12 1450\n";
     AdaptiveLearner learner;
     CHECK(learner.load_from_stream(legacy));
     CHECK(learner.has_data());
     CHECK_EQ(learner.total_observations(), 2u);
+}
+
+
+TEST_CASE(adaptive_learning_tracks_unacknowledged_cruise_shifts_separately)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(4, 5, 22.0f, 0.3f, 0.0f, 12000.0f);
+    learner.record_shift_acknowledgement_failure();
+    learner.cancel_observation();
+    const auto& value = learner.learning_for(4, 5, 0.3f, 0.0f);
+    CHECK_EQ(value.attempts, 0u);
+    CHECK_EQ(value.acknowledgement_failures, 1u);
+
+    std::stringstream saved;
+    CHECK(learner.save_to_stream(saved));
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(saved));
+    CHECK_EQ(restored.learning_for(4, 5, 0.3f, 0.0f).acknowledgement_failures, 1u);
 }
