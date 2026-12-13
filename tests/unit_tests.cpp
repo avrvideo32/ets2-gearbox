@@ -2037,6 +2037,19 @@ void simulate_failed_cruise_economy_upshift(
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
     CHECK_EQ(shifter.requested_gear(), 5);
 
+    // Consume the scheduled gear-up input and its release before simulating
+    // telemetry acknowledgement, just as the SCS input callback would.
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
     shifter.on_gear_update(
         input, 5, 4, 6, config, coasting, learner,
         tracker, quiet_log);
