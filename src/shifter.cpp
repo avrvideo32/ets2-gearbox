@@ -13,8 +13,6 @@ namespace
 constexpr float MAX_SHIFT_WAIT_GEAR_UPDATES = 40.0f;
 constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
 constexpr float POST_SHIFT_DRIVE_GRACE_UPDATES = 25.0f;
-constexpr float MULTI_UPSHIFT_WAIT_UPDATES = 6.0f;
-constexpr float MULTI_DOWNSHIFT_WAIT_UPDATES = 6.0f;
 constexpr float MULTI_UPSHIFT_MIN_THROTTLE = 0.35f;
 constexpr float MULTI_UPSHIFT_STRONG_THROTTLE = 0.75f;
 constexpr float MULTI_UPSHIFT_MIN_SPEED_GAIN = 0.01f;
@@ -38,9 +36,7 @@ constexpr float LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE = 0.02f;
 constexpr float HILLCLIMB_MIN_SPEED_LOSS = 0.18f;
 constexpr float HILLCLIMB_CLEAR_SPEED_GAIN = 0.06f;
 constexpr float HILLCLIMB_STABLE_UPDATES_REQUIRED = 6.0f;
-constexpr float ADAPTIVE_FAILED_GEAR_BLOCK_UPDATES = 180.0f;
 constexpr float CRUISE_FAILED_GEAR_BLOCK_UPDATES = 240.0f;
-constexpr float CRUISE_ECONOMY_FAILED_GEAR_BLOCK_UPDATES = 1200.0f;
 constexpr float ADAPTIVE_RETRY_SPEED_GAIN = 0.10f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
 
@@ -160,13 +156,7 @@ void Shifter::on_rpm_tick(float elapsed_updates)
     decay(load_downshift_upshift_block_updates_);
     decay(retarder_downshift_cooldown_updates_);
     decay(cruise_economy_cooldown_updates_);
-    decay(multi_upshift_wait_updates_);
-    decay(multi_downshift_wait_updates_);
 
-    for (std::size_t i = 0; i < gear_upshift_block_updates_.size(); ++i)
-    {
-        decay(gear_upshift_block_updates_[i]);
-    }
 
     if (cruise_block_updates_ > 0.0f)
     {
@@ -294,15 +284,13 @@ void Shifter::on_speed_sample(
 
 void Shifter::on_brake_sample(float brake, const Config& config, float elapsed_updates)
 {
-    last_brake_value_ = brake;
     if (brake >= config.brake_downshift_threshold)
         brake_active_updates_ = std::min(MANUAL_BRAKE_STABLE_UPDATES_REQUIRED,
                                          brake_active_updates_ + std::max(0.0f, elapsed_updates));
     else
     {
         brake_active_updates_ = 0.0f;
-        brake_downshift_triggered_ = false;
-    }
+        }
 }
 
 void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config& config, const std::function<void(const char*)>& logger)
@@ -321,8 +309,6 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (g < 1 || g > effective_max_gear || shift_in_progress_ || coasting.is_neutral_in_progress()) return;
     if (minimum_gear_locked && minimum_gear >= 1 && minimum_gear <= effective_max_gear && g < minimum_gear && !is_coasting) { if (input.request_command(InputDevice::Command::gear_up)) { shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::automatic; shift_wait_updates_ = 0; } return; }
     if (clutch > 0.10f) return;
-    if (multi_upshift_target_gear_ > g && effective_power_request && t >= MULTI_UPSHIFT_MIN_THROTTLE && speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN && post_shift_drive_grace_updates_ == 0 && !manual_brake_active) { if (multi_upshift_wait_updates_ > 0) { --multi_upshift_wait_updates_; return; } if (input.request_command(InputDevice::Command::gear_up)) { shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::automatic; shift_wait_updates_ = 0; } return; }
-    if (multi_upshift_target_gear_ > g && (!effective_power_request || t < MULTI_UPSHIFT_MIN_THROTTLE || speed_delta < -CRUISE_SPEED_TOLERANCE || manual_brake_active)) { multi_upshift_target_gear_ = 0; multi_upshift_wait_updates_ = 0; }
     if (coasting.is_post_neutral_recovery())
     {
         if (post_shift_drive_grace_updates_ > 0) return;
@@ -344,8 +330,6 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 shift_purpose_ = ShiftPurpose::automatic;
                 shift_wait_updates_ = 0;
                 set_shift_burst_active(burst > 1, g);
-                multi_upshift_target_gear_ = 0;
-                multi_upshift_wait_updates_ = 0;
                 if (config.shift_logging && logger) { char b[260]; std::snprintf(b, sizeof(b), "EcoDrive: CRUISE RECOVERY speed-match %d -> %d | speed %.2f | current RPM %.0f | landing RPM %.0f", g, target, s, r, landing_target); logger(b); }
                 return;
             }
@@ -556,7 +540,6 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     }
     float adaptive_floor = config.cruise_economy_min_rpm;
     if (config.adaptive_learning_enabled) adaptive_floor = learner.calculate_cruise_rpm_floor(g, speed_delta, t, config.cruise_economy_min_rpm);
-    const float higher_block = (g + 1 < static_cast<int>(gear_upshift_block_updates_.size())) ? gear_upshift_block_updates_[static_cast<std::size_t>(g + 1)] : 0.0f;
     const bool failed_gear_blocked =
         cruise_block_updates_ > 0 && cruise_blocked_upshift_gear_ == g + 1;
     const bool economy_allowed =
@@ -570,7 +553,6 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         exact_landing_ok &&
         r >= adaptive_floor &&
         cruise_economy_cooldown_updates_ == 0 &&
-        higher_block == 0 &&
         !failed_gear_blocked;
     if (economy_allowed && input.request_command(InputDevice::Command::gear_up)) { last_automatic_shift_time_ = now; shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::cruise_economy; shift_wait_updates_ = 0; cruise_shift_start_speed_ = s; cruise_shift_from_gear_ = g; cruise_shift_throttle_ = t; cruise_shift_speed_delta_ = speed_delta; if (config.adaptive_learning_enabled && !learner.is_observation_pending()) learner.start_observation(g, g + 1, s, t, speed_delta); return; }
 }
@@ -715,9 +697,6 @@ void Shifter::reset()
     load_downshift_upshift_block_updates_ = 0;
     retarder_downshift_cooldown_updates_ = 0;
 
-    brake_active_updates_ = 0;
-    brake_downshift_triggered_ = false;
-    last_brake_value_ = 0.0f;
 
     load_downshift_stable_updates_ = 0;
     hillclimb_downshift_stable_updates_ = 0;
