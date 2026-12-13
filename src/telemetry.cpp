@@ -843,7 +843,8 @@ void Telemetry::on_frame_end()
     shifter_.on_brake_sample(brake, config_, elapsed_updates);
     shifter_.on_speed_sample(
         speed_abs, speed_delta_, sim_throttle, cruise, current_gear, rpm,
-        config_, adaptive_learner_, logger, elapsed_updates);
+        config_, adaptive_learner_, logger, elapsed_updates,
+        context.rpm_limit);
     context.calibrate_wheel_radius(current_gear, speed_abs, rpm);
     trip_tracker_.on_rpm_sample(rpm, speed_abs, current_gear, dt);
     trip_tracker_.on_fuel_sample(fuel);
