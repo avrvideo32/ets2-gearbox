@@ -501,8 +501,15 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     if (!force_restore && !cruise_restore_needed && !driver_restore_needed && !standstill_takeoff_request && !low_speed_safety_restore)
         return;
 
-    resume_cruise_after_restore_ = has_cruise_memory && !cruise_active &&
-        (cruise_restore_needed || resume_cruise_on_forced_restore);
+    // A forced restore may represent an explicit cruise cancellation. In
+    // that case the caller's decision is authoritative; proximity to the
+    // saved set speed must not silently re-enable cruise. Safety exits that
+    // should restore cruise pass resume_cruise_on_forced_restore=true.
+    const bool cruise_resume_requested = force_restore
+        ? resume_cruise_on_forced_restore
+        : cruise_restore_needed;
+    resume_cruise_after_restore_ =
+        has_cruise_memory && !cruise_active && cruise_resume_requested;
 
     const int safe_max = std::max(1, effective_max_gear);
     const int takeoff = std::clamp(config.takeoff_gear, 1, safe_max);
