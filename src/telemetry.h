@@ -23,6 +23,18 @@ class Telemetry
 {
 public:
     explicit Telemetry(InputDevice& input_device);
+    // Explicit config path supports deterministic end-to-end live-reload tests.
+    Telemetry(InputDevice& input_device, std::string config_path);
+
+    int minimum_takeoff_gear() const noexcept
+    {
+        return minimum_gear_.load(std::memory_order_relaxed);
+    }
+
+    bool minimum_takeoff_gear_locked() const noexcept
+    {
+        return minimum_gear_locked_.load(std::memory_order_relaxed);
+    }
 
     scs_result_t initialize(const scs_telemetry_init_params_v100_t& params);
     void shutdown();
@@ -77,6 +89,7 @@ private:
     void retry_pending_learning_saves(bool force = false);
 
     InputDevice& input_device_;
+    std::string config_path_;
 
     Config config_;
     PowertrainContext powertrain_context_{};
@@ -132,10 +145,10 @@ private:
     bool driver_throttle_warning_active_ = false;
     bool input_inactive_warning_active_ = false;
 
-    int minimum_gear_ = 0;
+    std::atomic<int> minimum_gear_{0};
 
     bool engine_running_ = false;
-    bool minimum_gear_locked_ = false;
+    std::atomic<bool> minimum_gear_locked_{false};
 
     int previous_gear_ = 0;
 

@@ -355,6 +355,17 @@ struct FakeSCSHost
         it->callback(SCS_TELEMETRY_EVENT_frame_end, nullptr, it->context);
         return true;
     }
+
+    bool emit_configuration(const scs_telemetry_configuration_t& configuration)
+    {
+        const auto it = std::find_if(events.begin(), events.end(),
+            [](const auto& event) { return event.event == SCS_TELEMETRY_EVENT_configuration; });
+        if (it == events.end())
+            return false;
+        it->callback(
+            SCS_TELEMETRY_EVENT_configuration, &configuration, it->context);
+        return true;
+    }
 };
 
 FakeSCSHost* g_fake_scs_host = nullptr;
@@ -469,8 +480,10 @@ struct TelemetryIntegrationFixture
     Telemetry telemetry;
     scs_result_t initialization_result = SCS_RESULT_generic_error;
 
-    explicit TelemetryIntegrationFixture(const std::string& failed_channel = {})
-        : telemetry(input)
+    explicit TelemetryIntegrationFixture(
+        const std::string& failed_channel = {},
+        const std::string& config_path = {})
+        : telemetry(input, config_path)
     {
         host.fail_channel_name = failed_channel;
         g_fake_scs_host = &host;
@@ -1136,6 +1149,92 @@ TEST_CASE(telemetry_recovery_from_missing_samples_restarts_neutral_restore_once)
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 }
+TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stopped)
+{
+    const auto unique =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() /
+        ("ecodrive_telemetry_config_reload_" + std::to_string(unique));
+    const std::filesystem::path path = directory / "ecodrive.cfg";
+    std::filesystem::create_directories(directory);
+
+    const auto write_config = [&path](const char* contents)
+    {
+        std::ofstream output(path, std::ios::out | std::ios::trunc);
+        CHECK(output.is_open());
+        output << contents;
+        output.close();
+        CHECK(output.good());
+    };
+
+    {
+        write_config(
+            "# initial takeoff settings\n"
+            "takeoff_gear=3\n"
+            "load_adaptive_shifting_enabled=false\n");
+
+        TelemetryIntegrationFixture fixture({}, path.string());
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+        CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 3);
+        CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
+
+        scs_named_value_t cargo_attributes[2]{};
+        cargo_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_mass;
+        cargo_attributes[0].value.type = SCS_VALUE_TYPE_float;
+        cargo_attributes[0].value.value_float.value = 30000.0f;
+        cargo_attributes[1].name = nullptr;
+        scs_telemetry_configuration_t job_configuration{};
+        job_configuration.id = SCS_TELEMETRY_CONFIG_job;
+        job_configuration.attributes = cargo_attributes;
+        CHECK(fixture.host.emit_configuration(job_configuration));
+
+        // With adaptation disabled, the 30-tonne cargo does not override the
+        // configured third-gear takeoff floor.
+        CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 3);
+
+        const auto emit_frame = [&fixture](float speed, int gear)
+        {
+            fixture.emit_required_samples(
+                1100.0f, speed, 0.0f, 0.0f, 0.0f, gear, 0.0f);
+            CHECK(fixture.host.emit_frame_end());
+        };
+
+        // Turn load adaptation on and raise the configured takeoff gear. The
+        // heavy-cargo rule should take precedence and refresh the cached floor
+        // to first gear while the truck is stopped.
+        write_config(
+            "# changed takeoff settings and enable heavy cargo adaptation\n"
+            "takeoff_gear=4\n"
+            "load_adaptive_shifting_enabled=true\n");
+        emit_frame(0.0f, 1);
+        CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
+        CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
+
+        // Driving locks the selected takeoff floor. A live config reload while
+        // moving must not change it mid-drive.
+        emit_frame(10.0f, 3);
+        CHECK(fixture.telemetry.minimum_takeoff_gear_locked());
+        CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
+
+        write_config(
+            "# change the takeoff floor again and disable cargo adaptation\n"
+            "takeoff_gear=5\n"
+            "load_adaptive_shifting_enabled=false\n");
+        emit_frame(10.0f, 3);
+        CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
+        CHECK(fixture.telemetry.minimum_takeoff_gear_locked());
+
+        // Returning to standstill unlocks and recalculates using the newly
+        // loaded settings: fifth gear, no longer overridden by the cargo.
+        emit_frame(0.0f, 3);
+        CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 5);
+        CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
+    }
+
+    std::filesystem::remove_all(directory);
+}
+
 TEST_CASE(telemetry_frame_end_orchestration_pauses_shifting_when_required_channel_is_missing)
 {
     TelemetryIntegrationFixture fixture;

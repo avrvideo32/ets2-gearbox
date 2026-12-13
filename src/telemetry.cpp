@@ -143,6 +143,12 @@ Telemetry::Telemetry(InputDevice& input_device)
 {
 }
 
+Telemetry::Telemetry(InputDevice& input_device, std::string config_path)
+    : input_device_(input_device),
+      config_path_(std::move(config_path))
+{
+}
+
 void Telemetry::reset_runtime_state()
 {
     input_device_.cancel_pending_commands();
@@ -178,9 +184,9 @@ void Telemetry::reset_runtime_state()
     driver_throttle_warning_active_ = false;
     input_inactive_warning_active_ = false;
 
-    minimum_gear_ = 0;
+    minimum_gear_.store(0, std::memory_order_relaxed);
     engine_running_ = false;
-    minimum_gear_locked_ = false;
+    minimum_gear_locked_.store(false, std::memory_order_relaxed);
     previous_gear_ = 0;
     previous_speed_ = 0.0f;
     speed_delta_ = 0.0f;
@@ -207,7 +213,10 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     unregister_from_channel_ = params.unregister_from_channel;
     unregister_from_event_ = params.unregister_from_event;
 
-    config_.load(log_);
+    if (config_path_.empty())
+        config_.load(log_);
+    else
+        config_.load_from_path(config_path_, log_);
     open_file_log();
     input_device_.set_logger([this](const char* message) { this->log(message); });
 
@@ -263,7 +272,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     }
 
     initialized_.store(true, std::memory_order_release);
-    minimum_gear_ = calculate_dynamic_takeoff_gear();
+    minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
     log("EcoDrive: Telemetry subsystem successfully initialized.");
     return SCS_RESULT_ok;
 }
@@ -593,8 +602,8 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             learning_file_path_.clear();
         }
         log(truck_message.c_str());
-        minimum_gear_ = calculate_dynamic_takeoff_gear();
-        minimum_gear_locked_ = false;
+        minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
+        minimum_gear_locked_.store(false, std::memory_order_relaxed);
     }
     else
     {
@@ -609,8 +618,8 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         trip_tracker_.reset_job();
         if (!job_message.empty())
             log(job_message.c_str());
-        minimum_gear_ = calculate_dynamic_takeoff_gear();
-        minimum_gear_locked_ = false;
+        minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
+        minimum_gear_locked_.store(false, std::memory_order_relaxed);
     }
 }
 void Telemetry::on_frame_end()
@@ -627,7 +636,10 @@ void Telemetry::on_frame_end()
     const float elapsed_updates =
         std::clamp(dt, 0.0f, MAX_ELAPSED_TIMER_SECONDS) * 60.0f;
 
-    if (config_.check_and_reload_if_modified(log_))
+    const bool config_reloaded = config_path_.empty()
+        ? config_.check_and_reload_if_modified(log_)
+        : config_.check_and_reload_if_modified(config_path_, log_);
+    if (config_reloaded)
     {
         if (!config_.telemetry_logging && !config_.shift_logging)
             close_file_log();
@@ -770,8 +782,8 @@ void Telemetry::on_frame_end()
             coasting_.reset();
             shifter_.reset();
             adaptive_learner_.cancel_observation();
-            minimum_gear_locked_ = false;
-            minimum_gear_ = calculate_dynamic_takeoff_gear();
+            minimum_gear_locked_.store(false, std::memory_order_relaxed);
+            minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
         }
         previous_gear_ = current_gear;
         previous_cruise_ = cruise;
@@ -781,13 +793,14 @@ void Telemetry::on_frame_end()
     }
 
     const int max_gear = effective_max_gear();
-    if (current_gear > 0 && current_gear >= minimum_gear_) minimum_gear_locked_ = true;
+    if (current_gear > 0 && current_gear >= minimum_gear_.load(std::memory_order_relaxed)) minimum_gear_locked_.store(true, std::memory_order_relaxed);
     if (speed_abs <= STANDSTILL_SPEED_THRESHOLD && !throttle_active_)
     {
-        minimum_gear_ = calculate_dynamic_takeoff_gear();
-        minimum_gear_locked_ = false;
+        minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
+        minimum_gear_locked_.store(false, std::memory_order_relaxed);
     }
 
+    const int min_gear = minimum_gear_.load(std::memory_order_relaxed);
     PowertrainContext context;
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -833,7 +846,7 @@ void Telemetry::on_frame_end()
             cruise_active()))
     {
         coasting_.start_coasting(
-            current_gear, speed_abs, rpm, minimum_gear_, max_gear,
+            current_gear, speed_abs, rpm, min_gear, max_gear,
             config_, context, logger);
     }
 
@@ -901,7 +914,7 @@ void Telemetry::on_frame_end()
             current_gear,
             speed_abs,
             rpm,
-            minimum_gear_,
+            min_gear,
             max_gear,
             shifter_.post_shift_drive_grace_updates(),
             config_,
@@ -956,7 +969,7 @@ void Telemetry::on_frame_end()
                 coasting_.start_restore_if_needed(
                     input_device_, current_gear, speed_abs, driver_throttle,
                     cruise_active(), manual_driver_wants_drive(), shift_prog,
-                    minimum_gear_, max_gear, config_, logger, context,
+                    min_gear, max_gear, config_, logger, context,
                     force_restore, resume_cruise);
             }
         }
@@ -973,7 +986,7 @@ void Telemetry::on_frame_end()
             coasting_.start_restore_if_needed(
                 input_device_, current_gear, speed_abs, driver_throttle,
                 cruise_active(), drive_request, shift_prog,
-                minimum_gear_, max_gear, config_, logger, context, false);
+                min_gear, max_gear, config_, logger, context, false);
         }
 
         coasting_.update_restore_logic(
@@ -987,7 +1000,7 @@ void Telemetry::on_frame_end()
     }
     else
     {
-        shifter_.update_automatic_shifter(input_device_, current_gear, rpm, speed_abs, speed_delta_, sim_throttle, clutch, cruise_active(), cruise, throttle_active_, minimum_gear_, minimum_gear_locked_, max_gear, config_, coasting_, adaptive_learner_, logger, context);
+        shifter_.update_automatic_shifter(input_device_, current_gear, rpm, speed_abs, speed_delta_, sim_throttle, clutch, cruise_active(), cruise, throttle_active_, min_gear, minimum_gear_locked_.load(std::memory_order_relaxed), max_gear, config_, coasting_, adaptive_learner_, logger, context);
     }
 
     {
