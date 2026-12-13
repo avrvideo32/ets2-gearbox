@@ -262,7 +262,7 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
     else if (std::strcmp(name, CHANNEL_GEAR) == 0 && value->type == SCS_VALUE_TYPE_s32)
     {
         const int sample = value->value_s32.value;
-        if (sample >= -1 && sample <= 32)
+        if (sample >= -32 && sample <= 32)
         {
             gear_.store(sample, std::memory_order_relaxed);
             last_gear_update_ns_.store(stamp, std::memory_order_relaxed);
@@ -351,6 +351,9 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (truck_configuration)
         {
+            truck_brand_.clear();
+            truck_name_.clear();
+            truck_id_.clear();
             powertrain_context_.forward_ratios.clear();
             powertrain_context_.differential_ratio = 0.0f;
             powertrain_context_.rpm_limit = 0.0f;
@@ -408,8 +411,14 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 }
             }
 
-            configured_learning_key = truck_id_ + "|gears=" + std::to_string(detected_forward_gears_) +
-                "|diff=" + std::to_string(powertrain_context_.differential_ratio);
+            const std::string truck_identity = !truck_id_.empty()
+                ? truck_id_
+                : truck_brand_ + "|" + truck_name_;
+            if (!truck_identity.empty())
+            {
+                configured_learning_key = truck_identity + "|gears=" + std::to_string(detected_forward_gears_) +
+                    "|diff=" + std::to_string(powertrain_context_.differential_ratio);
+            }
             for (float ratio : powertrain_context_.forward_ratios)
                 configured_learning_key += "|" + std::to_string(ratio);
             char message[256];
