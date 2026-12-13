@@ -272,6 +272,7 @@ void Shifter::on_rpm_tick(float elapsed_updates)
     decay(load_downshift_upshift_block_updates_);
     decay(retarder_downshift_cooldown_updates_);
     decay(cruise_economy_cooldown_updates_);
+    decay(post_neutral_hold_log_updates_);
 
 
     if (cruise_block_updates_ > 0.0f)
@@ -466,6 +467,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (g < 1 || g > effective_max_gear || shift_in_progress_) return;
     if (minimum_gear_locked && minimum_gear >= 1 && minimum_gear <= effective_max_gear && g < minimum_gear && !is_coasting) { if (input.request_command(InputDevice::Command::gear_up)) { shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::automatic; shift_wait_updates_ = 0; } return; }
     if (clutch > 0.10f) return;
+    if (!coasting.is_post_neutral_recovery())
+    {
+        post_neutral_hold_logged_ = false;
+        post_neutral_hold_log_updates_ = 0.0f;
+    }
+
     if (coasting.is_post_neutral_recovery())
     {
         if (post_shift_drive_grace_updates_ > 0)
@@ -477,6 +484,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 g, effective_max_gear, s, cruise_target, context);
             if (target > g)
             {
+                post_neutral_hold_logged_ = false;
+                post_neutral_hold_log_updates_ = 0.0f;
                 const unsigned steps = static_cast<unsigned>(target - g);
                 if (!input.request_priority_gear_step(InputDevice::Command::gear_up))
                     return;
@@ -503,9 +512,19 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                     logger(message);
                 }
             }
-            else if (config.shift_logging && logger)
+            else if (config.shift_logging && logger &&
+                     (!post_neutral_hold_logged_ ||
+                      post_neutral_hold_log_updates_ <= 0.0f))
             {
-                logger("EcoDrive: cruise recovery held; no gear is RPM-safe at both current and target speed.");
+                char message[280];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: cruise recovery held | current gear %d | speed %.2f m/s | saved target %.2f m/s | candidates %d-%d checked | none are RPM-safe at both speeds (RPM limit %.0f)",
+                    g, s, cruise_target, g + 1, effective_max_gear,
+                    context.rpm_limit);
+                logger(message);
+                post_neutral_hold_logged_ = true;
+                post_neutral_hold_log_updates_ = 120.0f;
             }
 
             // Do not fall through to ordinary cruise-economy logic when the
