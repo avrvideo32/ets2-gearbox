@@ -2518,6 +2518,41 @@ TEST_CASE(shifter_post_neutral_non_cruise_recovery_checks_next_gear_rpm_limit)
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(shifter_accepts_normal_shift_acknowledgement_before_extended_timeout)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+
+    // A normal shift may take longer than the old 40-update (0.67 s) limit.
+    // Keep observing the old gear until just before the new 90-update limit.
+    for (int i = 0; i < 89; ++i)
+    {
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    }
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+
+    // A late but valid acknowledgement must still complete the original
+    // automatic shift instead of being mistaken for an external/manual change.
+    shifter.on_gear_update(
+        input, 5, 3, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
+}
+
 TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
 {
     Config config;
