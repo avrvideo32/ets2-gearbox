@@ -1162,7 +1162,7 @@ void Telemetry::on_frame_end()
     if (active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
         speed_abs >= 5.0f && current_gear > 0 && gear_stable_for_learning &&
         clutch <= 0.05f && brake <= 0.02f &&
-        !shifter_.is_shift_in_progress() && !coasting_.is_neutral_sailing())
+        !shifter_.is_shift_in_progress() && !coasting_.is_cruise_sailing())
     {
         const std::uint64_t observations =
             adaptive_learner_.total_observations();
