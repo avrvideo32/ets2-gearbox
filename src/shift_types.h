@@ -46,19 +46,42 @@ struct PowertrainContext
     float avg_fuel_consumption{0.0f};
     float rpm_limit{2300.0f};
 
-    bool has_exact_ratios() const
+    bool has_valid_differential_ratio() const
     {
-        return differential_ratio > 0.01f && !forward_ratios.empty();
+        return std::isfinite(differential_ratio) &&
+               differential_ratio > 0.01f &&
+               differential_ratio <= 20.0f;
     }
 
     float get_ratio(int gear) const
     {
-        if (gear >= 1 && gear <= static_cast<int>(forward_ratios.size()))
-        {
-            return forward_ratios[gear - 1];
-        }
+        if (gear < 1 || gear > static_cast<int>(forward_ratios.size()))
+            return 0.0f;
 
-        return 0.0f;
+        const float ratio = forward_ratios[gear - 1];
+        return std::isfinite(ratio) && ratio > 0.001f && ratio <= 30.0f
+            ? ratio
+            : 0.0f;
+    }
+
+    bool has_ratio_for_gear(int gear) const
+    {
+        return has_valid_differential_ratio() && get_ratio(gear) > 0.0f;
+    }
+
+    // True when at least one usable gear ratio is present. Call
+    // has_ratio_for_gear() before using any particular candidate gear.
+    bool has_exact_ratios() const
+    {
+        if (!has_valid_differential_ratio())
+            return false;
+
+        for (int gear = 1; gear <= static_cast<int>(forward_ratios.size()); ++gear)
+        {
+            if (has_ratio_for_gear(gear))
+                return true;
+        }
+        return false;
     }
 
     // FIX: use absolute speed so reverse / negative speed cannot break calculations.
@@ -66,23 +89,17 @@ struct PowertrainContext
     {
         if (!std::isfinite(speed_mps) ||
             !std::isfinite(wheel_radius) ||
-            !std::isfinite(differential_ratio))
+            wheel_radius <= 0.1f ||
+            !has_ratio_for_gear(gear))
         {
             return 0.0f;
         }
 
         const float abs_speed = std::fabs(speed_mps);
-        if (abs_speed <= 0.05f || gear < 1)
+        if (abs_speed <= 0.05f)
             return 0.0f;
 
         const float ratio = get_ratio(gear);
-        if (!std::isfinite(ratio) ||
-            ratio <= 0.001f ||
-            differential_ratio <= 0.001f ||
-            wheel_radius <= 0.1f)
-        {
-            return 0.0f;
-        }
 
         constexpr float TWO_PI = 6.2831853f;
         const float wheel_rpm =
@@ -96,19 +113,17 @@ struct PowertrainContext
     void calibrate_wheel_radius(int gear, float speed_mps, float current_rpm)
     {
         if (!std::isfinite(speed_mps) || !std::isfinite(current_rpm) ||
-            !std::isfinite(wheel_radius) || !std::isfinite(differential_ratio))
+            !std::isfinite(wheel_radius) || !has_ratio_for_gear(gear))
         {
             return;
         }
 
         const float abs_speed = std::fabs(speed_mps);
 
-        if (gear < 1 || abs_speed < 5.0f || current_rpm < 800.0f)
+        if (abs_speed < 5.0f || current_rpm < 800.0f)
             return;
 
         const float ratio = get_ratio(gear);
-        if (ratio <= 0.001f || differential_ratio <= 0.001f)
-            return;
 
         constexpr float TWO_PI = 6.2831853f;
 
