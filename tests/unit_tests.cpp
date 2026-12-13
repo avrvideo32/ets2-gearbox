@@ -6723,3 +6723,26 @@ TEST_CASE(truck_recommendation_gate_preserves_warmup_across_restarts)
     CHECK(!should_enable_truck_recommendations(
         TruckKnowledgeMatch::similar, false, false));
 }
+
+
+TEST_CASE(truck_card_preserves_established_profile_warmup_exemption)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "legacy-exact";
+    descriptor.forward_gears = 2;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f, 1.0f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(!catalog.training_complete(card));
+
+    catalog.cards()[card].warmup_complete = true;
+    CHECK(catalog.training_complete(card));
+
+    std::stringstream serialized;
+    CHECK(catalog.save_to_stream(serialized));
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(serialized));
+    CHECK(restored.training_complete(0));
+    CHECK(restored.cards()[0].warmup_complete);
+}
