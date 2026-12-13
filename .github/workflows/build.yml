@@ -6,6 +6,9 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -22,8 +25,41 @@ jobs:
 
       - name: Build Release
         run: cmake --build build --config Release
+
       - name: Upload Release DLL
         uses: actions/upload-artifact@v4
         with:
           name: ets2-gearbox-release
           path: build/Release/*.dll
+
+      # Publish the first preview release from the next main-branch push only.
+      # The parent SHA guard prevents every future main push from reusing this tag.
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '93c789c588aae3cdfba64ac9ecdb73c6c22c8011'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0-preview.1
+          target_commitish: ${{ github.sha }}
+          name: EcoDrive v0.1.0-preview.1
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          files: build/Release/*.dll
+          body: |
+            First preview build of EcoDrive's automatic gearbox features.
+
+            **Included**
+            - Automatic low-RPM and load-aware downshifting.
+            - Brake and retarder/engine-brake downshifting with landing-RPM safety checks.
+            - Ratio-aware multi-gear upshifts with input pulses paced across game frames.
+            - Cruise economy shifting, neutral coasting, and recovery.
+
+            **Installation**
+            1. Download `ecodrive.dll` below.
+            2. Copy it to `<ETS2 or ATS install folder>/bin/win_x64/plugins/`.
+            3. Start the game and accept the SCS plugin activation prompt if shown.
+
+            This is a preview release. Compilation is verified by GitHub Actions in Debug and Release configurations, but driving behavior still needs in-game testing across trucks and transmission types.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
