@@ -9,9 +9,15 @@ namespace ecodrive
     {
         InputDevice* g_device = nullptr;
 
-        constexpr unsigned CRUISE_RESUME_DELAY_UPDATES = 1;
         constexpr unsigned CRUISE_RESUME_MAX_ATTEMPTS = 12;
-        constexpr unsigned CRUISE_RESUME_RETRY_COOLDOWN = 2;
+        constexpr std::int64_t CRUISE_RESUME_INITIAL_DELAY_NS = 17000000LL;
+        constexpr std::int64_t CRUISE_RESUME_RETRY_COOLDOWN_NS = 50000000LL;
+
+        std::int64_t monotonic_time_ns()
+        {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
     }
 
     InputDevice::InputDevice()
@@ -128,8 +134,7 @@ namespace ecodrive
         pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
         cruise_resume_pending_.store(false, std::memory_order_release);
         cruise_resume_attempts_left_.store(0, std::memory_order_release);
-        cruise_resume_delay_updates_ = 0;
-        cruise_resume_cooldown_updates_ = 0;
+        cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
         cancel_burst();
         set_clutch_hold(false);
     }
@@ -240,33 +245,30 @@ namespace ecodrive
 
         if (cruise_resume_pending_.exchange(false, std::memory_order_acq_rel))
         {
-            cruise_resume_delay_updates_ = CRUISE_RESUME_DELAY_UPDATES;
             cruise_resume_attempts_left_.store(CRUISE_RESUME_MAX_ATTEMPTS, std::memory_order_release);
-            cruise_resume_cooldown_updates_ = 0;
+            cruise_resume_next_attempt_ns_.store(
+                monotonic_time_ns() + CRUISE_RESUME_INITIAL_DELAY_NS,
+                std::memory_order_release);
             log_message("EcoDrive: cruise resume queued; protected recovery started.");
         }
 
         unsigned attempts_left = cruise_resume_attempts_left_.load(std::memory_order_acquire);
         if (attempts_left > 0)
         {
-            if (cruise_resume_delay_updates_ > 0)
-            {
-                --cruise_resume_delay_updates_;
+            const std::int64_t current_time_ns = monotonic_time_ns();
+            const std::int64_t next_attempt_ns =
+                cruise_resume_next_attempt_ns_.load(std::memory_order_acquire);
+            if (next_attempt_ns > 0 && current_time_ns < next_attempt_ns)
                 return SCS_RESULT_not_found;
-            }
-
-            if (cruise_resume_cooldown_updates_ > 0)
-            {
-                --cruise_resume_cooldown_updates_;
-                return SCS_RESULT_not_found;
-            }
 
             attempts_left = cruise_resume_attempts_left_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+            cruise_resume_next_attempt_ns_.store(
+                current_time_ns + CRUISE_RESUME_RETRY_COOLDOWN_NS,
+                std::memory_order_release);
             event_info->input_index = static_cast<scs_u32_t>(INPUT_CRUISE_RESUME);
             event_info->value_bool.value = 1;
             release_input_index_ = INPUT_CRUISE_RESUME;
             release_pending_ = true;
-            cruise_resume_cooldown_updates_ = CRUISE_RESUME_RETRY_COOLDOWN;
 
             {
                 char message[128];
