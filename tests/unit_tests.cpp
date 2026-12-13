@@ -1403,8 +1403,10 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.restore_target_gear(), 0);
-    // Cruise resume is queued only after the final safe gear acknowledgement.
-    CHECK(!input.request_command(InputDevice::Command::gear_up));
+    // Cruise is already reported active in this test, so do not toggle it
+    // again. Normal gear input remains available after restoration completes.
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    input.cancel_gear_command();
 
     // The next input callback releases the held clutch only after target gear
     // telemetry has confirmed the safe engagement gear.
