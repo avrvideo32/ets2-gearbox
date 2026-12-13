@@ -1,6 +1,7 @@
 #include "telemetry.h"
 #include "input_device.h"
 #include "common/scssdk_telemetry_common_configs.h"
+#include "learning_storage.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -47,45 +48,70 @@ std::int64_t monotonic_time_ns()
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+std::string current_module_directory()
+{
+    // Resolve the module containing this code rather than relying on the DLL
+    // filename. This continues to work if the user renames the plugin DLL.
+    static int module_anchor = 0;
+    HMODULE module = nullptr;
+    const DWORD flags =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    if (!GetModuleHandleExA(
+            flags, reinterpret_cast<LPCSTR>(&module_anchor), &module))
+        return {};
+
+    char buffer[32768]{};
+    const DWORD length = GetModuleFileNameA(
+        module, buffer, static_cast<DWORD>(sizeof(buffer)));
+    if (length == 0 || length >= sizeof(buffer))
+        return {};
+
+    return learning_directory_from_module_path(std::string(buffer, length));
+}
+
+std::string executable_directory()
+{
+    char buffer[32768]{};
+    const DWORD length = GetModuleFileNameA(
+        nullptr, buffer, static_cast<DWORD>(sizeof(buffer)));
+    if (length == 0 || length >= sizeof(buffer))
+        return {};
+
+    return learning_directory_from_module_path(std::string(buffer, length));
+}
+
 std::string learning_path_for_id(const std::string& id)
 {
     if (id.empty())
         return {};
 
-    HMODULE module = GetModuleHandleA("ecodrive.dll");
-    if (!module)
-    {
-        char probe[MAX_PATH]{};
-        if (GetModuleFileNameA(nullptr, probe, MAX_PATH) == 0)
-            return {};
-        module = nullptr;
-        std::string path(probe);
-        const std::size_t slash = path.find_last_of("\\/");
-        if (slash == std::string::npos)
-            return {};
-        path.resize(slash + 1);
-        std::uint64_t hash = 14695981039346656037ULL;
-        for (unsigned char ch : id) { hash ^= ch; hash *= 1099511628211ULL; }
-        char filename[64]{};
-        std::snprintf(filename, sizeof(filename), "ecodrive-learning-%016llx.dat", static_cast<unsigned long long>(hash));
-        return path + filename;
-    }
-
-    char buffer[MAX_PATH]{};
-    const DWORD length = GetModuleFileNameA(module, buffer, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH)
+    const std::string directory = current_module_directory();
+    if (directory.empty())
         return {};
-    std::string path(buffer, length);
-    const std::size_t slash = path.find_last_of("\\/");
-    if (slash == std::string::npos)
-        return {};
-    path.resize(slash + 1);
 
-    std::uint64_t hash = 1469598103934665603ULL;
-    for (unsigned char ch : id) { hash ^= ch; hash *= 1099511628211ULL; }
-    char filename[64]{};
-    std::snprintf(filename, sizeof(filename), "ecodrive-learning-%016llx.dat", static_cast<unsigned long long>(hash));
-    return path + filename;
+    return directory + learning_file_name_for_id(id);
+}
+
+std::vector<std::string> legacy_learning_paths_for_id(const std::string& id)
+{
+    std::vector<std::string> paths;
+    if (id.empty())
+        return paths;
+
+    // Preserve data written by previous builds: the normal DLL path used a
+    // truncated FNV offset basis, while the fallback used the executable
+    // directory and the standard FNV-1a hash.
+    const std::string module_directory = current_module_directory();
+    if (!module_directory.empty())
+        paths.push_back(
+            module_directory + legacy_learning_file_name_for_id(id));
+
+    const std::string exe_directory = executable_directory();
+    if (!exe_directory.empty())
+        paths.push_back(exe_directory + learning_file_name_for_id(id));
+
+    return paths;
 }
 }
 

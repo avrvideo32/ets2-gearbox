@@ -1,4 +1,5 @@
 #include "adaptive_learner.h"
+#include "learning_storage.h"
 #include "coasting_controller.h"
 #include "config.h"
 #include "input_device.h"
@@ -1409,6 +1410,29 @@ TEST_CASE(powertrain_wheel_radius_calibration_rejects_implausible_samples)
 // -----------------------------------------------------------------------------
 // Adaptive learning observations and cruise RPM floor.
 // -----------------------------------------------------------------------------
+
+
+TEST_CASE(adaptive_learning_storage_uses_stable_fnv1a64_filename)
+{
+    CHECK_EQ(
+        learning_file_name_for_id("hello"),
+        std::string("ecodrive-learning-a430d84680aabd0b.dat"));
+    CHECK(learning_file_name_for_id("").empty());
+    CHECK(legacy_learning_file_name_for_id("hello") !=
+          learning_file_name_for_id("hello"));
+}
+
+TEST_CASE(adaptive_learning_storage_resolves_directory_from_module_path)
+{
+    CHECK_EQ(
+        learning_directory_from_module_path(
+            "C:\\Games\\ETS2\\bin\\win_x64\\plugins\\ecodrive.dll"),
+        std::string("C:\\Games\\ETS2\\bin\\win_x64\\plugins\\"));
+    CHECK_EQ(
+        learning_directory_from_module_path("/opt/ets2/plugins/ecodrive.dll"),
+        std::string("/opt/ets2/plugins/"));
+    CHECK(learning_directory_from_module_path("ecodrive.dll").empty());
+}
 
 TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
 {
