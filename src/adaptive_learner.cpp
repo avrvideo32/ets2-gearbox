@@ -48,7 +48,8 @@ void AdaptiveLearner::start_observation(
     float speed,
     float throttle,
     float speed_delta,
-    float cargo_mass_kg)
+    float cargo_mass_kg,
+    const ShiftContext& context)
 {
     // EcoDrive only observes a one-step forward cruise-economy shift. Reject
     // invalid telemetry before it can create a bucket with corrupted values.
@@ -74,6 +75,23 @@ void AdaptiveLearner::start_observation(
     learning_shift_throttle_ = std::clamp(throttle, 0.0f, 1.0f);
     learning_shift_speed_delta_ = speed_delta;
     learning_shift_cargo_mass_kg_ = cargo_mass_kg;
+    learning_context_ = context;
+    learning_shift_acknowledged_ = false;
+    learning_shift_ack_updates_ = 0.0f;
+    learning_last_observed_speed_ = speed;
+    learning_post_speed_delta_sum_ = 0.0f;
+    learning_post_speed_delta_samples_ = 0;
+    learning_minimum_rpm_after_ = std::numeric_limits<float>::max();
+    learning_peak_rpm_after_ = 0.0f;
+}
+
+void AdaptiveLearner::mark_shift_acknowledged(float elapsed_updates)
+{
+    if (!learning_observation_pending_ || learning_shift_acknowledged_ ||
+        !std::isfinite(elapsed_updates) || elapsed_updates < 0.0f)
+        return;
+    learning_shift_acknowledged_ = true;
+    learning_shift_ack_updates_ = std::min(elapsed_updates, 10000.0f);
 }
 
 void AdaptiveLearner::cancel_observation()
@@ -86,6 +104,14 @@ void AdaptiveLearner::cancel_observation()
     learning_shift_throttle_ = 0.0f;
     learning_shift_speed_delta_ = 0.0f;
     learning_shift_cargo_mass_kg_ = 0.0f;
+    learning_context_ = {};
+    learning_shift_acknowledged_ = false;
+    learning_shift_ack_updates_ = 0.0f;
+    learning_last_observed_speed_ = 0.0f;
+    learning_post_speed_delta_sum_ = 0.0f;
+    learning_post_speed_delta_samples_ = 0;
+    learning_minimum_rpm_after_ = 0.0f;
+    learning_peak_rpm_after_ = 0.0f;
 }
 
 std::vector<AdaptiveLearner::CompletedObservation>
@@ -118,6 +144,19 @@ void AdaptiveLearner::on_speed_update(
 
     if (current_gear == learning_shift_to_gear_)
     {
+        if (!learning_shift_acknowledged_)
+            mark_shift_acknowledged(0.0f);
+        const float delta = new_speed - learning_last_observed_speed_;
+        if (std::isfinite(delta))
+        {
+            learning_post_speed_delta_sum_ += delta;
+            ++learning_post_speed_delta_samples_;
+        }
+        learning_last_observed_speed_ = new_speed;
+        learning_minimum_rpm_after_ =
+            std::min(learning_minimum_rpm_after_, current_rpm);
+        learning_peak_rpm_after_ =
+            std::max(learning_peak_rpm_after_, current_rpm);
         learning_observation_updates_ += std::max(0.0f, elapsed_updates);
         if (learning_observation_updates_ >= ADAPTIVE_OBSERVATION_UPDATES)
         {
@@ -161,12 +200,49 @@ void AdaptiveLearner::finish_observation(
     ++learning.attempts;
     learning.average_speed_loss += (speed_loss - learning.average_speed_loss) / static_cast<float>(learning.attempts);
     learning.average_rpm_after += (observed_rpm - learning.average_rpm_after) / static_cast<float>(learning.attempts);
+    const auto update_average = [attempts = learning.attempts](
+        float& average, float sample)
+    {
+        average += (sample - average) / static_cast<float>(attempts);
+    };
+    update_average(learning.average_rpm_before, learning_context_.rpm_before);
+    update_average(learning.average_grade_percent, learning_context_.grade_percent);
+    update_average(learning.average_cruise_target_mps, learning_context_.cruise_target_mps);
+    update_average(learning.average_brake, learning_context_.brake);
+    update_average(learning.average_clutch, learning_context_.clutch);
+    update_average(learning.average_retarder_level,
+                   static_cast<float>(learning_context_.retarder_level));
+    update_average(learning.average_shift_ack_updates, learning_shift_ack_updates_);
+    const float post_speed_delta =
+        learning_post_speed_delta_samples_ > 0
+            ? learning_post_speed_delta_sum_ /
+                static_cast<float>(learning_post_speed_delta_samples_)
+            : 0.0f;
+    update_average(learning.average_post_speed_delta, post_speed_delta);
+    const float minimum_rpm = learning_minimum_rpm_after_ ==
+        std::numeric_limits<float>::max() ? observed_rpm : learning_minimum_rpm_after_;
+    learning.minimum_rpm_after = learning.attempts == 1
+        ? minimum_rpm : std::min(learning.minimum_rpm_after, minimum_rpm);
+    learning.peak_rpm_after = std::max(
+        learning.peak_rpm_after,
+        learning_peak_rpm_after_ > 0.0f ? learning_peak_rpm_after_ : observed_rpm);
+
     const bool good = !left_gear_early && speed_loss <= ADAPTIVE_ACCEPTABLE_SPEED_LOSS;
     if (good) ++learning.successful;
     if (logging_enabled && logger)
     {
         char b[360];
-        std::snprintf(b, sizeof(b), "EcoDrive adaptive: %d -> %d | load %.2f | dSpeed %.3f | speed loss %.2f | RPM after %.0f | result %s | samples %u | good %u", learning_shift_from_gear_, learning_shift_to_gear_, learning_shift_throttle_, learning_shift_speed_delta_, speed_loss, observed_rpm, good ? "GOOD" : "BAD", learning.attempts, learning.successful);
+        std::snprintf(b, sizeof(b), "EcoDrive adaptive: %d -> %d | load %.2f | dSpeed %.3f | RPM %.0f->%.0f | loss %.2f | grade %.2f%% | cruise %.2f | brake %.2f | clutch %.2f | retarder %d | motor brake %d | ack %.1f updates | post dSpeed %.4f | RPM range %.0f-%.0f | %s | samples %u | good %u",
+            learning_shift_from_gear_, learning_shift_to_gear_,
+            learning_shift_throttle_, learning_shift_speed_delta_,
+            learning_context_.rpm_before, observed_rpm, speed_loss,
+            learning_context_.grade_percent, learning_context_.cruise_target_mps,
+            learning_context_.brake, learning_context_.clutch,
+            learning_context_.retarder_level,
+            learning_context_.motor_brake_active ? 1 : 0,
+            learning_shift_ack_updates_, post_speed_delta, minimum_rpm,
+            learning.peak_rpm_after, good ? "GOOD" : "BAD",
+            learning.attempts, learning.successful);
         logger(b);
     }
     cancel_observation();
@@ -225,8 +301,11 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
 bool AdaptiveLearner::load_from_stream(std::istream& stream)
 {
     std::string header;
-    if (!std::getline(stream, header) || header != "ECODRIVE_LEARNING 1")
+    if (!std::getline(stream, header) ||
+        (header != "ECODRIVE_LEARNING 1" &&
+         header != "ECODRIVE_LEARNING 2"))
         return false;
+    const bool has_context_fields = header == "ECODRIVE_LEARNING 2";
 
     std::array<ShiftLearning, LEARNING_BUCKET_COUNT> loaded{};
     std::array<bool, LEARNING_BUCKET_COUNT> seen{};
@@ -242,6 +321,13 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
         std::string trailing;
         if (!(row >> index >> value.attempts >> value.successful >>
               value.average_speed_loss >> value.average_rpm_after) ||
+            (has_context_fields &&
+             !(row >> value.average_rpm_before >>
+               value.average_grade_percent >> value.average_cruise_target_mps >>
+               value.average_brake >> value.average_clutch >>
+               value.average_retarder_level >> value.average_shift_ack_updates >>
+               value.average_post_speed_delta >> value.minimum_rpm_after >>
+               value.peak_rpm_after)) ||
             (row >> trailing) ||
             index >= loaded.size() ||
             seen[index] ||
@@ -250,10 +336,28 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             value.successful > value.attempts ||
             !std::isfinite(value.average_speed_loss) ||
             !std::isfinite(value.average_rpm_after) ||
+            !std::isfinite(value.average_rpm_before) ||
+            !std::isfinite(value.average_grade_percent) ||
+            !std::isfinite(value.average_cruise_target_mps) ||
+            !std::isfinite(value.average_brake) ||
+            !std::isfinite(value.average_clutch) ||
+            !std::isfinite(value.average_retarder_level) ||
+            !std::isfinite(value.average_shift_ack_updates) ||
+            !std::isfinite(value.average_post_speed_delta) ||
+            !std::isfinite(value.minimum_rpm_after) ||
+            !std::isfinite(value.peak_rpm_after) ||
             value.average_speed_loss < 0.0f ||
             value.average_speed_loss > 200.0f ||
             value.average_rpm_after < 0.0f ||
-            value.average_rpm_after > 20000.0f)
+            value.average_rpm_after > 20000.0f ||
+            value.average_rpm_before < 0.0f || value.average_rpm_before > 20000.0f ||
+            value.average_cruise_target_mps < 0.0f || value.average_cruise_target_mps > 100.0f ||
+            value.average_brake < 0.0f || value.average_brake > 1.0f ||
+            value.average_clutch < 0.0f || value.average_clutch > 1.0f ||
+            value.average_retarder_level < 0.0f || value.average_retarder_level > 20.0f ||
+            value.average_shift_ack_updates < 0.0f || value.average_shift_ack_updates > 10000.0f ||
+            value.minimum_rpm_after < 0.0f || value.minimum_rpm_after > 20000.0f ||
+            value.peak_rpm_after < 0.0f || value.peak_rpm_after > 20000.0f)
         {
             // Do not silently accept a partial/corrupt profile. Keep the
             // caller's current learning state unchanged on any bad row.
@@ -275,7 +379,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
 
 bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
 {
-    stream << "ECODRIVE_LEARNING 1\n";
+    stream << "ECODRIVE_LEARNING 2\n";
     stream << std::setprecision(7);
     for (std::size_t index = 0; index < shift_learning_.size(); ++index)
     {
@@ -285,7 +389,16 @@ bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
 
         stream << index << ' ' << value.attempts << ' ' << value.successful
                << ' ' << value.average_speed_loss << ' '
-               << value.average_rpm_after << '\n';
+               << value.average_rpm_after << ' '
+               << value.average_rpm_before << ' '
+               << value.average_grade_percent << ' '
+               << value.average_cruise_target_mps << ' '
+               << value.average_brake << ' ' << value.average_clutch << ' '
+               << value.average_retarder_level << ' '
+               << value.average_shift_ack_updates << ' '
+               << value.average_post_speed_delta << ' '
+               << value.minimum_rpm_after << ' '
+               << value.peak_rpm_after << '\n';
     }
 
     return stream.good();
