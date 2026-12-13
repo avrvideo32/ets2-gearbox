@@ -1955,6 +1955,87 @@ TEST_CASE(input_device_cruise_resume_blocks_normal_gear_commands)
 // Shifter decision logic, automatic downshift strategies and burst confirmation.
 // -----------------------------------------------------------------------------
 
+TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float speed = 15.0f;
+    const float sixth_gear_rpm = context.calculate_engine_rpm(6, speed);
+
+    // Reproduce sustained high-load, low-RPM conditions and let the shifter
+    // initiate its normal load downshift from sixth to fifth.
+    for (int i = 0; i < 12; ++i)
+    {
+        shifter.on_speed_sample(
+            speed, 0.0f, 0.8f, 0.0f, 6, sixth_gear_rpm,
+            config, learner, quiet_log);
+    }
+
+    shifter.update_automatic_shifter(
+        input, 6, sixth_gear_rpm, speed, 0.0f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Confirm the downshift, then let its 30-update downshift cooldown and
+    // 25-update post-shift grace expire while 50 of the 90 upshift-block
+    // updates remain.
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    for (int i = 0; i < 40; ++i)
+        shifter.on_rpm_tick();
+
+    const float fifth_gear_rpm = context.calculate_engine_rpm(5, speed);
+    shifter.update_automatic_shifter(
+        input, 5, fifth_gear_rpm, speed, 0.0f, 0.2f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Once the complete load-downshift holdoff expires, cruise economy may
+    // select the taller gear if its landing RPM remains safe.
+    for (int i = 0; i < 50; ++i)
+        shifter.on_rpm_tick();
+
+    shifter.update_automatic_shifter(
+        input, 5, fifth_gear_rpm, speed, 0.0f, 0.2f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+}
+
 TEST_CASE(shifter_requests_general_low_rpm_downshift_after_stable_samples)
 {
     Config config;
