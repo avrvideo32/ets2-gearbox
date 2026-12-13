@@ -1553,6 +1553,18 @@ void Telemetry::flush_active_truck_card()
         TruckKnowledgeCatalog::invalid_index())
         return;
 
+    // A configuration callback can arrive between frame-end callbacks.
+    // Preserve any just-completed cargo-tagged observations before switching.
+    for (const AdaptiveLearner::CompletedObservation& observation :
+         adaptive_learner_.take_completed_observations())
+    {
+        truck_knowledge_catalog_.record_job(
+            active_truck_card_index_,
+            observation.cargo_mass_kg,
+            observation.speed_loss,
+            1);
+    }
+
     const std::uint64_t observations =
         adaptive_learner_.total_observations();
     if (observations >= last_catalog_observation_count_)
