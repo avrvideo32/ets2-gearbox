@@ -95,7 +95,9 @@ void Config::set_defaults()
     takeoff_gear = 1;
     multi_upshift_enabled = true;
     multi_upshift_max_gear = 5;
-    neutral_coasting_enabled = true;
+    in_gear_coasting_enabled = true;
+    cruise_sailing_enabled = true;
+    coast_downshift_gears = 2;
     coast_zero_throttle_delay_updates = 60;
     restore_throttle = 0.10f;
     restore_wait_updates = 2;
@@ -108,7 +110,7 @@ void Config::set_defaults()
     adaptive_learning_enabled = true;
     brake_downshift_enabled = true;
     brake_downshift_threshold = 0.15f;
-    grade_detection_enabled = true;
+    grade_detection_enabled = false;
     retarder_downshift_enabled = true;
     load_adaptive_shifting_enabled = true;
     speed_limit_awareness_enabled = true;
@@ -136,7 +138,9 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "takeoff_gear=1\n"
          << "multi_upshift_enabled=true\n"
          << "multi_upshift_max_gear=5\n\n"
-         << "neutral_coasting_enabled=true\n"
+         << "in_gear_coasting_enabled=true\n"
+         << "cruise_sailing_enabled=true\n"
+         << "coast_downshift_gears=2\n"
          << "coast_zero_throttle_delay_updates=60\n"
          << "restore_throttle=0.10\n"
          << "restore_wait_updates=2\n\n"
@@ -149,13 +153,15 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "adaptive_learning_enabled=true\n\n"
          << "brake_downshift_enabled=true\n"
          << "brake_downshift_threshold=0.15\n\n"
-         << "grade_detection_enabled=true\n"
+         << "grade_detection_enabled=false\n"
          << "retarder_downshift_enabled=true\n"
          << "load_adaptive_shifting_enabled=true\n"
          << "speed_limit_awareness_enabled=true\n\n"
          << "logging_level=shifts\n"
          << "trip_summary_interval_minutes=5\n";
     file.close();
+    if (!file)
+        return false;
     write_log(log, "EcoDrive: created default ecodrive.cfg");
     return true;
 }
@@ -164,58 +170,190 @@ bool Config::check_and_reload_if_modified(scs_log_t log)
 {
     if (++frame_counter_ < FILE_CHECK_INTERVAL_FRAMES) return false;
     frame_counter_ = 0;
+
     const std::string path = get_config_path();
-    if (path.empty()) return false;
+    if (path.empty())
+        return false;
+
+    return check_and_reload_if_modified(path, log);
+}
+
+bool Config::check_and_reload_if_modified(const std::string& path, scs_log_t log)
+{
+    if (path.empty())
+        return false;
+
     WIN32_FILE_ATTRIBUTE_DATA attr{};
-    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr)) return false;
-    const uint64_t current_time = (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) | static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
-    if (last_file_write_time_ != 0 && current_time != last_file_write_time_)
+    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
     {
-        write_log(log, "EcoDrive: detected change in ecodrive.cfg -> reloading settings live!");
-        return load(log);
+        pending_file_write_time_ = 0;
+        pending_file_size_ = 0;
+        pending_file_stable_checks_ = 0;
+        return false;
     }
+
+    const uint64_t current_time =
+        (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
+        static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+    const uint64_t current_size =
+        (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
+        static_cast<uint64_t>(attr.nFileSizeLow);
+
+    if (last_file_write_time_ == 0)
+        return false;
+
+    if (current_time == last_file_write_time_ && current_size == last_file_size_)
+    {
+        pending_file_write_time_ = 0;
+        pending_file_size_ = 0;
+        pending_file_stable_checks_ = 0;
+        return false;
+    }
+
+    // Editors commonly truncate and rewrite the config in several writes.
+    // Wait until both timestamp and size are unchanged across two polling
+    // intervals before applying the new file.
+    if (current_time != pending_file_write_time_ || current_size != pending_file_size_)
+    {
+        pending_file_write_time_ = current_time;
+        pending_file_size_ = current_size;
+        pending_file_stable_checks_ = 1;
+        return false;
+    }
+
+    if (pending_file_stable_checks_ < 2)
+        ++pending_file_stable_checks_;
+    if (pending_file_stable_checks_ < 2)
+        return false;
+
+    write_log(log, "EcoDrive: detected stable change in ecodrive.cfg -> reloading settings live!");
+    if (load_from_path(path, log))
+    {
+        pending_file_write_time_ = 0;
+        pending_file_size_ = 0;
+        pending_file_stable_checks_ = 0;
+        return true;
+    }
+
+    // Keep retrying a stable file after transient sharing/read failures, but
+    // only once per polling interval rather than on every frame.
+    pending_file_stable_checks_ = 1;
     return false;
 }
 
 bool Config::load(scs_log_t log)
 {
-    set_defaults();
-
     const std::string path = get_config_path();
     if (path.empty())
     {
-        write_log(log, "EcoDrive: could not determine DLL directory; using defaults");
+        write_log(log, "EcoDrive: could not determine DLL directory; keeping current settings");
         return false;
     }
 
-    std::ifstream file(path);
-    if (!file.is_open())
+    return load_from_path(path, log);
+}
+
+bool Config::load_from_path(const std::string& path, scs_log_t log)
+{
+    if (path.empty())
+        return false;
+
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    const bool file_exists =
+        GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr) != 0;
+
+    if (!file_exists)
     {
-        if (!write_default_file(path.c_str(), log))
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
         {
-            write_log(log, "EcoDrive: could not create ecodrive.cfg; using defaults");
+            write_log(log, "EcoDrive: could not inspect ecodrive.cfg; keeping current settings");
             return false;
         }
 
-        WIN32_FILE_ATTRIBUTE_DATA attr{};
+        // Do not discard the active configuration unless the default file was
+        // actually created. A failed path or write must leave live settings
+        // untouched.
+        if (!write_default_file(path.c_str(), log))
+        {
+            write_log(log, "EcoDrive: could not create ecodrive.cfg; keeping current settings");
+            return false;
+        }
+
+        set_defaults();
         if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
         {
             last_file_write_time_ =
                 (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
                 static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+            last_file_size_ =
+                (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
+                static_cast<uint64_t>(attr.nFileSizeLow);
         }
+        else
+        {
+            last_file_write_time_ = 0;
+            last_file_size_ = 0;
+        }
+        pending_file_write_time_ = 0;
+        pending_file_size_ = 0;
+        pending_file_stable_checks_ = 0;
         return true;
     }
 
-    WIN32_FILE_ATTRIBUTE_DATA attr{};
-    if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
+    if ((attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
     {
-        last_file_write_time_ =
-            (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
-            static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+        write_log(log, "EcoDrive: config path is a directory; keeping current settings");
+        return false;
     }
 
-    return load_from_stream(file, log);
+    const uint64_t initial_write_time =
+        (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
+        static_cast<uint64_t>(attr.ftLastWriteTime.dwLowDateTime);
+    const uint64_t initial_size =
+        (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
+        static_cast<uint64_t>(attr.nFileSizeLow);
+
+    std::ifstream file(path);
+    if (!file.is_open())
+    {
+        write_log(log, "EcoDrive: could not open ecodrive.cfg; keeping current settings");
+        return false;
+    }
+
+    const Config previous = *this;
+    // Parsing is transactional: load_from_stream restores the previous
+    // configuration if reading fails partway through the file.
+    if (!load_from_stream(file, log))
+        return false;
+
+    WIN32_FILE_ATTRIBUTE_DATA after_read{};
+    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &after_read))
+    {
+        *this = previous;
+        write_log(log, "EcoDrive: config file disappeared while being read; keeping current settings");
+        return false;
+    }
+
+    const uint64_t final_write_time =
+        (static_cast<uint64_t>(after_read.ftLastWriteTime.dwHighDateTime) << 32) |
+        static_cast<uint64_t>(after_read.ftLastWriteTime.dwLowDateTime);
+    const uint64_t final_size =
+        (static_cast<uint64_t>(after_read.nFileSizeHigh) << 32) |
+        static_cast<uint64_t>(after_read.nFileSizeLow);
+    if (final_write_time != initial_write_time || final_size != initial_size)
+    {
+        *this = previous;
+        write_log(log, "EcoDrive: config changed while being read; keeping current settings");
+        return false;
+    }
+
+    last_file_write_time_ = final_write_time;
+    last_file_size_ = final_size;
+    pending_file_write_time_ = 0;
+    pending_file_size_ = 0;
+    pending_file_stable_checks_ = 0;
+    return true;
 }
 
 bool Config::load_from_stream(std::istream& stream, scs_log_t log)
@@ -223,11 +361,15 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     if (!stream.good() && !stream.eof())
         return false;
 
+    const Config previous = *this;
     set_defaults();
 
     std::string line;
     std::size_t line_number = 0;
     bool logging_level_set = false;
+    bool legacy_neutral_coasting_seen = false;
+    bool legacy_neutral_coasting_value = true;
+    bool in_gear_coasting_setting_seen = false;
     const auto warn_invalid = [&](const std::string& key)
     {
         char message[192];
@@ -276,7 +418,23 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         else if (key == "takeoff_gear") parse_checked(parse_int(value, takeoff_gear), key);
         else if (key == "multi_upshift_enabled") parse_checked(parse_bool(value, multi_upshift_enabled), key);
         else if (key == "multi_upshift_max_gear") parse_checked(parse_int(value, multi_upshift_max_gear), key);
-        else if (key == "neutral_coasting_enabled") parse_checked(parse_bool(value, neutral_coasting_enabled), key);
+        else if (key == "neutral_coasting_enabled")
+        {
+            const bool valid = parse_bool(value, legacy_neutral_coasting_value);
+            parse_checked(valid, key);
+            if (valid)
+                legacy_neutral_coasting_seen = true;
+        }
+        else if (key == "in_gear_coasting_enabled")
+        {
+            const bool valid = parse_bool(value, in_gear_coasting_enabled);
+            parse_checked(valid, key);
+            if (valid)
+                in_gear_coasting_setting_seen = true;
+        }
+        else if (key == "cruise_sailing_enabled") parse_checked(parse_bool(value, cruise_sailing_enabled), key);
+        else if (key == "coast_downshift_gears")
+            parse_checked(parse_unsigned(value, coast_downshift_gears), key);
         else if (key == "coast_zero_throttle_delay_updates") parse_checked(parse_unsigned(value, coast_zero_throttle_delay_updates), key);
         else if (key == "restore_throttle") parse_checked(parse_float(value, restore_throttle), key);
         else if (key == "restore_wait_updates") parse_checked(parse_unsigned(value, restore_wait_updates), key);
@@ -343,7 +501,16 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     }
 
     if (stream.bad())
+    {
+        *this = previous;
+        write_log(log, "EcoDrive: config read failed before end of file; keeping current settings");
         return false;
+    }
+
+    // Preserve existing user configs while preferring the new, explicit key
+    // whenever both names are present.
+    if (!in_gear_coasting_setting_seen && legacy_neutral_coasting_seen)
+        in_gear_coasting_enabled = legacy_neutral_coasting_value;
 
     upshift_rpm = std::clamp(upshift_rpm, 800.0f, 2500.0f);
     downshift_rpm = std::clamp(downshift_rpm, 500.0f, 2000.0f);
@@ -357,6 +524,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     max_forward_gear = std::clamp(max_forward_gear, 1, 32);
     takeoff_gear = std::clamp(takeoff_gear, 1, 8);
     multi_upshift_max_gear = std::clamp(multi_upshift_max_gear, 1, 32);
+    coast_downshift_gears = std::clamp(coast_downshift_gears, 1u, 3u);
     restore_wait_updates = std::clamp(restore_wait_updates, 1u, 100u);
     coast_zero_throttle_delay_updates =
         std::clamp(coast_zero_throttle_delay_updates, 5u, 300u);
@@ -377,9 +545,10 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     char message[512]{};
     std::snprintf(
         message, sizeof(message),
-        "EcoDrive: config loaded | upshift %.0f | downshift %.0f | cruise economy floor %.0f | coast: %s | multi-up: %s | grade: %s | retarder: %s | load-adapt: %s",
+        "EcoDrive: config loaded | upshift %.0f | downshift %.0f | cruise economy floor %.0f | in-gear coast: %s (%u gears) | cruise sailing: %s | multi-up: %s | grade: %s | retarder: %s | load-adapt: %s",
         upshift_rpm, downshift_rpm, cruise_economy_min_rpm,
-        neutral_coasting_enabled ? "ON" : "OFF",
+        in_gear_coasting_enabled ? "ON" : "OFF", coast_downshift_gears,
+        cruise_sailing_enabled ? "ON" : "OFF",
         multi_upshift_enabled ? "ON" : "OFF",
         grade_detection_enabled ? "ON" : "OFF",
         retarder_downshift_enabled ? "ON" : "OFF",

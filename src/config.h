@@ -2,6 +2,7 @@
 #include "scssdk.h"
 #include <cstdint>
 #include <iosfwd>
+#include <string>
 
 namespace ecodrive
 {
@@ -12,8 +13,10 @@ public:
     Config();
 
     bool load(scs_log_t log);
+    bool load_from_path(const std::string& path, scs_log_t log = nullptr);
     bool load_from_stream(std::istream& stream, scs_log_t log = nullptr);
     bool check_and_reload_if_modified(scs_log_t log);
+    bool check_and_reload_if_modified(const std::string& path, scs_log_t log = nullptr);
 
     // Core RPM & Automatic Shifting
     float upshift_rpm;
@@ -27,8 +30,10 @@ public:
     bool multi_upshift_enabled;
     int multi_upshift_max_gear;
 
-    // Neutral Coasting & Restoration
-    bool neutral_coasting_enabled;
+    // In-gear coasting & neutral recovery
+    bool in_gear_coasting_enabled;
+    bool cruise_sailing_enabled;
+    unsigned coast_downshift_gears;
     unsigned coast_zero_throttle_delay_updates;
     float restore_throttle;
     unsigned restore_wait_updates;
@@ -71,6 +76,10 @@ private:
         const char* message) const;
 
     uint64_t last_file_write_time_ = 0;
+    uint64_t last_file_size_ = 0;
+    uint64_t pending_file_write_time_ = 0;
+    uint64_t pending_file_size_ = 0;
+    unsigned pending_file_stable_checks_ = 0;
 
     // FIX: throttle config file checks to avoid Windows API call every frame.
     unsigned frame_counter_ = 0;

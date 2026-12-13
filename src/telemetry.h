@@ -1,8 +1,10 @@
 #pragma once
 #include "scssdk_telemetry.h"
+#include "telemetry_registration.h"
 #include "config.h"
 #include "trip_tracker.h"
 #include "adaptive_learner.h"
+#include "learning_storage.h"
 #include "coasting_controller.h"
 #include "shifter.h"
 #include <chrono>
@@ -21,9 +23,28 @@ class Telemetry
 {
 public:
     explicit Telemetry(InputDevice& input_device);
+    // Explicit config path supports deterministic end-to-end live-reload tests.
+    Telemetry(InputDevice& input_device, std::string config_path);
+
+    int minimum_takeoff_gear() const noexcept
+    {
+        return minimum_gear_.load(std::memory_order_relaxed);
+    }
+
+    bool minimum_takeoff_gear_locked() const noexcept
+    {
+        return minimum_gear_locked_.load(std::memory_order_relaxed);
+    }
 
     scs_result_t initialize(const scs_telemetry_init_params_v100_t& params);
     void shutdown();
+
+    // Read-only diagnostic snapshot used by telemetry integration tests and logging.
+    float estimated_grade_percent() const
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return powertrain_context_.grade_percent;
+    }
 
 private:
     static SCSAPI_VOID telemetry_channel_callback(
@@ -50,6 +71,7 @@ private:
     void handle_configuration(const scs_telemetry_configuration_t* config);
 
     void on_frame_end();
+    void reset_runtime_state();
 
     bool cruise_active() const;
     bool driver_wants_drive() const;
@@ -64,8 +86,10 @@ private:
     void write_file_log(const char* message);
     void load_learning_for_truck(const std::string& truck_id);
     void save_learning_for_current_truck();
+    void retry_pending_learning_saves(bool force = false);
 
     InputDevice& input_device_;
+    std::string config_path_;
 
     Config config_;
     PowertrainContext powertrain_context_{};
@@ -77,6 +101,7 @@ private:
 
     scs_telemetry_unregister_from_channel_t unregister_from_channel_ = nullptr;
     scs_telemetry_unregister_from_event_t unregister_from_event_ = nullptr;
+    TelemetryRegistrationState registration_state_;
 
     scs_log_t log_ = nullptr;
 
@@ -86,18 +111,18 @@ private:
     std::string file_log_path_;
     unsigned file_log_flush_counter_ = 0;
 
-    bool initialized_ = false;
+    std::atomic<bool> initialized_{false};
 
     mutable std::mutex state_mutex_;
 
     int detected_forward_gears_ = 0;
-    float detected_rpm_limit_ = 0.0f;
 
     std::string truck_brand_;
     std::string truck_name_;
     std::string truck_id_;
     std::string learning_truck_id_;
     std::string learning_file_path_;
+    PendingLearningSaves pending_learning_saves_;
 
     std::atomic<float> rpm_{0.0f};
     std::atomic<float> speed_{0.0f};
@@ -114,13 +139,16 @@ private:
     std::atomic<std::int64_t> last_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_input_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_brake_update_ns_{0};
+    std::atomic<std::int64_t> last_clutch_update_ns_{0};
     std::atomic<std::int64_t> last_gear_update_ns_{0};
     bool telemetry_stale_warning_active_ = false;
+    bool driver_throttle_warning_active_ = false;
+    bool input_inactive_warning_active_ = false;
 
-    int minimum_gear_ = 0;
+    std::atomic<int> minimum_gear_{0};
 
     bool engine_running_ = false;
-    bool minimum_gear_locked_ = false;
+    std::atomic<bool> minimum_gear_locked_{false};
 
     int previous_gear_ = 0;
 
@@ -132,6 +160,7 @@ private:
 
     std::chrono::steady_clock::time_point last_frame_time_{};
     std::chrono::steady_clock::time_point last_learning_save_time_{};
+    std::chrono::steady_clock::time_point last_pending_learning_retry_time_{};
 
     bool throttle_active_ = false;
     float throttle_active_updates_ = 0.0f;

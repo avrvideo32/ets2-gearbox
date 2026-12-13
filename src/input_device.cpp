@@ -7,8 +7,6 @@ namespace ecodrive
 {
     namespace
     {
-        InputDevice* g_device = nullptr;
-
         constexpr unsigned CRUISE_RESUME_MAX_ATTEMPTS = 12;
         constexpr std::int64_t CRUISE_RESUME_INITIAL_DELAY_NS = 16500000LL;
         constexpr std::int64_t CRUISE_RESUME_RETRY_COOLDOWN_NS = 34000000LL;
@@ -50,8 +48,6 @@ namespace ecodrive
         device_.callback_context = this;
         device_.input_active_callback = input_active_callback;
         device_.input_event_callback = input_event_callback;
-
-        g_device = this;
     }
 
     scs_result_t InputDevice::register_device(
@@ -66,7 +62,12 @@ namespace ecodrive
         const scs_result_t result = register_device(&device_);
 
         if (result == SCS_RESULT_ok)
+        {
             registered_ = true;
+            shutdown_.store(false, std::memory_order_release);
+            active_state_known_.store(false, std::memory_order_release);
+            active_.store(false, std::memory_order_release);
+        }
 
         return result;
     }
@@ -76,11 +77,17 @@ namespace ecodrive
         if (command == Command::none)
             return false;
 
-        // During cruise re-engagement, do not allow the normal gearbox logic
-        // to issue another neutral or RPM-driven gear change. Gear 1 is only
-        // a staging gear; ETS2 must receive cruise resume before we continue
-        // climbing the gearbox. Recovery bursts remain available because they
-        // are handled separately in handle_event().
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        if (shutdown_.load(std::memory_order_acquire) ||
+            (active_state_known_.load(std::memory_order_acquire) &&
+             !active_.load(std::memory_order_acquire)))
+        {
+            return false;
+        }
+
+        // During cruise re-engagement, normal gearbox commands remain blocked
+        // until cruise resume is acknowledged. A separate recovery-priority
+        // slot carries exactly one gear step at a time when required.
         if (cruise_resume_pending_.load(std::memory_order_acquire) ||
             cruise_resume_attempts_left_.load(std::memory_order_acquire) > 0)
         {
@@ -98,46 +105,101 @@ namespace ecodrive
             return true;
         }
 
-        int expected = static_cast<int>(Command::none);
+        if (priority_gear_command_.load(std::memory_order_acquire) !=
+            static_cast<int>(Command::none))
+        {
+            return false;
+        }
 
+        int expected = static_cast<int>(Command::none);
         return pending_command_.compare_exchange_strong(
             expected,
             static_cast<int>(command),
             std::memory_order_acq_rel);
     }
 
-    void InputDevice::request_gear_up_burst(unsigned count)
+    bool InputDevice::request_priority_gear_step(Command command)
     {
-        gear_down_burst_count_.store(0, std::memory_order_release);
-        gear_up_burst_count_.store(count, std::memory_order_release);
+        if (command != Command::gear_up && command != Command::gear_down)
+            return false;
+
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        if (shutdown_.load(std::memory_order_acquire) ||
+            (active_state_known_.load(std::memory_order_acquire) &&
+             !active_.load(std::memory_order_acquire)))
+        {
+            return false;
+        }
+
+        if (pending_command_.load(std::memory_order_acquire) !=
+            static_cast<int>(Command::none))
+        {
+            return false;
+        }
+
+        int expected = static_cast<int>(Command::none);
+        return priority_gear_command_.compare_exchange_strong(
+            expected,
+            static_cast<int>(command),
+            std::memory_order_acq_rel);
     }
 
-    void InputDevice::request_gear_down_burst(unsigned count)
+    void InputDevice::cancel_gear_command()
     {
-        gear_up_burst_count_.store(0, std::memory_order_release);
-        gear_down_burst_count_.store(count, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        int pending = pending_command_.load(std::memory_order_acquire);
+        while (pending == static_cast<int>(Command::gear_up) ||
+               pending == static_cast<int>(Command::gear_down) ||
+               pending == static_cast<int>(Command::neutral))
+        {
+            if (pending_command_.compare_exchange_weak(
+                    pending,
+                    static_cast<int>(Command::none),
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire))
+            {
+                break;
+            }
+        }
+
+        priority_gear_command_.store(
+            static_cast<int>(Command::none), std::memory_order_release);
     }
 
-    void InputDevice::cancel_burst()
+    void InputDevice::notify_cruise_active()
     {
-        gear_up_burst_count_.store(0, std::memory_order_release);
-        gear_down_burst_count_.store(0, std::memory_order_release);
+        if (shutdown_.load(std::memory_order_acquire))
+            return;
+
+        bool cancelled_retries = false;
+        {
+            // Serialize with handle_event so an in-flight retry cannot race
+            // with the telemetry acknowledgement. Keep release_pending_ intact:
+            // a cruise button press already delivered to SCS still needs its
+            // normal next-frame release.
+            std::lock_guard<std::mutex> lock(event_mutex_);
+            cancelled_retries =
+                cruise_resume_pending_.exchange(false, std::memory_order_acq_rel);
+            cancelled_retries =
+                cruise_resume_attempts_left_.exchange(
+                    0, std::memory_order_acq_rel) > 0 || cancelled_retries;
+            cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
+        }
+
+        if (cancelled_retries)
+            log_message("EcoDrive: cruise confirmed active; remaining resume retries cancelled.");
     }
 
     void InputDevice::cancel_pending_commands()
     {
         std::lock_guard<std::mutex> lock(event_mutex_);
         pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
+        priority_gear_command_.store(
+            static_cast<int>(Command::none), std::memory_order_release);
         cruise_resume_pending_.store(false, std::memory_order_release);
         cruise_resume_attempts_left_.store(0, std::memory_order_release);
         cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
-        cancel_burst();
         set_clutch_hold(false);
-    }
-
-    unsigned InputDevice::pending_gear_up_burst() const
-    {
-        return gear_up_burst_count_.load(std::memory_order_acquire);
     }
 
     void InputDevice::set_logger(std::function<void(const char*)> logger)
@@ -159,9 +221,56 @@ namespace ecodrive
 
     void InputDevice::on_active(scs_u8_t active)
     {
-        log_message(active
-            ? "EcoDrive: SCS semantic input device ACTIVE; input events will be polled."
-            : "EcoDrive: SCS semantic input device INACTIVE; input events are not being polled.");
+        const bool is_active = active != 0;
+        active_state_known_.store(true, std::memory_order_release);
+        active_.store(is_active, std::memory_order_release);
+
+        if (!is_active)
+        {
+            // A device can become inactive after a command was queued or a
+            // button was pressed. Clear commands and desired clutch state, but
+            // preserve release_pending_/clutch_applied_: if SCS activates the
+            // device again, the next poll must still release any button that
+            // had already been delivered as pressed.
+            cancel_pending_commands();
+            log_message("EcoDrive: SCS semantic input device INACTIVE; pending commands cancelled.");
+            return;
+        }
+
+        log_message("EcoDrive: SCS semantic input device ACTIVE; input events will be polled.");
+    }
+
+    bool InputDevice::is_inactive() const
+    {
+        return shutdown_.load(std::memory_order_acquire) ||
+            (active_state_known_.load(std::memory_order_acquire) &&
+             !active_.load(std::memory_order_acquire));
+    }
+
+    void InputDevice::shutdown()
+    {
+        {
+            std::lock_guard<std::mutex> lock(event_mutex_);
+            shutdown_.store(true, std::memory_order_release);
+            pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
+            priority_gear_command_.store(static_cast<int>(Command::none), std::memory_order_release);
+            cruise_resume_pending_.store(false, std::memory_order_release);
+            cruise_resume_attempts_left_.store(0, std::memory_order_release);
+            cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
+            clutch_hold_.store(false, std::memory_order_release);
+
+            // The SDK removes the device before scs_input_shutdown. There is
+            // no future input poll to deliver a release, so fully reset the
+            // per-registration button state here.
+            clutch_applied_ = false;
+            release_pending_ = false;
+            release_input_index_ = INPUT_GEAR_UP;
+            registered_ = false;
+            active_state_known_.store(false, std::memory_order_release);
+            active_.store(false, std::memory_order_release);
+        }
+
+        set_logger({});
     }
 
     SCSAPI_VOID InputDevice::input_active_callback(
@@ -212,6 +321,13 @@ namespace ecodrive
 
         std::lock_guard<std::mutex> event_lock(event_mutex_);
 
+        if (shutdown_.load(std::memory_order_acquire) ||
+            (active_state_known_.load(std::memory_order_acquire) &&
+             !active_.load(std::memory_order_acquire)))
+        {
+            return SCS_RESULT_not_found;
+        }
+
         const bool first_in_frame =
             (flags & SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != 0;
 
@@ -244,30 +360,22 @@ namespace ecodrive
             return SCS_RESULT_ok;
         }
 
-        // Recovery bursts deliberately have priority over the normal command
-        // slot. Once cruise is confirmed by the game, the shifter can use a
-        // burst to leave staging gear 1 immediately.
-        unsigned burst_up = gear_up_burst_count_.load(std::memory_order_relaxed);
-        if (burst_up > 0)
+        // Post-neutral cruise recovery can send one priority gear step. The
+        // shifter will not schedule another until telemetry confirms this one.
+        const int priority_command = priority_gear_command_.exchange(
+            static_cast<int>(Command::none), std::memory_order_acq_rel);
+        if (priority_command == static_cast<int>(Command::gear_up) ||
+            priority_command == static_cast<int>(Command::gear_down))
         {
-            gear_up_burst_count_.store(burst_up - 1, std::memory_order_relaxed);
-            event_info->input_index = static_cast<scs_u32_t>(INPUT_GEAR_UP);
+            const unsigned input_index =
+                priority_command == static_cast<int>(Command::gear_up)
+                    ? INPUT_GEAR_UP
+                    : INPUT_GEAR_DOWN;
+            event_info->input_index = static_cast<scs_u32_t>(input_index);
             event_info->value_bool.value = 1;
-            release_input_index_ = INPUT_GEAR_UP;
+            release_input_index_ = input_index;
             release_pending_ = true;
-            log_input_event(INPUT_GEAR_UP, true);
-            return SCS_RESULT_ok;
-        }
-
-        unsigned burst_down = gear_down_burst_count_.load(std::memory_order_relaxed);
-        if (burst_down > 0)
-        {
-            gear_down_burst_count_.store(burst_down - 1, std::memory_order_relaxed);
-            event_info->input_index = static_cast<scs_u32_t>(INPUT_GEAR_DOWN);
-            event_info->value_bool.value = 1;
-            release_input_index_ = INPUT_GEAR_DOWN;
-            release_pending_ = true;
-            log_input_event(INPUT_GEAR_DOWN, true);
+            log_input_event(input_index, true);
             return SCS_RESULT_ok;
         }
 
@@ -370,13 +478,9 @@ namespace ecodrive
         const scs_u32_t flags,
         const scs_context_t context)
     {
-        InputDevice* device = static_cast<InputDevice*>(context);
-
+        auto* device = static_cast<InputDevice*>(context);
         if (!device)
-            device = g_device;
-
-        if (!device)
-            return SCS_RESULT_not_found;
+            return SCS_RESULT_invalid_parameter;
 
         return device->handle_event(event_info, flags);
     }

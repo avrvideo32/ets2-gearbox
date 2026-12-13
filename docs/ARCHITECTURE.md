@@ -14,20 +14,26 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
    - Shutdown entry points forward to the telemetry subsystem and emit SCS log messages.
 
 2. **Telemetry collection — `telemetry.cpp`**
-   - The plugin subscribes to RPM, speed, throttle, brake, gear, clutch, cruise, fuel, acceleration, truck/job configuration, and selected navigation/braking channels.
+   - The plugin subscribes to RPM, speed, effective and physical throttle, brake, gear, clutch, cruise, fuel, world placement/pitch, truck/job configuration, and selected navigation/braking channels.
    - Frequently sampled scalar channels are stored in atomics. The richer powertrain context is protected by a mutex.
    - The frame-end callback is the main update loop. It computes speed change, detects engine state and driver intent, updates the controllers, confirms shifts, and produces periodic reports.
 
+### Telemetry safety and graceful degradation
+
+The controller requires fresh (within the two-second telemetry freshness window) per-frame samples for engine RPM, road speed, effective engine throttle, service-brake input, selected gear, and effective clutch. If any of these values is absent or stale, queued control input is cancelled and automatic shifting pauses. The clutch channel is explicitly subscribed with `SCS_TELEMETRY_CHANNEL_FLAG_each_frame`: an old released-clutch sample must not authorize a shift if the clutch state is no longer being reported.
+
+The separate physical-pedal throttle channel (`truck.input.throttle`) is optional. When it is fresh, it is used to distinguish the driver's foot from cruise-control torque demand. If it is unavailable or stale, ordinary shifting can continue using effective throttle as a conservative fallback. Cruise neutral sailing is disabled in that condition because EcoDrive cannot prove that the physical pedal is released. Once physical-throttle samples return, the normal cruise-sailing decision becomes available again. Cruise, fuel, navigation/placement, motor-brake, retarder and speed-limit channels are optional; their dependent features degrade without disabling core shifting.
+
 3. **Decision/state logic**
    - `Shifter` evaluates RPM, throttle, speed trend, brake state, cargo and grade biases, cruise state, and gear limits.
-   - `CoastingController` decides when neutral coasting may begin and manages restoration.
+   - `CoastingController` schedules cruise-triggered neutral sailing while the saved cruise set speed is above the rolling truck speed; it re-engages a speed-matched gear near the target and retains in-gear downshifts for non-cruise coasting.
    - `AdaptiveLearner` records cruise-economy shift outcomes, adjusts the RPM floor, and persists learned buckets by truck and transmission configuration.
    - `TripTracker` maintains separate job and plugin-session totals for distance, drive/coast time, fuel, RPM, and shift counts.
 
 4. **Input delivery — `input_device.cpp`**
    - Controllers enqueue semantic commands rather than directly changing the game state.
    - The SCS input callback emits a button press and holds it until the first callback of the following game frame emits the release. Further polling in the same frame returns `SCS_RESULT_not_found`.
-   - Gear bursts are delivered as repeated press/release pairs, with at most one press per game frame. The next press can be emitted after the previous release in that frame. This is necessarily a sequence through intermediate gears: the semantic SCS input API exposes `gearup`/`geardown` actions, not a direct gear-number setter. Cruise resume has a delayed retry sequence to avoid colliding with the final restoration gear pulse.
+   - Multi-gear requests are not queued as blind input bursts. The shifter emits one `gearup` or `geardown` press, waits for `truck.engine.gear` to confirm that change, then queues the next step toward the selected destination. A missing acknowledgement times out the current step and cancels any unconsumed gear command. A separate single-step priority slot preserves safe post-neutral cruise recovery while cruise-resume retries are pending. Once telemetry reports a nonzero selected cruise speed, pending resume requests and remaining retries are cancelled; any already-delivered cruise button press is still released on the next input frame.
 
 ## Source map
 
@@ -35,9 +41,9 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 | --- | --- |
 | `plugin.cpp` | SCS plugin lifecycle and exported entry points. |
 | `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots, frame-end orchestration, configuration events, and logs. |
-| `input_device.h/.cpp` | Semantic inputs, command queue, burst queue, clutch state, and press/release events. |
-| `shifter.h/.cpp` | RPM/load/cruise shift decisions and confirmation/timeout handling. |
-| `coasting_controller.h/.cpp` | Neutral entry, speed-matched gear selection, restoration, and manual override handling. |
+| `input_device.h/.cpp` | Semantic inputs, normal and recovery-priority single-step command queues, clutch state, cancellation, and press/release events. |
+| `shifter.h/.cpp` | RPM/load/cruise shift decisions and telemetry-acknowledged multi-step sequencing, confirmation, and timeout handling. |
+| `coasting_controller.h/.cpp` | In-gear coasting eligibility, RPM-safe one-step downshifts, neutral recovery, and manual override handling. |
 | `adaptive_learner.h/.cpp` | Gear-pair/load/speed-trend observation buckets, cruise RPM-floor adjustment, and versioned persistence. |
 | `trip_tracker.h/.cpp` | Runtime efficiency metrics and periodic report formatting. |
 | `config.h/.cpp` | Defaults, parser, value clamping, and live reload. |
@@ -46,22 +52,26 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 
 ## Powertrain model
 
-`PowertrainContext` contains the truck's forward ratios, differential ratio, wheel radius, RPM limit, detected load, grade estimate, retarder/motor-brake state, speed limit, and average fuel consumption.
+`PowertrainContext` contains the truck's forward ratios, differential ratio, wheel radius, RPM limit, detected load, grade estimate, retarder/motor-brake state, and speed limit.
 
-When ratios and differential ratio are available, estimated engine RPM is calculated from road speed, wheel radius, gearbox ratio, and differential ratio. Wheel radius is initially estimated and then slowly calibrated from speed/RPM/ratio samples. If exact ratios are unavailable, coasting restoration falls back to a coarse speed-to-gear estimate.
+When ratios and differential ratio are available, estimated engine RPM is calculated from road speed, wheel radius, gearbox ratio, and differential ratio. Wheel radius is initially estimated and then slowly calibrated from speed/RPM/ratio samples. Moving neutral recovery selects a ratio-backed gear near 1250 RPM (capped at 1700 RPM) and rejects candidates above the detected engine limit minus a 150 RPM margin. If speed telemetry is invalid, ratios are unavailable, or no ratio-backed gear is safe, recovery is deferred rather than guessing. At or below 2.5 m/s, it uses the configured takeoff gear. After cruise is re-engaged, the next ratio-backed gear is checked at both current road speed and the cruise target speed, with the same engine RPM ceiling and safety margin; if no candidate fits both, EcoDrive holds the current gear rather than issuing a speculative upshift.
 
-The grade estimate is currently filtered from the Z component of `truck.local.acceleration.linear`. This is a useful input to investigate, but its relationship to road pitch should be validated in-game before treating it as a dependable gradient sensor.
+Neutral recovery holds the clutch while it advances through one gear at a time. Each step waits for the engine-gear telemetry to confirm the previous step; the clutch is released only after the selected safe target gear is confirmed. A timeout or external gear change aborts recovery and releases the clutch.
+
+Cruise sailing starts only while cruise is engaged, both physical and effective throttle are released, and road speed is clearly above the saved cruise set speed. EcoDrive records the cruise target plus the measured entry gear/RPM/speed before requesting neutral. Since selecting neutral may cancel cruise in SCS, the saved set speed remains authoritative during the sail. Re-engagement begins at 1.0 m/s above the saved target or earlier at the overspeed safety limit. With transmission ratios available, the controller selects a speed-matched gear near 1250 RPM (subject to the 1700 RPM and engine-limit margins); without ratios, it only reuses the measured entry gear if its landing RPM can be estimated safely. The clutch remains held while gear-up pulses are acknowledged one at a time. Cruise is resumed only after safe gear confirmation and only when the cruise session is still requested. If telemetry shows the player cancelled cruise while sailing, forced restoration does not re-enable it even when the truck remains near the saved set speed. Explicitly authorized safety exits may still resume cruise; the retry loop stops as soon as telemetry reports cruise active. The SDK does not expose a distinct player cruise-cancel event. Therefore, a cancellation that occurs after neutral has already disabled cruise cannot be distinguished from that automatic neutral side effect; in that case, the saved cruise set speed remains authoritative for automatic recovery.
+
+The optional grade estimate is derived from the Euler pitch in `truck.world.placement`, converted from SCS turn units to radians and then to slope percentage with `tan(pitch) * 100`. EcoDrive rejects non-finite or implausible pitch samples, clamps the estimate to +/-25%, and applies a 90/10 low-pass filter. The old local-acceleration proxy is not used. Grade-based shift bias remains disabled by default (`grade_detection_enabled=false`) until flat-road acceleration/braking and steady uphill/downhill runs have been compared in-game across representative trucks; vehicle pitch can still reflect suspension movement and other vehicle-attitude changes.
 
 ## State and timing considerations
 
 - Channel values such as RPM, speed, throttle, brake, clutch, gear, cruise and fuel are atomic.
 - `PowertrainContext` and truck/job configuration are protected by `state_mutex_` when being updated or copied.
-- Input requests use atomics for commands, bursts, frame gates and cruise-resume attempt state. Input event and cancellation paths are serialized; logger access is separately synchronized. Cruise-resume retry delays use a monotonic clock, while gear-burst pulses remain frame-gated.
+- Input requests use atomics for the normal command slot, the single-step recovery-priority slot, frame gates and cruise-resume attempt state. Input event and cancellation paths are serialized; logger access is separately synchronized. Cruise-resume retry delays use a monotonic clock. Gear changes are queued one at a time and the next step waits for engine-gear telemetry acknowledgement.
 - Control timers retain their `_updates` config names for backwards compatibility, but thresholds are scaled as 60 Hz-equivalent units using monotonic elapsed frame time. Long frame pauses are capped at 250 ms per update so timers do not all expire immediately when the game resumes.
-- RPM, speed, throttle, driver throttle, brake and gear use the SCS `each_frame` channel flag. The runtime pauses automatic control and cancels queued commands if any required channel has not refreshed for two seconds.
+- RPM, speed, effective throttle, brake, gear and clutch use the SCS `each_frame` channel flag. Physical-pedal throttle is optional, but also requests `each_frame` when registered. The runtime pauses automatic control and cancels queued commands if any required channel has not refreshed for two seconds.
 - Adaptive learning advances by elapsed time and is saved periodically, when the detected truck/transmission changes, and during shutdown.
 - Burst progress between the starting and requested gear is treated as part of the active shift, not a manual override.
-- Shift confirmation is ticked every telemetry frame so commands ignored by the game eventually time out. The timeout is longer than the maximum supported gear burst.
+- Shift confirmation is ticked every telemetry frame. Ordinary gear commands and neutral restoration steps have 120-update (2-second) acknowledgement windows. Because multi-step shifts now send one pulse and wait for its gear acknowledgement before queuing the next, extending the per-step window cannot create a burst overshoot. A timeout cancels the outstanding command, and any later gear change is treated as external rather than continuing the expired sequence.
 
 ## Current validation priorities
 

@@ -1,6 +1,6 @@
 # Configuration reference
 
-EcoDrive reads `ecodrive.cfg` from the directory containing `ecodrive.dll`. If the file does not exist, the plugin creates it with the defaults below. Changes are checked periodically and loaded without restarting the game.
+EcoDrive reads `ecodrive.cfg` from the directory containing the loaded EcoDrive plugin module (normally installed as `ecodrive.dll`). Module-relative path discovery does not depend on the DLL's exact filename. If the file does not exist, the plugin creates it with the defaults below. Changes are checked periodically and loaded without restarting the game.
 
 Values are clamped when the file is loaded. Unknown keys and malformed values are ignored, with line-numbered warnings written to the SCS log. File changes are applied live; enabling logging after starting with logging disabled also opens the file logger.
 
@@ -35,18 +35,26 @@ A valid `logging_level` takes precedence over `telemetry_logging` and `shift_log
 
 Multi-upshifts require valid gearbox and differential ratios so EcoDrive can calculate the landing RPM. They are considered only at 75% throttle or higher while speed is increasing. The destination is limited by both the truck's detected forward-gear count and `multi_upshift_max_gear`. Without usable ratio data, EcoDrive falls back to one-gear-at-a-time shifting. Each input pulse is paced across a separate game frame; intermediate gear changes are tracked until the requested destination is reached.
 
-## Neutral coasting and restoration
+## Cruise sailing, in-gear coasting, and neutral recovery
 
 | Key | Default | Clamped range | Current behavior |
-| --- | ---: | ---: | --- |
-| `neutral_coasting_enabled` | `true` | Boolean | Enables automatic neutral coasting. |
-| `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before coasting. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
-| `restore_throttle` | 0.10 | 0.01–1.00 | Driver-throttle threshold used to request restoration from neutral. |
-| `restore_wait_updates` | 2 | 1–100 nominal updates | Delay before the restoration gear-up burst starts. The value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
+| --- | ---: | --- | --- |
+| `cruise_sailing_enabled` | `true` | Boolean | Enables neutral sailing during active cruise when road speed exceeds the set speed, both physical and effective throttle are released, and no brake/retarder is active. The saved cruise set speed controls autonomous re-engagement. |
+| `in_gear_coasting_enabled` | `true` | Boolean | Enables controlled in-gear coast downshifts outside cruise control. Existing configs using the legacy `neutral_coasting_enabled` key remain supported as an alias when the new key is absent. |
+| `coast_downshift_gears` | 2 | 1–3 | Maximum number of gears to lower during a coasting transition. The controller may choose fewer steps when the predicted landing RPM would be too high. |
+| `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before the coasting transition. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
+| `restore_throttle` | 0.10 | 0.01–1.00 | Driver-throttle threshold retained for recovery from an externally selected neutral. |
+| `restore_wait_updates` | 2 | 1–100 nominal updates | Delay between sequential coasting downshifts and between gear restoration steps. The value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
 
-Coasting is also gated by speed, brake activity, manual driver input, the post-shift grace period, and the estimated uphill grade. The controller restores a gear when the driver requests power, cruise recovery requires it, or speed falls to the low-speed safety threshold.
+Cruise sailing is separate from in-gear coasting. When cruise is active, the truck is moving at least 8 m/s, speed is at least 0.75 m/s above the cruise set speed, both physical and effective throttle remain at zero for the configured debounce, and no brake, retarder, or motor brake is active, EcoDrive requests neutral. It remembers the cruise target and the gear/RPM/speed immediately before sailing. It stays in neutral while rolling, then begins re-engagement at 1.0 m/s above the saved set speed, at a 2.5 m/s overspeed limit, or near standstill. Driver throttle, braking, retarder or motor-brake activity, and renewed cruise throttle demand also end sailing.
 
-When exact gearbox and differential ratios are available, restoration estimates engine RPM at the current speed and chooses a suitable gear. Without usable ratios, it falls back to a speed-based estimate.
+Moving re-engagement selects a ratio-backed gear near 1250 RPM, capped at 1700 RPM and at least 150 RPM below the configured engine limit. If ratios are unavailable, it may reuse only the previously selected gear when its RPM estimate—scaled from the measured entry speed/RPM pair—is within the same safety envelope. It never guesses an arbitrary gear from speed alone. It holds the clutch while stepping through gears one at a time and waits for telemetry confirmation before each next step. Cruise resume is queued only after a safe target gear is confirmed; retries stop when telemetry confirms cruise is active. When cruise remains active after neutral entry and later changes to disabled, EcoDrive detects that cancellation and deliberately does not resume cruise. The SCS SDK exposes only the cruise set-speed channel (zero when inactive), not a separate player cruise-cancel event. If selecting neutral disables cruise immediately, the game-induced disable and a player cancellation at the same moment are indistinguishable; EcoDrive must treat that initial disable as the expected neutral side effect and retain the saved set speed for automatic recovery.
+
+In-gear coasting remains available outside cruise control. It requests up to the configured number of RPM-safe downshifts, one at a time, while remaining in a forward gear. It is suppressed during driver throttle, braking, the post-shift grace period, and sufficiently steep uphill grades. If no safe lower gear is available, no in-gear coasting shift is attempted.
+
+The separate neutral-recovery helper remains for a neutral state entered outside the normal coasting strategy. While moving above 2.5 m/s, recovery requires exact gearbox and differential ratios and selects a gear near 1250 RPM (capped at 1700 RPM) whose calculated landing RPM is at least 150 RPM below the configured engine RPM limit. If speed telemetry is invalid, ratios are unavailable, or no ratio-backed gear is safe, recovery is deferred rather than using a speed-only guess. At or below 2.5 m/s, the configured takeoff gear is used.
+
+Recovery holds the clutch while selecting the safe gear and advances one gear at a time, waiting for each gear telemetry acknowledgement before sending the next shift. The clutch is released only after the target is confirmed; a timeout or external gear change aborts the sequence and releases the clutch.
 
 ## Hill climbing and load
 
@@ -76,7 +84,7 @@ The learner groups observations by source/target gear, throttle band, and speed 
 | --- | --- | --- | --- |
 | `brake_downshift_enabled` | `true` | Boolean | Enables automatic downshifts while the driver is braking, above the minimum speed threshold. |
 | `brake_downshift_threshold` | 0.15 | 0.05–1.00 | Normalized brake-input threshold. Braking must remain active for several telemetry updates, and throttle must be nearly released, before a downshift is requested. |
-| `grade_detection_enabled` | `true` | Boolean | Enables the filtered grade estimate and its shift-threshold bias. The current estimate is derived from the Z component of the local linear-acceleration telemetry channel and should be validated against varied road/truck conditions. |
+| `grade_detection_enabled` | `false` | Boolean | Opts into the experimental world-pitch-derived grade estimate and its shift-threshold/coasting bias. The estimate uses `tan(pitch) * 100`, is clamped to +/-25%, and is smoothed 90/10. Disabled by default until in-game tests confirm that vehicle pitch reliably represents road grade across trucks and suspension conditions. |
 | `retarder_downshift_enabled` | `true` | Boolean | Enables downshifts when either the retarder or motor brake is active, subject to speed and safe landing-RPM checks. |
 | `speed_limit_awareness_enabled` | `true` | Boolean | Enables the speed-limit hold that suppresses upshifts near the detected navigation speed limit. When disabled, the gearbox ignores that hold condition. |
 
@@ -88,4 +96,4 @@ Brake and retarder downshifts use exact gearbox ratios when available to choose 
 - RPM values are revolutions per minute; throttle and brake values are normalized from 0 to 1.
 - Speeds used internally are metres per second; cargo mass is kilograms; grade is a percentage.
 - Timer settings ending in `_updates` are retained for backward compatibility. Their thresholds are treated as nominal 60 Hz updates and scaled using a monotonic elapsed-time measurement, so their duration is broadly consistent across frame rates. Large pauses are capped so timers do not all expire when the game resumes.
-- Required RPM, speed, throttle, brake and gear telemetry is requested every frame. Automatic control pauses and cancels queued commands if any required channel is missing or stale for more than two seconds.
+- Required engine RPM, road speed, effective throttle, brake, gear and clutch telemetry is requested every frame. Physical-pedal throttle is optional but, when registered, is also requested every frame. Automatic control pauses and cancels queued commands if any required channel is missing or stale for more than two seconds.

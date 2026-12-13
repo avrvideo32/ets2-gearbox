@@ -1,0 +1,79 @@
+# Manual in-game validation
+
+This checklist complements the automated CTest suite. It is intentionally a manual-drive plan: synthetic telemetry tests cannot prove how the SCS game reports every truck, suspension, road surface, transmission or frame-rate combination.
+
+Do not mark a scenario passed until it has been driven in ETS2 or ATS and the observed result has been recorded. Keep `grade_detection_enabled=false` for the baseline runs. The world-pitch grade estimate must not affect shifts until its separate validation section has passed.
+
+## Record the test environment
+
+Record these details with each test session:
+
+| Field | Value |
+|---|---|
+| Game and version | |
+| EcoDrive commit / DLL version | |
+| Truck make and model | |
+| Transmission type and forward gear count | |
+| Available forward ratios (if known) | |
+| Cargo mass / trailer | |
+| Config changes from defaults | |
+| Display / game frame rate | |
+| Route and weather / road conditions | |
+| Result and log filename | |
+
+Before testing, back up `ecodrive.cfg` and `ecodrive.log`. Enable `telemetry_logging=true` and `shift_logging=true` for the session. Telemetry log snapshots include RPM, speed, throttle, brake, gear, grade, retarder, cargo and speed-limit values. Restore the normal logging settings afterward.
+
+## World-pitch grade estimate — keep grade influence disabled
+
+Run these checks with `grade_detection_enabled=false`. The logged estimate can be observed without allowing it to bias shifting.
+
+| ID | Drive scenario | Expected observation | Actual result / notes |
+|---|---|---|---|
+| G1 | Hold a steady speed on a long, visibly flat road; avoid braking and acceleration. | Grade estimate settles close to 0% and does not sustain a false uphill/downhill reading. | |
+| G2 | Repeat on a second flat section at a different speed. | No material speed-dependent grade bias. | |
+| G3 | Hold a steady speed on a sustained uphill section. | Grade settles positive and changes smoothly rather than following throttle or suspension movement. | |
+| G4 | Repeat on a sustained downhill section. | Grade settles negative with comparable smoothness. | |
+| G5 | Repeat G1–G4 with a different truck and with a trailer / heavier cargo. | Sign remains correct; truck pitch, suspension and trailer state do not create persistent false grade. | |
+| G6 | Cross a crest, dip, bridge joint or uneven surface at steady throttle. | Short pitch transients are smoothed and do not look like a sustained hill. | |
+
+**Enablement decision:** only consider setting `grade_detection_enabled=true` after G1–G6 have been recorded across representative vehicles. Then repeat comparable uphill, downhill and flat sections and verify that grade-based RPM bias / shift decisions occur only where intended, without false shifts on flat roads. If the estimate has the wrong sign, is persistently offset, or follows suspension motion, leave the setting disabled and investigate before changing its defaults.
+
+## Gearbox and drive behaviour
+
+| ID | Drive scenario | Expected behaviour | Actual result / notes |
+|---|---|---|---|
+| M1 | Light cargo, flat road, automatic mode; accelerate through several gears. | Upshifts occur at the configured thresholds; each multi-step shift waits for game gear telemetry before the next step. No skipped or duplicate shifts. | |
+| M2 | Heavy cargo on the same route; compare with M1. | Load-aware behaviour responds to cargo and engine load without hunting between adjacent gears. | |
+| M3 | Set `takeoff_gear` above 2 and compare `load_adaptive_shifting_enabled` off/on with a 18 t load and a load above 25 t. | Disabled uses the configured takeoff gear; enabled may lower it for heavier cargo, bounded by the game-reported forward gear count. | |
+| M4 | Use trucks with different forward gear counts and ratio coverage. | The configured maximum is capped to the truck's actual gear count. Missing ratios do not cause speculative multi-gear jumps; unsafe targets are deferred. | |
+| M5 | Repeat representative shifts in automatic, sequential and manual transmission setups. | No command is emitted in a direction the game does not support; manual input cancels automated sequences and the actual gear is remembered. | |
+| M6 | Approach a sustained uphill section with meaningful throttle and falling speed. | A hillclimb downshift occurs only after the stable-loss threshold and RPM / gear safety checks; a brief speed dip does not trigger it. | |
+| M7 | Descend a sustained hill and apply the retarder in steps. | Retarder-related downshifts are safe and do not fight an active brake / retarder request with an upshift. | |
+| M8 | Apply service brake at speed, then release it. | Brake downshift behaviour follows its configured threshold; cruise-economy upshifts respect the load-downshift holdoff. | |
+| M9 | Select reverse and move, then return to neutral. | No automatic forward gear command is issued in reverse. Trip accounting treats moving reverse as driven time, not neutral coast. | |
+| M10 | Select neutral manually while stationary, then while rolling without requesting drive. | Manual neutral is preserved when there is no throttle / active-cruise demand. | |
+| M11 | While rolling in neutral, request drive with throttle; repeat with cruise active. | Recovery waits for a ratio-verified speed-safe gear, holds clutch as needed, advances one gear per acknowledgement, and releases clutch only after confirmation. No unsafe speed-only estimate is used while rolling. | |
+| M12 | Repeat neutral recovery at walking speed / standstill. | The configured takeoff gear can be used at low speed; clutch and gear commands are released on cancellation or timeout. | |
+| M13 | Cruise active above the set speed: release the physical pedal and allow neutral sailing. Then let speed fall to the recovery threshold. | Sailing starts only when eligible. Recovery chooses a safe gear, confirms it through telemetry, then resumes cruise. Brake, retarder, manual input, overspeed and low-speed exits cancel or redirect the sequence safely. | |
+| M14 | Trigger a shift, then pause the game / enter a menu while an input or clutch hold is pending. Resume driving. | Held buttons and clutch are released safely; stale telemetry pauses control; fresh samples restore control without a false manual-override report or duplicate pulse. | |
+| M15 | Repeat a representative shift, cruise-sailing cycle and telemetry-loss recovery at 30, 60 and higher frame rates where available. | Update-based timeouts and holdoffs remain consistent; no extra shifts or retries appear at higher callback rates. | |
+| M16 | Change selected settings in `ecodrive.cfg` while the game is running; include `takeoff_gear`, `load_adaptive_shifting_enabled`, and one threshold. Then omit those keys in a later save. | A stable file update is applied without restarting. Safe-to-refresh derived state follows the new settings; settings omitted from the new file return to defaults. | |
+
+| M17 | Start cruise sailing, then deliberately cancel cruise while neutral before automatic gear restoration; repeat on a route/game build where cruise is cleared immediately on neutral entry. | If telemetry first reports cruise active and then inactive, the plugin restores a safe gear without re-enabling cruise and ordinary gear commands remain available. Record whether the game clears cruise immediately on neutral; with only the SDK set-speed channel (zero when inactive), that case may be indistinguishable from an immediate player cancellation. | |\n\n## Trip and persistence checks
+
+| ID | Drive scenario | Expected behaviour | Actual result / notes |
+|---|---|---|---|
+| P1 | Record a job, refuel, then continue driving. | Refuelling does not subtract previously consumed fuel or create a negative consumption total. | |
+| P2 | Change trucks / transmission configuration between jobs. | The fuel baseline is rebased to the new vehicle; trip totals are not inflated by comparing different tank levels. Adaptive-learning profiles remain separated by truck and transmission. | |
+| P3 | Drive a known route, include a long pause / menu interruption, and compare reported distance and time. | A paused frame does not create a large fictitious distance or drive-time jump. | |
+| P4 | Complete jobs and inspect both job and session reports. | Job reset clears job totals while session totals continue; reverse, coast, cruise-eco and restore shift counts are reported consistently. | |
+
+## Result log
+
+For each run, record the scenario ID, date, game version, truck / transmission, cargo, config values, frame rate, pass/fail, and a short observation. Attach only the relevant excerpt from `ecodrive.log`; do not add a telemetry recorder or replay subsystem for this validation.
+
+| Scenario ID | Date / vehicle | Pass / fail | Notes / log excerpt |
+|---|---|---|---|
+| | | | |
+| | | | |
+| | | | |

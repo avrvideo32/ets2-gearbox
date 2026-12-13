@@ -183,10 +183,11 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
         return false;
 
     std::array<ShiftLearning, LEARNING_BUCKET_COUNT> loaded{};
+    std::array<bool, LEARNING_BUCKET_COUNT> seen{};
     std::string line;
     while (std::getline(stream, line))
     {
-        if (line.empty())
+        if (line.find_first_not_of(" \t\r\n") == std::string::npos)
             continue;
 
         std::istringstream row(line);
@@ -197,6 +198,8 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
               value.average_speed_loss >> value.average_rpm_after) ||
             (row >> trailing) ||
             index >= loaded.size() ||
+            seen[index] ||
+            value.attempts == 0 ||
             value.attempts > 1000000u ||
             value.successful > value.attempts ||
             !std::isfinite(value.average_speed_loss) ||
@@ -206,9 +209,12 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             value.average_rpm_after < 0.0f ||
             value.average_rpm_after > 20000.0f)
         {
-            continue;
+            // Do not silently accept a partial/corrupt profile. Keep the
+            // caller's current learning state unchanged on any bad row.
+            return false;
         }
 
+        seen[index] = true;
         loaded[index] = value;
     }
 

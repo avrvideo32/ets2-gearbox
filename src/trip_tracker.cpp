@@ -14,15 +14,18 @@ constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 
 // FIX: reject fuel noise and impossible single-sample fuel drops.
 constexpr float FUEL_NOISE_THRESHOLD = 0.005f;
-constexpr float FUEL_MAX_DROP_PER_SAMPLE = 0.20f;
+constexpr float MAX_METRIC_SAMPLE_SECONDS = 0.25f;
 
 }
 
 void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
 {
-    if (!std::isfinite(dt) || dt <= 0.0f || dt >= 1.0f || !std::isfinite(speed))
+    if (!std::isfinite(dt) || dt <= 0.0f || !std::isfinite(speed))
         return;
 
+    // A long rendering stall must not be interpreted as continuous travel
+    // using one stale speed sample. Match the control loop's 250 ms resume cap.
+    dt = std::min(dt, MAX_METRIC_SAMPLE_SECONDS);
     const float abs_speed = std::fabs(speed);
     auto update = [&](Metrics& metrics)
     {
@@ -33,7 +36,7 @@ void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
         {
             metrics.coast_time_seconds += dt;
         }
-        else if (gear > 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
+        else if (gear != 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
         {
             metrics.drive_time_seconds += dt;
             if (std::isfinite(rpm) && rpm >= 0.0f)
@@ -46,6 +49,14 @@ void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
 
     update(metrics_);
     update(session_metrics_);
+}
+
+void TripTracker::reset_fuel_baseline()
+{
+    metrics_.initial_fuel = -1.0f;
+    metrics_.current_fuel = -1.0f;
+    session_metrics_.initial_fuel = -1.0f;
+    session_metrics_.current_fuel = -1.0f;
 }
 
 void TripTracker::on_fuel_sample(float fuel_amount)
@@ -63,15 +74,11 @@ void TripTracker::on_fuel_sample(float fuel_amount)
         }
 
         const float delta = metrics.current_fuel - fuel_amount;
-        if (delta > FUEL_MAX_DROP_PER_SAMPLE)
-        {
-            // Likely telemetry glitch/refuel snap. Resync but do not consume.
-        }
-        else if (delta > FUEL_NOISE_THRESHOLD)
-        {
+        if (delta > FUEL_NOISE_THRESHOLD)
             metrics.fuel_consumed += delta;
-        }
 
+        // An increase is a refuel or tank adjustment; moving the baseline
+        // forward prevents the increase from cancelling earlier consumption.
         metrics.current_fuel = fuel_amount;
     };
 
@@ -111,7 +118,8 @@ void TripTracker::on_shift_confirmed(
             metrics.restore_shifts += gear_steps;
         else if (purpose == ShiftPurpose::brake_downshift ||
                  purpose == ShiftPurpose::load_downshift ||
-                 purpose == ShiftPurpose::retarder_downshift)
+                 purpose == ShiftPurpose::retarder_downshift ||
+                 purpose == ShiftPurpose::coast_downshift)
             metrics.automatic_downshifts += gear_steps;
     };
 
@@ -205,12 +213,13 @@ void TripTracker::log_report(
 
         std::snprintf(
             line, sizeof(line),
-            "EcoDrive: Shifts: %u total (%u up, %u down, %u cruise-eco, %u coasts) | Avg RPM: %.0f",
+            "EcoDrive: Shifts: %u total (%u up, %u down, %u cruise-eco, %u coasts, %u restore) | Avg RPM: %.0f",
             metrics_.total_shifts,
             metrics_.automatic_upshifts,
             metrics_.automatic_downshifts,
             metrics_.cruise_economy_shifts,
             metrics_.neutral_coasts,
+            metrics_.restore_shifts,
             avg_rpm);
         logger(line);
 
@@ -241,8 +250,9 @@ void TripTracker::log_report(
         char session_line[320];
         std::snprintf(
             session_line, sizeof(session_line),
-            "EcoDrive Session: %.1f km | %.1f%% coasting | %u shifts | %.2f L fuel (%.1f L/100km)",
+            "EcoDrive Session: %.1f km | %.1f%% coasting | %u shifts (%u restore) | %.2f L fuel (%.1f L/100km)",
             session_distance_km, session_coast_pct, session_metrics_.total_shifts,
+            session_metrics_.restore_shifts,
             session_metrics_.fuel_consumed, session_l_per_100km);
         logger(session_line);
     }

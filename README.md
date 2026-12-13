@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/avrvideo32/ets2-gearbox/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/avrvideo32/ets2-gearbox/actions/workflows/build.yml)
 
-EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro Truck Simulator 2** and **American Truck Simulator**. It provides an economy-oriented automatic gearbox with neutral coasting, cruise-control shifting and recovery, basic load/grade awareness, adaptive shift observations, and driving-efficiency summaries.
+EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro Truck Simulator 2** and **American Truck Simulator**. It provides an economy-oriented automatic gearbox with controlled in-gear coasting downshifts and cruise-control shifting, basic load/grade awareness, adaptive shift observations, and driving-efficiency summaries.
 
 > **Work in progress:** shifting behavior depends on game telemetry and truck transmission data. The features below compile in CI, but must still be validated in-game across different trucks and transmissions.
 
@@ -14,14 +14,14 @@ EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro
 - **Brake downshifts** after a stable brake input, using the current road speed to select a lower gear without exceeding the engine RPM safety ceiling.
 - **Retarder/engine-brake downshifts** when the retarder or motor brake is active, with a higher target landing RPM for engine braking.
 - **Cruise-economy upshifts** that try to keep engine speed in an economy band while maintaining speed. Failed gears are temporarily blocked until the cruise target changes or the retry timer expires.
-- **Multi-gear upshifts** during strong acceleration when exact transmission ratios indicate that the landing RPM will remain safe. The SCS input API exposes gear-up/gear-down actions rather than a direct gear-number setter, so this is a rapid, paced sequence through the intermediate gears—not an instantaneous jump. Intermediate changes are tracked as one requested shift.
+- **Multi-gear upshifts and downshifts** when the selected destination is safe. The SCS input API exposes gear-up/gear-down actions rather than a direct gear-number setter, so EcoDrive sends one pulse and waits for telemetry to confirm each intermediate gear before sending the next. It never queues a blind multi-pulse burst.
 - **Adaptive shift observations** that record the speed and RPM outcome of cruise-economy upshifts. Learning data is saved separately for each truck and transmission configuration, and restored on the next launch.
-- **Neutral coasting** after the throttle has been released for a configurable number of telemetry updates. Coasting is suppressed while braking, during the post-shift grace period, and on sufficiently steep uphill grades.
-- **Coasting recovery** that selects a re-engagement gear using transmission ratios when available, with a speed-based fallback. Cruise recovery stages through the takeoff gear and then requests cruise resume.
-- **Powertrain awareness** using detected forward-gear count, gearbox ratios, differential ratio, a calibrated wheel-radius estimate, cargo mass, and a filtered grade estimate.
+- **Cruise sailing** when cruise control is active, the truck has rolled at least 0.75 m/s above its set speed, and both physical and effective throttle remain released. EcoDrive requests neutral to reduce drivetrain drag, remembers the set speed and pre-sailing gear/RPM, then re-engages a ratio-safe gear as the truck approaches the set speed. It also exits sailing if speed overshoots the set speed by 2.5 m/s or driver braking/throttle/retarder demands intervention. Cruise is resumed only after the safe gear is confirmed and the game has disabled cruise in neutral.
+- **In-gear coasting** outside cruise control after the throttle has been released for a configurable delay. It requests up to two RPM-safe downshifts, one at a time, while remaining in a forward gear. It is suppressed during braking, driver throttle input, the post-shift grace period, and sufficiently steep uphill grades. If no safe lower gear is available, no in-gear coasting shift is attempted.
+- **Powertrain awareness** using detected forward-gear count, gearbox ratios, differential ratio, a calibrated wheel-radius estimate, cargo mass, and an optional experimental grade estimate (disabled by default pending in-game validation).
 - **Job and session efficiency summaries** containing distance, drive/coast time, shift counts, average RPM, and estimated fuel consumption. Job totals reset when a new job configuration arrives; session totals remain cumulative until the plugin unloads.
 
-Multi-gear upshifts require valid gearbox and differential ratios, at least 75% throttle, and increasing speed. `multi_upshift_max_gear` is the maximum destination gear (default 5). Trucks without usable ratios fall back to one-gear-at-a-time shifting.
+Multi-gear upshifts require valid gearbox and differential ratios, at least 75% throttle, and increasing speed. `multi_upshift_max_gear` is the maximum destination gear (default 5). Every multi-step shift waits for each gear telemetry acknowledgement before it queues the next pulse; missing acknowledgements time out and cancel the remaining sequence.
 
 ## Installation
 
@@ -109,7 +109,7 @@ These are component-level tests. They do not replace in-game validation of telem
 | `src/telemetry.*` | Telemetry channel registration, data collection, frame-end update loop, and logging. |
 | `src/input_device.*` | Virtual semantic input device and queued press/release events. |
 | `src/shifter.*` | Automatic gear selection, shift confirmation, and shift-state tracking. |
-| `src/coasting_controller.*` | Neutral-coasting conditions and gear restoration. |
+| `src/coasting_controller.*` | In-gear coasting eligibility, RPM-safe sequential downshifts, neutral recovery, and gear restoration. |
 | `src/adaptive_learner.*` | Runtime observations and cruise-economy RPM-floor adjustment. |
 | `src/trip_tracker.*` | Distance, time, fuel, and shift statistics. |
 | `src/config.*` | Configuration defaults, parsing, clamping, and live reload. |
@@ -124,7 +124,7 @@ For the callback flow and design notes, read **[docs/ARCHITECTURE.md](docs/ARCHI
 - The adaptive learner is heuristic; observations are persisted per truck/transmission configuration in `ecodrive-learning-*.dat` files beside the DLL.
 - Session efficiency totals are cumulative for the current plugin session and reset when the game/plugin session ends.
 - Settings whose names end in `_updates` are retained for config compatibility, but timer thresholds are interpreted as 60 Hz-equivalent updates and scaled using measured elapsed time.
-- Automatic shifting pauses if required RPM, speed, throttle, brake, or gear telemetry has not updated for two seconds. Those channels use per-frame delivery to distinguish steady values from missing telemetry.
+- Automatic shifting pauses if required RPM, speed, effective throttle, brake, clutch, or gear telemetry has not updated for two seconds. Control-critical values, including clutch state, request per-frame delivery so stale samples cannot authorize a shift. Physical-pedal telemetry is optional; when it is unavailable, normal shifting falls back to effective throttle and cruise sailing is disabled.
 - The unit tests simulate SCS input callback flags, but do not load ETS2/ATS or validate real game telemetry. In-game testing is still needed for behavior that depends on SCS callback timing and vehicle-specific transmission data.
 
 ## Contributing

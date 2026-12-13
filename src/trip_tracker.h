@@ -32,6 +32,7 @@ namespace ecodrive
 
         void on_rpm_sample(float rpm, float speed, int gear, float dt);
         void on_fuel_sample(float fuel_amount);
+        void reset_fuel_baseline();
         void on_shift_confirmed(ShiftPurpose purpose, int previous_gear, int current_gear);
 
         bool check_periodic_report(std::chrono::steady_clock::time_point current_time, unsigned interval_minutes);

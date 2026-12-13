@@ -28,11 +28,12 @@ namespace ecodrive
             scs_input_register_device_t register_device);
 
         bool request_command(Command command);
-        void request_gear_up_burst(unsigned count);
-        void request_gear_down_burst(unsigned count);
-        void cancel_burst();
+        bool request_priority_gear_step(Command command);
+        void cancel_gear_command();
         void cancel_pending_commands();
-        unsigned pending_gear_up_burst() const;
+        void notify_cruise_active();
+        void shutdown();
+        bool is_inactive() const;
 
         void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);
@@ -69,14 +70,18 @@ namespace ecodrive
         std::atomic<int> pending_command_{
             static_cast<int>(Command::none)
         };
+        std::atomic<int> priority_gear_command_{
+            static_cast<int>(Command::none)
+        };
 
         std::atomic<bool> cruise_resume_pending_{false};
 
-        std::atomic<unsigned> gear_up_burst_count_{0};
-        std::atomic<unsigned> gear_down_burst_count_{0};
-
         std::atomic<bool> clutch_hold_{false};
         bool clutch_applied_ = false;
+
+        std::atomic<bool> active_state_known_{false};
+        std::atomic<bool> active_{false};
+        std::atomic<bool> shutdown_{false};
 
         // Cruise resume is intentionally delayed until the callback after the
         // gear-1 restoration pulse. This prevents the resume action from
