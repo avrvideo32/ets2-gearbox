@@ -849,6 +849,30 @@ TEST_CASE(coasting_remembers_gear_and_cruise_when_entering_neutral)
 // SCS input command queue and per-frame multi-step burst delivery.
 // -----------------------------------------------------------------------------
 
+TEST_CASE(input_device_logs_semantic_gearup_press_and_release)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+    std::vector<std::string> messages;
+    input.set_logger([&messages](const char* message)
+    {
+        messages.emplace_back(message);
+    });
+
+    input.request_gear_up_burst(1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    CHECK_EQ(messages.size(), 2u);
+    CHECK_EQ(messages[0], std::string("EcoDrive: INPUT gearup -> PRESS"));
+    CHECK_EQ(messages[1], std::string("EcoDrive: INPUT gearup -> RELEASE"));
+}
+
 TEST_CASE(input_device_releases_each_single_command)
 {
     InputDevice input;
@@ -1236,6 +1260,31 @@ TEST_CASE(shifter_times_out_an_unacknowledged_shift_even_without_gear_changes)
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
     CHECK_EQ(input.pending_gear_up_burst(), 0u);
+}
+
+TEST_CASE(shifter_restore_timeout_allows_slow_neutral_engagement)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(1);
+    shifter.set_shift_purpose(ShiftPurpose::restore);
+
+    for (int i = 0; i < 119; ++i)
+    {
+        shifter.on_gear_update(
+            input, 0, 0, 16, config, coasting, learner, tracker, quiet_log);
+    }
+
+    CHECK(shifter.is_shift_in_progress());
+    shifter.on_gear_update(
+        input, 0, 0, 16, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
 }
 
 TEST_CASE(shifter_timeout_uses_elapsed_time_not_callback_count)
