@@ -359,7 +359,8 @@ public:
                 {
                     float ratio = 0.0f;
                     if (!(row >> ratio) || !std::isfinite(ratio) ||
-                        ratio <= 0.001f || ratio > 30.0f)
+                        ratio < 0.0f || ratio > 30.0f ||
+                        (ratio > 0.0f && ratio <= 0.001f))
                         return false;
                     d.forward_ratios.push_back(ratio);
                 }
