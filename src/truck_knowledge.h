@@ -82,12 +82,15 @@ public:
             value.differential_ratio > 20.0f ||
             !std::isfinite(value.rpm_limit) ||
             value.rpm_limit < 500.0f || value.rpm_limit > 20000.0f ||
-            value.forward_ratios.size() !=
+            value.forward_ratios.size() >
                 static_cast<std::size_t>(value.forward_gears))
             return false;
 
+        // SCS may omit ratio attributes. Preserve that incomplete metadata,
+        // but only permit exact reuse when the missing-ratio pattern matches.
         for (float ratio : value.forward_ratios)
-            if (!std::isfinite(ratio) || ratio <= 0.001f || ratio > 30.0f)
+            if (!std::isfinite(ratio) || ratio < 0.0f || ratio > 30.0f ||
+                (ratio > 0.0f && ratio <= 0.001f))
                 return false;
         return true;
     }
@@ -107,12 +110,23 @@ public:
         };
 
         // A 0.1% tolerance absorbs harmless float serialization differences.
+        if (known.forward_ratios.size() != current.forward_ratios.size())
+            return TruckKnowledgeMatch::none;
+
         bool exact = relative_difference(
             known.differential_ratio, current.differential_ratio) <= 0.001f;
         for (std::size_t i = 0; i < known.forward_ratios.size(); ++i)
         {
+            const float known_ratio = known.forward_ratios[i];
+            const float current_ratio = current.forward_ratios[i];
+            if (known_ratio == 0.0f || current_ratio == 0.0f)
+            {
+                if (known_ratio != current_ratio)
+                    return TruckKnowledgeMatch::none;
+                continue;
+            }
             const float difference = relative_difference(
-                known.forward_ratios[i], current.forward_ratios[i]);
+                known_ratio, current_ratio);
             if (difference > 0.03f)
                 return TruckKnowledgeMatch::none;
             if (difference > 0.001f)
