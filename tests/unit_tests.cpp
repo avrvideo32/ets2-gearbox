@@ -6746,3 +6746,57 @@ TEST_CASE(truck_card_preserves_established_profile_warmup_exemption)
     CHECK(restored.training_complete(0));
     CHECK(restored.cards()[0].warmup_complete);
 }
+
+
+TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shift_response)
+{
+    AdaptiveLearner learner;
+    const auto logger = [](const char*) {};
+    AdaptiveLearner::ShiftContext context;
+    context.rpm_before = 1180.0f;
+    context.grade_percent = 3.5f;
+    context.cruise_target_mps = 25.0f;
+    context.retarder_level = 2;
+    context.motor_brake_active = true;
+
+    learner.start_observation(5, 6, 25.0f, 0.42f, -0.02f, 18000.0f, context);
+    learner.mark_shift_acknowledged(4.0f);
+    for (int i = 0; i < 120; ++i)
+    {
+        const float speed = 25.0f + static_cast<float>(i + 1) * 0.001f;
+        const float rpm = 1320.0f + static_cast<float>(i % 7) * 5.0f;
+        learner.on_speed_update(speed, rpm, 6, false, logger);
+    }
+
+    const auto& learned = learner.learning_for(5, 6, 0.42f, -0.02f);
+    CHECK_EQ(learned.attempts, 1u);
+    CHECK_NEAR(learned.average_rpm_before, 1180.0f, 0.001f);
+    CHECK_NEAR(learned.average_grade_percent, 3.5f, 0.001f);
+    CHECK_NEAR(learned.average_cruise_target_mps, 25.0f, 0.001f);
+    CHECK_NEAR(learned.average_retarder_level, 2.0f, 0.001f);
+    CHECK_NEAR(learned.average_shift_ack_updates, 4.0f, 0.001f);
+    CHECK_NEAR(learned.average_post_speed_delta, 0.001f, 0.0001f);
+    CHECK(learned.minimum_rpm_after >= 1320.0f);
+    CHECK(learned.peak_rpm_after >= 1350.0f);
+
+    std::stringstream saved;
+    CHECK(learner.save_to_stream(saved));
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(saved));
+    const auto& round_trip = restored.learning_for(5, 6, 0.42f, -0.02f);
+    CHECK_EQ(round_trip.attempts, 1u);
+    CHECK_NEAR(round_trip.average_grade_percent, 3.5f, 0.001f);
+    CHECK_NEAR(round_trip.average_shift_ack_updates, 4.0f, 0.001f);
+    CHECK_NEAR(round_trip.peak_rpm_after, learned.peak_rpm_after, 0.001f);
+}
+
+TEST_CASE(adaptive_learning_loads_legacy_v1_profiles_with_empty_context)
+{
+    std::stringstream legacy;
+    legacy << "ECODRIVE_LEARNING 1\\n";
+    legacy << "5 2 1 0.12 1450\\n";
+    AdaptiveLearner learner;
+    CHECK(learner.load_from_stream(legacy));
+    CHECK(learner.has_data());
+    CHECK_EQ(learner.total_observations(), 2u);
+}
