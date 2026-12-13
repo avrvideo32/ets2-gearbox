@@ -126,6 +126,7 @@ private:
     std::atomic<std::int64_t> last_brake_update_ns_{0};
     std::atomic<std::int64_t> last_gear_update_ns_{0};
     bool telemetry_stale_warning_active_ = false;
+    bool driver_throttle_warning_active_ = false;
     bool input_inactive_warning_active_ = false;
 
     int minimum_gear_ = 0;
