@@ -315,6 +315,7 @@ void Telemetry::shutdown()
         [this](const char* message) { this->log(message); });
 
     save_learning_for_current_truck();
+    flush_active_truck_card();
     save_truck_knowledge_catalog();
     retry_pending_learning_saves(true);
     reset_runtime_state();
@@ -495,6 +496,10 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
 
     if (!truck_configuration && !job_configuration)
         return;
+
+    // Preserve the outgoing truck's final partial-session counters and wheel
+    // calibration before the configuration callback resets its powertrain data.
+    flush_active_truck_card();
 
     std::string configured_learning_key;
     TruckKnowledgeDescriptor configured_truck_descriptor;
@@ -1484,6 +1489,40 @@ void Telemetry::load_truck_knowledge_catalog()
     }
     else
         log("EcoDrive: loaded persistent truck knowledge catalogue.");
+}
+
+void Telemetry::flush_active_truck_card()
+{
+    if (active_truck_card_index_ ==
+        TruckKnowledgeCatalog::invalid_index())
+        return;
+
+    const auto whole_seconds = static_cast<std::uint64_t>(
+        catalog_driving_seconds_remainder_);
+    truck_knowledge_catalog_.record_valid_driving(
+        active_truck_card_index_,
+        static_cast<double>(whole_seconds),
+        pending_catalog_observations_);
+    catalog_driving_seconds_remainder_ -= whole_seconds;
+    pending_catalog_observations_ = 0;
+
+    PowertrainContext context;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        context = powertrain_context_;
+    }
+    if (context.wheel_radius_calibrated &&
+        std::fabs(context.wheel_radius - last_catalog_wheel_radius_) >= 0.0005f)
+    {
+        truck_knowledge_catalog_.record_wheel_radius(
+            active_truck_card_index_, context.wheel_radius);
+        last_catalog_wheel_radius_ = context.wheel_radius;
+    }
+    truck_knowledge_catalog_.cards()[active_truck_card_index_]
+        .last_used_unix_seconds =
+            static_cast<std::uint64_t>(
+                std::max<std::time_t>(0, std::time(nullptr)));
+    save_truck_knowledge_catalog();
 }
 
 void Telemetry::save_truck_knowledge_catalog()
