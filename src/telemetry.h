@@ -4,6 +4,7 @@
 #include "config.h"
 #include "trip_tracker.h"
 #include "adaptive_learner.h"
+#include "learning_storage.h"
 #include "coasting_controller.h"
 #include "shifter.h"
 #include <chrono>
@@ -73,6 +74,7 @@ private:
     void write_file_log(const char* message);
     void load_learning_for_truck(const std::string& truck_id);
     void save_learning_for_current_truck();
+    void retry_pending_learning_saves(bool force = false);
 
     InputDevice& input_device_;
 
@@ -108,6 +110,7 @@ private:
     std::string truck_id_;
     std::string learning_truck_id_;
     std::string learning_file_path_;
+    PendingLearningSaves pending_learning_saves_;
 
     std::atomic<float> rpm_{0.0f};
     std::atomic<float> speed_{0.0f};
@@ -145,6 +148,7 @@ private:
 
     std::chrono::steady_clock::time_point last_frame_time_{};
     std::chrono::steady_clock::time_point last_learning_save_time_{};
+    std::chrono::steady_clock::time_point last_pending_learning_retry_time_{};
 
     bool throttle_active_ = false;
     float throttle_active_updates_ = 0.0f;

@@ -1499,6 +1499,50 @@ TEST_CASE(learning_storage_rejects_empty_ids_and_paths)
         "", R"(C:\plugins\ecodrive.dll)", R"(C:\game\ets2.exe)").empty());
 }
 
+
+TEST_CASE(learning_profile_key_separates_truck_and_transmission_configuration)
+{
+    const std::vector<float> ratios{4.0f, 3.0f, 2.0f, 1.5f};
+    const std::string original =
+        learning_profile_key("truck-A", 4, 3.2f, ratios);
+    const std::string other_truck =
+        learning_profile_key("truck-B", 4, 3.2f, ratios);
+    const std::string other_transmission =
+        learning_profile_key("truck-A", 4, 3.2f, {4.0f, 2.8f, 1.9f, 1.4f});
+
+    CHECK(!original.empty());
+    CHECK(original != other_truck);
+    CHECK(original != other_transmission);
+    CHECK(learning_profile_key("", 4, 3.2f, ratios).empty());
+}
+
+TEST_CASE(pending_learning_saves_keep_latest_snapshot_until_writer_succeeds)
+{
+    PendingLearningSaves pending;
+    pending.remember("truck-A.dat", "older snapshot");
+    pending.remember("truck-A.dat", "latest snapshot");
+    pending.remember("truck-B.dat", "truck B snapshot");
+
+    CHECK_EQ(pending.size(), 2u);
+    CHECK(pending.find("truck-A.dat") != nullptr);
+    CHECK_EQ(*pending.find("truck-A.dat"), std::string("latest snapshot"));
+
+    const std::size_t first_saved = pending.retry(
+        [](const std::string& path, const std::string& contents) {
+            return path == "truck-B.dat" && contents == "truck B snapshot";
+        });
+    CHECK_EQ(first_saved, 1u);
+    CHECK_EQ(pending.size(), 1u);
+    CHECK(pending.find("truck-B.dat") == nullptr);
+    CHECK(pending.find("truck-A.dat") != nullptr);
+    CHECK_EQ(*pending.find("truck-A.dat"), std::string("latest snapshot"));
+
+    const std::size_t recovered = pending.retry(
+        [](const std::string&, const std::string&) { return true; });
+    CHECK_EQ(recovered, 1u);
+    CHECK(pending.empty());
+}
+
 TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
 {
     AdaptiveLearner learner;
@@ -1545,6 +1589,41 @@ TEST_CASE(adaptive_learner_persistence_rejects_unknown_file_versions)
     std::stringstream invalid("ECODRIVE_LEARNING 99\n");
     CHECK(!learner.load_from_stream(invalid));
     CHECK(!learner.has_data());
+}
+
+
+TEST_CASE(adaptive_learner_persistence_rejects_corrupt_rows_without_erasing_current_data)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 3; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+    CHECK(learner.has_data());
+    const float expected_floor =
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
+
+    const char* corrupt_profiles[] =
+    {
+        "ECODRIVE_LEARNING 1\\nnot-a-record\\n",
+        "ECODRIVE_LEARNING 1\\n999999 3 2 0.1 1200\\n",
+        "ECODRIVE_LEARNING 1\\n0 3 2 -1.0 1200\\n",
+        "ECODRIVE_LEARNING 1\\n0 3 2 0.1 1200 trailing\\n",
+        "ECODRIVE_LEARNING 1\\n0 3 2 0.1 1200\\n0 2 1 0.1 1200\\n",
+        "ECODRIVE_LEARNING 1\\n0 0 0 0.1 1200\\n"
+    };
+
+    for (const char* profile : corrupt_profiles)
+    {
+        std::istringstream input(profile);
+        CHECK(!learner.load_from_stream(input));
+        CHECK(learner.has_data());
+        CHECK_NEAR(
+            learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+            expected_floor,
+            0.001f);
+    }
 }
 
 TEST_CASE(adaptive_learner_observation_duration_scales_with_elapsed_time)

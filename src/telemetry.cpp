@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <vector>
 #include <windows.h>
 
@@ -96,6 +97,46 @@ std::vector<std::string> legacy_learning_paths_for_id(const std::string& id)
         id, current_module_path(), executable_module_path());
 }
 
+bool write_learning_snapshot_atomically(
+    const std::string& path, const std::string& contents)
+{
+    if (path.empty())
+        return false;
+
+    const std::string temporary_path = path + ".tmp";
+    {
+        std::ofstream output(
+            temporary_path,
+            std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!output.is_open())
+        {
+            DeleteFileA(temporary_path.c_str());
+            return false;
+        }
+
+        output.write(
+            contents.data(), static_cast<std::streamsize>(contents.size()));
+        output.flush();
+        const bool write_succeeded = output.good();
+        output.close();
+        if (!write_succeeded || !output.good())
+        {
+            DeleteFileA(temporary_path.c_str());
+            return false;
+        }
+    }
+
+    if (!MoveFileExA(
+            temporary_path.c_str(), path.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    {
+        DeleteFileA(temporary_path.c_str());
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace
 
 Telemetry::Telemetry(InputDevice& input_device)
@@ -146,6 +187,7 @@ void Telemetry::reset_runtime_state()
     speed_delta_ = 0.0f;
     previous_cruise_ = 0.0f;
     last_frame_time_ = {};
+    last_pending_learning_retry_time_ = {};
     throttle_active_ = false;
     throttle_active_updates_ = 0.0f;
     throttle_inactive_updates_ = 0.0f;
@@ -242,6 +284,7 @@ void Telemetry::shutdown()
         [this](const char* message) { this->log(message); });
 
     save_learning_for_current_truck();
+    retry_pending_learning_saves(true);
     reset_runtime_state();
     input_device_.set_logger({});
     close_file_log();
@@ -503,13 +546,11 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             const std::string truck_identity = !truck_id_.empty()
                 ? truck_id_
                 : truck_brand_ + "|" + truck_name_;
-            if (!truck_identity.empty())
-            {
-                configured_learning_key = truck_identity + "|gears=" + std::to_string(detected_forward_gears_) +
-                    "|diff=" + std::to_string(powertrain_context_.differential_ratio);
-            }
-            for (float ratio : powertrain_context_.forward_ratios)
-                configured_learning_key += "|" + std::to_string(ratio);
+            configured_learning_key = learning_profile_key(
+                truck_identity,
+                detected_forward_gears_,
+                powertrain_context_.differential_ratio,
+                powertrain_context_.forward_ratios);
             char message[256];
             std::snprintf(
                 message, sizeof(message),
@@ -585,6 +626,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
 void Telemetry::on_frame_end()
 {
     const auto now = std::chrono::steady_clock::now();
+    retry_pending_learning_saves();
     float dt = 0.0f;
     if (last_frame_time_.time_since_epoch().count() > 0)
         dt = std::chrono::duration<float>(now - last_frame_time_).count();
@@ -1045,6 +1087,22 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
     }
 
     bool invalid_file_found = false;
+
+    // A previous write may have failed just before switching away from this
+    // truck. Prefer that newer in-memory snapshot over the older disk copy.
+    if (const std::string* pending =
+            pending_learning_saves_.find(learning_file_path_))
+    {
+        std::istringstream input(*pending);
+        if (adaptive_learner_.load_from_stream(input))
+        {
+            log("EcoDrive: restored deferred adaptive learning for this truck.");
+            return;
+        }
+        invalid_file_found = true;
+        adaptive_learner_.reset();
+    }
+
     const auto try_load = [this, &invalid_file_found](
         const std::string& path, bool legacy) -> bool
     {
@@ -1094,39 +1152,53 @@ void Telemetry::save_learning_for_current_truck()
     if (learning_file_path_.empty() || !adaptive_learner_.has_data())
         return;
 
-    // Throttle retries too: a read-only plugin directory must not cause a
-    // failed file write and log message on every telemetry frame.
-    last_learning_save_time_ = std::chrono::steady_clock::now();
-    const std::string temporary_path = learning_file_path_ + ".tmp";
+    // Serialize before any truck/transmission switch can reset the learner.
+    // If the destination is temporarily unavailable, retain this exact
+    // snapshot in memory and retry it later.
+    std::ostringstream serialized;
+    if (!adaptive_learner_.save_to_stream(serialized))
     {
-        std::ofstream output(temporary_path, std::ios::out | std::ios::trunc);
-        if (!output.is_open() || !adaptive_learner_.save_to_stream(output))
-        {
-            log("EcoDrive: failed to write adaptive learning data.");
-            output.close();
-            DeleteFileA(temporary_path.c_str());
-            return;
-        }
-        output.flush();
-        if (!output.good())
-        {
-            log("EcoDrive: failed to flush adaptive learning data.");
-            output.close();
-            DeleteFileA(temporary_path.c_str());
-            return;
-        }
-    }
-
-    if (!MoveFileExA(temporary_path.c_str(), learning_file_path_.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    {
-        log("EcoDrive: failed to replace saved adaptive learning data.");
-        DeleteFileA(temporary_path.c_str());
+        last_learning_save_time_ = std::chrono::steady_clock::now();
+        log("EcoDrive: failed to serialize adaptive learning data.");
         return;
     }
 
+    const std::string snapshot = serialized.str();
     last_learning_save_time_ = std::chrono::steady_clock::now();
+    if (!write_learning_snapshot_atomically(learning_file_path_, snapshot))
+    {
+        pending_learning_saves_.remember(learning_file_path_, snapshot);
+        log("EcoDrive: failed to save adaptive learning data; queued snapshot for retry.");
+        return;
+    }
+
+    pending_learning_saves_.discard(learning_file_path_);
     log("EcoDrive: saved adaptive learning for this truck.");
+}
+
+void Telemetry::retry_pending_learning_saves(bool force)
+{
+    if (pending_learning_saves_.empty())
+        return;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (!force &&
+        last_pending_learning_retry_time_.time_since_epoch().count() != 0 &&
+        now - last_pending_learning_retry_time_ < std::chrono::minutes(1))
+        return;
+
+    last_pending_learning_retry_time_ = now;
+    const std::size_t saved = pending_learning_saves_.retry(
+        write_learning_snapshot_atomically);
+    if (saved > 0)
+    {
+        char message[128];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: recovered %zu deferred adaptive-learning save(s).",
+            saved);
+        log(message);
+    }
 }
 
 void Telemetry::log(const char* message)
