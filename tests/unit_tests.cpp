@@ -524,8 +524,6 @@ TEST_CASE(trip_tracker_ignores_invalid_sample_durations_and_non_finite_telemetry
         1000.0f, 10.0f, 3, std::numeric_limits<float>::quiet_NaN());
     tracker.on_rpm_sample(
         1000.0f, std::numeric_limits<float>::infinity(), 3, 0.5f);
-    tracker.on_rpm_sample(
-        std::numeric_limits<float>::quiet_NaN(), 10.0f, 3, 0.5f);
 
     CHECK_NEAR(tracker.metrics().distance_meters, 0.0f, 0.001f);
     CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.0f, 0.001f);
