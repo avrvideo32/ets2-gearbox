@@ -35,6 +35,10 @@ public:
         unsigned successful = 0;
         float average_speed_loss = 0.0f;
         float average_rpm_after = 0.0f;
+        float average_start_speed = 0.0f;
+        float average_throttle = 0.0f;
+        float average_cargo_mass_kg = 0.0f;
+        unsigned acknowledgement_failures = 0;
         float average_rpm_before = 0.0f;
         float average_grade_percent = 0.0f;
         float average_cruise_target_mps = 0.0f;
@@ -108,6 +112,7 @@ public:
     // FIX: allow cancellation on manual override / shift timeout / engine stop.
     void cancel_observation();
     void mark_shift_acknowledged(float elapsed_updates);
+    void record_shift_acknowledgement_failure();
     const ShiftLearning& learning_for(
         int from_gear, int to_gear, float throttle, float speed_delta) const
     {
