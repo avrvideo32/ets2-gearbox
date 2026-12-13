@@ -189,7 +189,7 @@ void Shifter::on_speed_sample(
 {
     if (!shift_in_progress_ &&
         current_gear > 1 &&
-        throttle >= std::max(0.10f, config.min_upshift_throttle) &&
+        throttle >= 0.10f &&
         current_rpm > 0.0f &&
         current_rpm <= config.downshift_rpm &&
         delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE)
