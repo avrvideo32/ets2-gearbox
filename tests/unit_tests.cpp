@@ -10,6 +10,7 @@
 #include "telemetry.h"
 #include "scssdk_input.h"
 #include "scssdk_telemetry.h"
+#include "common/scssdk_telemetry_common_configs.h"
 
 #include <chrono>
 #include <filesystem>
@@ -1208,6 +1209,8 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
             "takeoff_gear=4\n"
             "load_adaptive_shifting_enabled=true\n");
         emit_frame(0.0f, 1);
+        CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 3);
+        emit_frame(0.0f, 1);
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
         CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
 
@@ -1221,6 +1224,9 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
             "# change the takeoff floor again and disable cargo adaptation\n"
             "takeoff_gear=5\n"
             "load_adaptive_shifting_enabled=false\n");
+        emit_frame(10.0f, 3);
+        CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
+        CHECK(fixture.telemetry.minimum_takeoff_gear_locked());
         emit_frame(10.0f, 3);
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
         CHECK(fixture.telemetry.minimum_takeoff_gear_locked());
