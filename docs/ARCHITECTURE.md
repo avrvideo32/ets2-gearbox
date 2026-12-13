@@ -20,7 +20,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 
 3. **Decision/state logic**
    - `Shifter` evaluates RPM, throttle, speed trend, brake state, cargo and grade biases, cruise state, and gear limits.
-   - `CoastingController` decides when neutral coasting may begin and manages restoration.
+   - `CoastingController` schedules safe in-gear coast downshifts and retains a separate helper for recovery from an externally selected neutral.
    - `AdaptiveLearner` records cruise-economy shift outcomes, adjusts the RPM floor, and persists learned buckets by truck and transmission configuration.
    - `TripTracker` maintains separate job and plugin-session totals for distance, drive/coast time, fuel, RPM, and shift counts.
 
@@ -37,7 +37,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 | `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots, frame-end orchestration, configuration events, and logs. |
 | `input_device.h/.cpp` | Semantic inputs, command queue, burst queue, clutch state, and press/release events. |
 | `shifter.h/.cpp` | RPM/load/cruise shift decisions and confirmation/timeout handling. |
-| `coasting_controller.h/.cpp` | Neutral entry, speed-matched gear selection, restoration, and manual override handling. |
+| `coasting_controller.h/.cpp` | In-gear coasting eligibility, RPM-safe one-step downshifts, neutral recovery, and manual override handling. |
 | `adaptive_learner.h/.cpp` | Gear-pair/load/speed-trend observation buckets, cruise RPM-floor adjustment, and versioned persistence. |
 | `trip_tracker.h/.cpp` | Runtime efficiency metrics and periodic report formatting. |
 | `config.h/.cpp` | Defaults, parser, value clamping, and live reload. |
