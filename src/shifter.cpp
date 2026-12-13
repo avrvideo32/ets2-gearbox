@@ -815,6 +815,9 @@ void Shifter::on_gear_update(
     if (plugin_shift && g == requested_gear_)
     {
         const ShiftPurpose purpose = shift_purpose_;
+        const bool post_neutral_recovery_shift =
+            purpose == ShiftPurpose::automatic &&
+            coasting.is_post_neutral_recovery();
         const int shift_origin =
             multi_shift_active_ ? multi_shift_start_gear_ : previous_gear;
 
@@ -842,6 +845,14 @@ void Shifter::on_gear_update(
 
         coasting.on_shift_confirmed(
             input, purpose, g, effective_max_gear, config, logger);
+        if (post_neutral_recovery_shift)
+        {
+            // The final selected recovery gear is now confirmed. Do not keep
+            // the post-neutral gate active and search for another taller gear.
+            coasting.set_post_neutral_recovery(false);
+            if (config.shift_logging && logger)
+                logger("EcoDrive: post-neutral recovery complete; normal shifting resumed.");
+        }
         return;
     }
 
