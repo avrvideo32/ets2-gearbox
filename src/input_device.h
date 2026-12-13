@@ -84,6 +84,7 @@ namespace ecodrive
         unsigned release_input_index_ = INPUT_GEAR_UP;
 
         bool registered_ = false;
+        mutable std::mutex event_mutex_;
         mutable std::mutex logger_mutex_;
         std::function<void(const char*)> logger_;
     };
