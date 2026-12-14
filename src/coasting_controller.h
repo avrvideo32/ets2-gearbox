@@ -176,6 +176,18 @@ public:
         const Config& config,
         const std::function<void(const char*)>& logger);
 
+    // During neutral recovery, only a ratio-verified gear whose predicted
+    // engine speed is below the configured limit may release the clutch hold.
+    // Unsafe or unknown gear readbacks leave recovery latched and the clutch held.
+    bool on_manual_override_during_restore(
+        InputDevice& input,
+        int confirmed_gear,
+        int effective_max_gear,
+        float current_speed,
+        const PowertrainContext& context,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
     bool is_restore_in_progress() const
     {
         return restore_in_progress_;
