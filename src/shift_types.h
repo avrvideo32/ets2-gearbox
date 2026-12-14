@@ -9,6 +9,7 @@ enum class ShiftPurpose
 {
     none,
     automatic,
+    takeoff_correction,
     brake_downshift,
     load_downshift,
     retarder_downshift,
