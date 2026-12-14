@@ -29,7 +29,8 @@ public:
         const Config& config,
         AdaptiveLearner& learner,
         const std::function<void(const char*)>& logger,
-        float elapsed_updates = 1.0f);
+        float elapsed_updates = 1.0f,
+        float engine_rpm_limit = 2300.0f);
 
     void on_brake_sample(float brake, const Config& config, float elapsed_updates = 1.0f);
 
@@ -157,6 +158,8 @@ private:
     float hillclimb_reference_speed_ = 0.0f;
 
     float cruise_economy_cooldown_updates_ = 0.0f;
+    float post_neutral_hold_log_updates_ = 0.0f;
+    bool post_neutral_hold_logged_ = false;
     int cruise_blocked_upshift_gear_ = 0;
     float cruise_blocked_target_speed_ = 0.0f;
     float cruise_block_updates_ = 0.0f;

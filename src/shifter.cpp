@@ -40,6 +40,7 @@ constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
 constexpr float LOAD_DOWNSHIFT_THROTTLE_THRESHOLD = 0.35f;
 constexpr float LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED = 12.0f;
 constexpr float LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE = 0.02f;
+constexpr float CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.05f;
 constexpr float HILLCLIMB_MIN_SPEED_LOSS = 0.18f;
 constexpr float HILLCLIMB_CLEAR_SPEED_GAIN = 0.06f;
 constexpr float HILLCLIMB_STABLE_UPDATES_REQUIRED = 6.0f;
@@ -271,6 +272,7 @@ void Shifter::on_rpm_tick(float elapsed_updates)
     decay(load_downshift_upshift_block_updates_);
     decay(retarder_downshift_cooldown_updates_);
     decay(cruise_economy_cooldown_updates_);
+    decay(post_neutral_hold_log_updates_);
 
 
     if (cruise_block_updates_ > 0.0f)
@@ -294,7 +296,8 @@ void Shifter::on_speed_sample(
     const Config& config,
     AdaptiveLearner& learner,
     const std::function<void(const char*)>& logger,
-    float elapsed_updates)
+    float elapsed_updates,
+    float engine_rpm_limit)
 {
     const float elapsed = std::max(0.0f, elapsed_updates);
     if (!shift_in_progress_ &&
@@ -311,9 +314,17 @@ void Shifter::on_speed_sample(
         normal_downshift_stable_updates_ = 0;
     }
 
+    const bool cruise_speed_is_falling =
+        current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD &&
+        delta <= -CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS;
+    const bool load_speed_condition =
+        current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD
+            ? cruise_speed_is_falling
+            : delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE;
+
     if (!shift_in_progress_ &&
         throttle >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
-        delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE)
+        load_speed_condition)
     {
         load_downshift_stable_updates_ += elapsed;
     }
@@ -361,7 +372,8 @@ void Shifter::on_speed_sample(
             learner.observation_target_gear() == current_gear)
         {
             learner.finish_observation(
-                new_speed, current_rpm, true, config.shift_logging, logger);
+                new_speed, current_rpm, true, config.shift_logging, logger,
+                engine_rpm_limit);
         }
 
         if (config.shift_logging && logger)
@@ -377,12 +389,20 @@ void Shifter::on_speed_sample(
         }
     }
 
+    // The telemetry gear readback arrives before on_gear_update in the frame
+    // loop. Capture the real acknowledgement delay here before learning samples
+    // can finish the observation.
+    if (config.adaptive_learning_enabled && shift_in_progress_ &&
+        shift_purpose_ == ShiftPurpose::cruise_economy &&
+        current_gear == requested_gear_)
+        learner.mark_shift_acknowledged(shift_wait_updates_);
+
     // Advance adaptive learning exactly once for each telemetry sample.
     if (config.adaptive_learning_enabled)
     {
         learner.on_speed_update(
             new_speed, current_rpm, current_gear, config.shift_logging, logger,
-            elapsed);
+            elapsed, engine_rpm_limit);
     }
 
     if (cruise_blocked_upshift_gear_ > 0 &&
@@ -455,6 +475,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (g < 1 || g > effective_max_gear || shift_in_progress_) return;
     if (minimum_gear_locked && minimum_gear >= 1 && minimum_gear <= effective_max_gear && g < minimum_gear && !is_coasting) { if (input.request_command(InputDevice::Command::gear_up)) { shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::automatic; shift_wait_updates_ = 0; } return; }
     if (clutch > 0.10f) return;
+    if (!coasting.is_post_neutral_recovery())
+    {
+        post_neutral_hold_logged_ = false;
+        post_neutral_hold_log_updates_ = 0.0f;
+    }
+
     if (coasting.is_post_neutral_recovery())
     {
         if (post_shift_drive_grace_updates_ > 0)
@@ -466,6 +492,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 g, effective_max_gear, s, cruise_target, context);
             if (target > g)
             {
+                post_neutral_hold_logged_ = false;
+                post_neutral_hold_log_updates_ = 0.0f;
                 const unsigned steps = static_cast<unsigned>(target - g);
                 if (!input.request_priority_gear_step(InputDevice::Command::gear_up))
                     return;
@@ -492,9 +520,19 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                     logger(message);
                 }
             }
-            else if (config.shift_logging && logger)
+            else if (config.shift_logging && logger &&
+                     (!post_neutral_hold_logged_ ||
+                      post_neutral_hold_log_updates_ <= 0.0f))
             {
-                logger("EcoDrive: cruise recovery held; no gear is RPM-safe at both current and target speed.");
+                char message[280];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: cruise recovery held | current gear %d | speed %.2f m/s | saved target %.2f m/s | candidates %d-%d checked | none are RPM-safe at both speeds (RPM limit %.0f)",
+                    g, s, cruise_target, g + 1, effective_max_gear,
+                    context.rpm_limit);
+                logger(message);
+                post_neutral_hold_logged_ = true;
+                post_neutral_hold_log_updates_ = 120.0f;
             }
 
             // Do not fall through to ordinary cruise-economy logic when the
@@ -544,7 +582,19 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const float effective_hillclimb_rpm = config.hillclimb_rpm_threshold + grade_rpm_bias + cargo_rpm_bias;
     const float effective_load_downshift_rpm = config.load_downshift_rpm + grade_rpm_bias * 0.5f + cargo_rpm_bias;
     const bool hillclimb_downshift = config.hillclimb_downshift_enabled && g > 2 && t >= effective_hillclimb_throttle && r <= effective_hillclimb_rpm && hillclimb_downshift_stable_updates_ >= HILLCLIMB_STABLE_UPDATES_REQUIRED && hillclimb_reference_speed_ > 0.0f && hillclimb_reference_speed_ - s >= HILLCLIMB_MIN_SPEED_LOSS;
-    const bool low_rpm_load_downshift = g > 2 && t >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD && r <= effective_load_downshift_rpm && load_downshift_stable_updates_ >= LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED && speed_delta <= 0.0f;
+    // Cruise-control throttle is torque demand, not proof that the current
+    // ratio is unable to hold speed. Under cruise, only allow a load downshift
+    // after a sustained, measurable speed loss; flat-speed torque corrections
+    // must not fight the cruise-economy upshift strategy.
+    const bool cruise_speed_loss_is_material =
+        !cruise || speed_delta <= -CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS;
+    const bool low_rpm_load_downshift =
+        g > 2 &&
+        t >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
+        r <= effective_load_downshift_rpm &&
+        load_downshift_stable_updates_ >= LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED &&
+        speed_delta <= 0.0f &&
+        cruise_speed_loss_is_material;
 
     const bool engine_brake_active =
         context.retarder_level > 0 || context.motor_brake_active;
@@ -754,7 +804,31 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         r >= adaptive_floor &&
         cruise_economy_cooldown_updates_ == 0 &&
         !failed_gear_blocked;
-    if (economy_allowed && input.request_command(InputDevice::Command::gear_up)) { last_automatic_shift_time_ = now; shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::cruise_economy; shift_wait_updates_ = 0; cruise_shift_start_speed_ = s; cruise_shift_from_gear_ = g; if (config.adaptive_learning_enabled && !learner.is_observation_pending()) learner.start_observation(g, g + 1, s, t, speed_delta); return; }
+    if (economy_allowed && input.request_command(InputDevice::Command::gear_up))
+    {
+        last_automatic_shift_time_ = now;
+        shift_in_progress_ = true;
+        requested_gear_ = g + 1;
+        shift_purpose_ = ShiftPurpose::cruise_economy;
+        shift_wait_updates_ = 0;
+        cruise_shift_start_speed_ = s;
+        cruise_shift_from_gear_ = g;
+        if (config.adaptive_learning_enabled && !learner.is_observation_pending())
+        {
+            AdaptiveLearner::ShiftContext learning_context;
+            learning_context.rpm_before = r;
+            learning_context.grade_percent = context.grade_percent;
+            learning_context.cruise_target_mps = cruise_target;
+            learning_context.brake = manual_brake_active ? 1.0f : 0.0f;
+            learning_context.clutch = clutch;
+            learning_context.retarder_level = context.retarder_level;
+            learning_context.motor_brake_active = context.motor_brake_active;
+            learner.start_observation(
+                g, g + 1, s, t, speed_delta, context.cargo_mass_kg,
+                learning_context);
+        }
+        return;
+    }
 }
 
 void Shifter::on_gear_update(
@@ -898,6 +972,8 @@ void Shifter::on_gear_update(
 
         post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
         tracker.on_shift_confirmed(purpose, shift_origin, g);
+        if (purpose == ShiftPurpose::cruise_economy)
+            learner.mark_shift_acknowledged(shift_wait_updates_);
 
         if (purpose == ShiftPurpose::cruise_economy)
             cruise_economy_cooldown_updates_ = CRUISE_ECONOMY_COOLDOWN_UPDATES;
@@ -936,14 +1012,16 @@ void Shifter::on_gear_update(
             }
 
             input.cancel_gear_command();
+            if (shift_purpose_ == ShiftPurpose::cruise_economy)
+                learner.record_shift_acknowledgement_failure();
             learner.cancel_observation();
             if (shift_purpose_ == ShiftPurpose::coast_downshift)
                 coasting.stop_gear_coasting();
             else if (shift_purpose_ == ShiftPurpose::neutralize)
                 coasting.on_neutralize_failed(input);
             else if (shift_purpose_ == ShiftPurpose::restore)
-                coasting.on_manual_override(
-                    input, g, effective_max_gear, config, logger);
+                coasting.on_restore_step_timeout(
+                    input, g, requested_gear_, config, logger);
             else if (coasting.is_post_neutral_recovery())
             {
                 coasting.set_post_neutral_recovery(false);
@@ -964,7 +1042,21 @@ void Shifter::on_gear_update(
     }
     else if (g >= 1 && g <= effective_max_gear && g != previous_gear)
     {
-        if (coasting.is_in_gear_coasting())
+        if (coasting.is_restore_in_progress())
+        {
+            // A gear readback for the exact step which timed out is a delayed
+            // acknowledgement, not a manual override. Any other external gear
+            // selection is an explicit driver takeover of the protected state.
+            if (!coasting.accept_late_restore_step_acknowledgement(
+                    g, effective_max_gear, config, logger))
+            {
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: manual gear change takes control of failed neutral recovery.");
+                coasting.on_manual_override(
+                    input, g, effective_max_gear, config, logger);
+            }
+        }
+        else if (coasting.is_in_gear_coasting())
         {
             // A gear change outside an active plugin shift is an external
             // intervention. Do not fight the driver's gear choice by
@@ -1004,6 +1096,8 @@ void Shifter::reset()
     cruise_block_updates_ = 0;
     cruise_shift_start_speed_ = 0.0f;
     cruise_shift_from_gear_ = 0;
+    post_neutral_hold_log_updates_ = 0.0f;
+    post_neutral_hold_logged_ = false;
 
     post_shift_drive_grace_updates_ = 0;
 }

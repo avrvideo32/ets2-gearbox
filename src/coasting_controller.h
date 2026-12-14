@@ -2,6 +2,7 @@
 #include "shift_types.h"
 #include "config.h"
 #include "input_device.h"
+#include <cstdint>
 #include <functional>
 
 namespace ecodrive
@@ -89,6 +90,11 @@ public:
     void on_neutralize_failed(InputDevice& input);
     static constexpr float CRUISE_SAILING_RESTORE_MARGIN_MPS = 1.0f;
     static constexpr float CRUISE_SAILING_MAX_OVERSPEED_MPS = 2.5f;
+    static constexpr float CRUISE_SAILING_ENTRY_HYSTERESIS_MPS = 0.5f;
+    static constexpr float CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS =
+        CRUISE_SAILING_RESTORE_MARGIN_MPS + CRUISE_SAILING_ENTRY_HYSTERESIS_MPS;
+    static constexpr float CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS =
+        CRUISE_SAILING_MAX_OVERSPEED_MPS - CRUISE_SAILING_ENTRY_HYSTERESIS_MPS;
 
     // FIX: added optional force_restore for safety restoration from neutral.
     bool should_restore_from_neutral(
@@ -112,7 +118,12 @@ public:
         const std::function<void(const char*)>& logger,
         const PowertrainContext& context = {},
         bool force_restore = false,
-        bool resume_cruise_on_forced_restore = false);
+        bool resume_cruise_on_forced_restore = false,
+        const char* restore_reason = nullptr);
+
+    // Feed the latest accepted simulation clutch sample. Restore gear pulses
+    // require a new sample after the clutch hold was requested / prior pulse.
+    void observe_effective_clutch(float effective_clutch, std::uint64_t sample_sequence);
 
     void update_restore_logic(
         InputDevice& input,
@@ -126,6 +137,29 @@ public:
         ShiftPurpose& shift_purpose,
         float& shift_wait_updates,
         float elapsed_updates = 1.0f);
+
+    // A restore shift timeout is not a driver override. Keep the saved
+    // cruise/recovery state and clutch hold, then retry only after a bounded
+    // delay and a fresh effective-clutch readback.
+    void on_restore_step_timeout(
+        InputDevice& input,
+        int actual_gear,
+        int requested_gear,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
+    // A gear readback arriving after the command timed out may still be its
+    // delayed acknowledgement. Accept only the exact pending restore gear.
+    bool accept_late_restore_step_acknowledgement(
+        int confirmed_gear,
+        int effective_max_gear,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
+    bool is_restore_retry_exhausted() const
+    {
+        return restore_retry_exhausted_;
+    }
 
     void on_shift_confirmed(
         InputDevice& input,
@@ -203,6 +237,16 @@ private:
     bool resume_cruise_after_restore_ = false;
     bool restore_in_progress_ = false;
     bool post_neutral_recovery_ = false;
+    bool restore_clutch_wait_logged_ = false;
+    bool restore_retry_exhausted_ = false;
+
+    unsigned restore_failure_count_ = 0;
+    int restore_pending_gear_ = 0;
+    float restore_retry_delay_updates_ = 0.0f;
+
+    float effective_clutch_readback_ = 0.0f;
+    std::uint64_t clutch_sample_sequence_ = 0;
+    std::uint64_t restore_last_clutch_sample_sequence_ = 0;
 
     int remembered_gear_ = 0;
     int coast_target_gear_ = 0;

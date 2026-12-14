@@ -5,6 +5,7 @@
 #include "trip_tracker.h"
 #include "adaptive_learner.h"
 #include "learning_storage.h"
+#include "truck_knowledge.h"
 #include "coasting_controller.h"
 #include "shifter.h"
 #include <chrono>
@@ -44,6 +45,28 @@ public:
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         return powertrain_context_.grade_percent;
+    }
+
+    float active_cargo_mass_kg() const
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return powertrain_context_.cargo_mass_kg;
+    }
+
+    bool has_active_job() const
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return powertrain_context_.has_job;
+    }
+
+    bool truck_configuration_incomplete() const noexcept
+    {
+        return truck_configuration_incomplete_.load(std::memory_order_acquire);
+    }
+
+    bool retarder_channel_available() const noexcept
+    {
+        return retarder_channel_available_.load(std::memory_order_acquire);
     }
 
 private:
@@ -87,6 +110,9 @@ private:
     void load_learning_for_truck(const std::string& truck_id);
     void save_learning_for_current_truck();
     void retry_pending_learning_saves(bool force = false);
+    void load_truck_knowledge_catalog();
+    void save_truck_knowledge_catalog();
+    void flush_active_truck_card();
 
     InputDevice& input_device_;
     std::string config_path_;
@@ -112,10 +138,18 @@ private:
     unsigned file_log_flush_counter_ = 0;
 
     std::atomic<bool> initialized_{false};
+    // An explicit partial SCS callback pauses control until truck metadata is usable.
+    std::atomic<bool> truck_configuration_incomplete_{false};
+    std::atomic<bool> retarder_channel_available_{false};
 
     mutable std::mutex state_mutex_;
 
     int detected_forward_gears_ = 0;
+
+    // Job metadata is independent of truck metadata callbacks. SCS may refresh
+    // truck configuration after the job callback during startup or truck swap.
+    float active_job_cargo_mass_kg_ = 0.0f;
+    bool active_job_valid_ = false;
 
     std::string truck_brand_;
     std::string truck_name_;
@@ -123,6 +157,15 @@ private:
     std::string learning_truck_id_;
     std::string learning_file_path_;
     PendingLearningSaves pending_learning_saves_;
+    TruckKnowledgeCatalog truck_knowledge_catalog_;
+    std::string truck_knowledge_file_path_;
+    std::size_t active_truck_card_index_ = TruckKnowledgeCatalog::invalid_index();
+    bool truck_knowledge_loaded_ = false;
+    std::uint64_t last_catalog_observation_count_ = 0;
+    std::uint64_t pending_catalog_observations_ = 0;
+    double catalog_driving_seconds_remainder_ = 0.0;
+    float last_catalog_wheel_radius_ = 0.0f;
+    std::chrono::steady_clock::time_point last_catalog_save_time_{};
 
     std::atomic<float> rpm_{0.0f};
     std::atomic<float> speed_{0.0f};
@@ -130,6 +173,7 @@ private:
     std::atomic<float> input_throttle_{0.0f};
     std::atomic<float> input_brake_{0.0f};
     std::atomic<float> clutch_{0.0f};
+    std::atomic<std::uint64_t> clutch_sample_sequence_{0};
     std::atomic<int> gear_{0};
     std::atomic<float> cruise_control_{0.0f};
     std::atomic<float> fuel_{0.0f};

@@ -1,5 +1,6 @@
 #include "adaptive_learner.h"
 #include "learning_storage.h"
+#include "truck_knowledge.h"
 #include "coasting_controller.h"
 #include "config.h"
 #include "input_device.h"
@@ -155,6 +156,32 @@ scs_result_t poll_input(
     scs_u32_t flags = 0)
 {
     return input.handle_event(&event, flags);
+}
+
+void complete_restore_with_fresh_clutch_readback(
+    CoastingController& coasting,
+    InputDevice& input,
+    int confirmed_gear,
+    int effective_max_gear,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    // Model the effective-clutch channel confirming the hold after the gear
+    // acknowledgement. The sequence must advance after each state transition.
+    coasting.observe_effective_clutch(1.0f, 100);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, confirmed_gear,
+        effective_max_gear, config, logger);
+    coasting.observe_effective_clutch(1.0f, 101);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose shift_purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, confirmed_gear, false, effective_max_gear, config, logger,
+        shift_in_progress, requested_gear, shift_purpose, shift_wait_updates,
+        static_cast<float>(config.restore_wait_updates) + 1.0f);
 }
 
 class FailingReadBuffer final : public std::streambuf
@@ -529,6 +556,69 @@ struct TelemetryIntegrationFixture
 };
 }
 
+
+TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity_and_gear_count_arrive)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    scs_telemetry_configuration_t incomplete_configuration{};
+    incomplete_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+    incomplete_configuration.attributes = nullptr;
+    CHECK(fixture.host.emit_configuration(incomplete_configuration));
+    CHECK(fixture.telemetry.truck_configuration_incomplete());
+
+    // Fresh telemetry must not permit automatic commands until identity and
+    // a real forward-gear count arrive.
+    for (int i = 0; i < 8; ++i)
+    {
+        fixture.emit_required_samples(1500.0f, 20.0f, 1.0f, 1.0f, 0.0f, 5, 0.0f);
+        CHECK(fixture.host.emit_frame_end());
+    }
+    CHECK(fixture.telemetry.truck_configuration_incomplete());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    scs_named_value_t valid_attributes[4]{};
+    valid_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
+    valid_attributes[0].value.type = SCS_VALUE_TYPE_string;
+    valid_attributes[0].value.value_string.value = "Mercedes-Benz";
+    valid_attributes[1].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_name;
+    valid_attributes[1].value.type = SCS_VALUE_TYPE_string;
+    valid_attributes[1].value.value_string.value = "New Actros";
+    valid_attributes[2].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+    valid_attributes[2].value.type = SCS_VALUE_TYPE_u32;
+    valid_attributes[2].value.value_u32.value = 12;
+    valid_attributes[3].name = nullptr;
+    scs_telemetry_configuration_t valid_configuration{};
+    valid_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+    valid_configuration.attributes = valid_attributes;
+    CHECK(fixture.host.emit_configuration(valid_configuration));
+    CHECK(!fixture.telemetry.truck_configuration_incomplete());
+}
+
+TEST_CASE(retarder_channel_registration_availability_is_explicit)
+{
+    {
+        TelemetryIntegrationFixture fixture;
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+        CHECK(fixture.telemetry.retarder_channel_available());
+    }
+    {
+        TelemetryIntegrationFixture fixture("truck.brake.retarder");
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+        CHECK(!fixture.telemetry.retarder_channel_available());
+        CHECK(std::any_of(
+            fixture.host.log_messages.begin(),
+            fixture.host.log_messages.end(),
+            [](const std::string& message)
+            {
+                return message.find("retarder telemetry unavailable") != std::string::npos;
+            }));
+    }
+}
 
 TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitialization)
 {
@@ -1087,6 +1177,24 @@ TEST_CASE(telemetry_recovery_from_missing_samples_restarts_neutral_restore_once)
         1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
     CHECK(fixture.host.emit_frame_end());
 
+    // A fresh but still-released clutch sample must not authorize gear-up.
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 1.0f);
+    CHECK(fixture.host.emit_frame_end());
+
+    // A valid clutch readback does not bypass the ordinary restore settling
+    // delay. Give that timer a real elapsed frame before expecting gear-up.
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    fixture.emit_required_samples(
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 1.0f);
+    CHECK(fixture.host.emit_frame_end());
     CHECK_EQ(
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -1129,7 +1237,7 @@ TEST_CASE(telemetry_recovery_from_missing_samples_restarts_neutral_restore_once)
 
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     fixture.emit_required_samples(
-        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 0.0f);
+        1200.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0, 1.0f);
     CHECK(fixture.host.emit_frame_end());
     CHECK_EQ(
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
@@ -1180,6 +1288,18 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 3);
         CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
 
+        // Also exercise the opposite callback order: truck metadata may arrive
+        // before the job, and the later job callback must populate cargo.
+        scs_named_value_t initial_truck_attributes[2]{};
+        initial_truck_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+        initial_truck_attributes[0].value.type = SCS_VALUE_TYPE_u32;
+        initial_truck_attributes[0].value.value_u32.value = 12;
+        initial_truck_attributes[1].name = nullptr;
+        scs_telemetry_configuration_t initial_truck_configuration{};
+        initial_truck_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+        initial_truck_configuration.attributes = initial_truck_attributes;
+        CHECK(fixture.host.emit_configuration(initial_truck_configuration));
+
         scs_named_value_t cargo_attributes[2]{};
         cargo_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_mass;
         cargo_attributes[0].value.type = SCS_VALUE_TYPE_float;
@@ -1189,6 +1309,31 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         job_configuration.id = SCS_TELEMETRY_CONFIG_job;
         job_configuration.attributes = cargo_attributes;
         CHECK(fixture.host.emit_configuration(job_configuration));
+        CHECK(fixture.telemetry.has_active_job());
+        CHECK_EQ(fixture.telemetry.active_cargo_mass_kg(), 30000.0f);
+
+        // SCS can send a truck-configuration refresh after the active job
+        // callback. It must refresh powertrain metadata without erasing cargo.
+        scs_named_value_t truck_attributes[5]{};
+        truck_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
+        truck_attributes[0].value.type = SCS_VALUE_TYPE_string;
+        truck_attributes[0].value.value_string.value = "Mercedes-Benz";
+        truck_attributes[1].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_name;
+        truck_attributes[1].value.type = SCS_VALUE_TYPE_string;
+        truck_attributes[1].value.value_string.value = "New Actros";
+        truck_attributes[2].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_id;
+        truck_attributes[2].value.type = SCS_VALUE_TYPE_string;
+        truck_attributes[2].value.value_string.value = "test_actros";
+        truck_attributes[3].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+        truck_attributes[3].value.type = SCS_VALUE_TYPE_u32;
+        truck_attributes[3].value.value_u32.value = 12;
+        truck_attributes[4].name = nullptr;
+        scs_telemetry_configuration_t truck_configuration{};
+        truck_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+        truck_configuration.attributes = truck_attributes;
+        CHECK(fixture.host.emit_configuration(truck_configuration));
+        CHECK(fixture.telemetry.has_active_job());
+        CHECK_EQ(fixture.telemetry.active_cargo_mass_kg(), 30000.0f);
 
         // With adaptation disabled, the 30-tonne cargo does not override the
         // configured third-gear takeoff floor.
@@ -1213,7 +1358,7 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         emit_frame(0.0f, 1);
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 1);
         CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
-
+        
         // Driving locks the selected takeoff floor. A live config reload while
         // moving must not change it mid-drive.
         emit_frame(10.0f, 3);
@@ -1236,6 +1381,17 @@ TEST_CASE(telemetry_live_config_reload_refreshes_takeoff_floor_only_while_stoppe
         emit_frame(0.0f, 3);
         CHECK_EQ(fixture.telemetry.minimum_takeoff_gear(), 5);
         CHECK(!fixture.telemetry.minimum_takeoff_gear_locked());
+
+        // A subsequent empty job callback must clear the cached cargo rather
+        // than carrying a previous delivery into the next job.
+        scs_named_value_t empty_job_attributes[1]{};
+        empty_job_attributes[0].name = nullptr;
+        scs_telemetry_configuration_t empty_job_configuration{};
+        empty_job_configuration.id = SCS_TELEMETRY_CONFIG_job;
+        empty_job_configuration.attributes = empty_job_attributes;
+        CHECK(fixture.host.emit_configuration(empty_job_configuration));
+        CHECK(!fixture.telemetry.has_active_job());
+        CHECK_EQ(fixture.telemetry.active_cargo_mass_kg(), 0.0f);
     }
 
     std::filesystem::remove_all(directory);
@@ -1879,6 +2035,11 @@ TEST_CASE(adaptive_learning_storage_resolves_directory_from_module_path)
         learning_directory_from_module_path("/opt/ets2/plugins/ecodrive.dll"),
         std::string("/opt/ets2/plugins/"));
     CHECK(learning_directory_from_module_path("ecodrive.dll").empty());
+    CHECK_EQ(
+        truck_knowledge_path_from_module_path(
+            R"(C:\Games\ETS2\plugins\ecodrive.dll)"),
+        std::string(R"(C:\Games\ETS2\plugins\ecodrive-trucks.dat)"));
+    CHECK(truck_knowledge_path_from_module_path("ecodrive.dll").empty());
 }
 
 
@@ -2011,7 +2172,7 @@ TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
 TEST_CASE(adaptive_learner_persistence_round_trips_trained_buckets)
 {
     AdaptiveLearner original;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         original.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
         original.finish_observation(39.6f, 1300.0f, false, false, {});
@@ -2042,7 +2203,7 @@ TEST_CASE(adaptive_learner_persistence_rejects_unknown_file_versions)
 TEST_CASE(adaptive_learner_persistence_rejects_corrupt_rows_without_erasing_current_data)
 {
     AdaptiveLearner learner;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
         learner.finish_observation(39.6f, 1300.0f, false, false, {});
@@ -2053,12 +2214,12 @@ TEST_CASE(adaptive_learner_persistence_rejects_corrupt_rows_without_erasing_curr
 
     const char* corrupt_profiles[] =
     {
-        "ECODRIVE_LEARNING 1\\nnot-a-record\\n",
-        "ECODRIVE_LEARNING 1\\n999999 3 2 0.1 1200\\n",
-        "ECODRIVE_LEARNING 1\\n0 3 2 -1.0 1200\\n",
-        "ECODRIVE_LEARNING 1\\n0 3 2 0.1 1200 trailing\\n",
-        "ECODRIVE_LEARNING 1\\n0 3 2 0.1 1200\\n0 2 1 0.1 1200\\n",
-        "ECODRIVE_LEARNING 1\\n0 0 0 0.1 1200\\n"
+        "ECODRIVE_LEARNING 1\nnot-a-record\n",
+        "ECODRIVE_LEARNING 1\n999999 3 2 0.1 1200\n",
+        "ECODRIVE_LEARNING 1\n0 3 2 -1.0 1200\n",
+        "ECODRIVE_LEARNING 1\n0 3 2 0.1 1200 trailing\n",
+        "ECODRIVE_LEARNING 1\n0 3 2 0.1 1200\n0 2 1 0.1 1200\n",
+        "ECODRIVE_LEARNING 1\n0 0 0 0.1 1200\n"
     };
 
     for (const char* profile : corrupt_profiles)
@@ -2086,10 +2247,10 @@ TEST_CASE(adaptive_learner_observation_duration_scales_with_elapsed_time)
     CHECK(!learner.is_observation_pending());
 }
 
-TEST_CASE(adaptive_learner_raises_floor_after_three_failed_shift_observations)
+TEST_CASE(adaptive_learner_raises_floor_after_five_consistent_failed_shift_observations)
 {
     AdaptiveLearner learner;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
         learner.finish_observation(39.6f, 1300.0f, false, false, {});
@@ -2100,10 +2261,10 @@ TEST_CASE(adaptive_learner_raises_floor_after_three_failed_shift_observations)
     CHECK_NEAR(floor, 1200.0f, 0.001f);
 }
 
-TEST_CASE(adaptive_learner_does_not_penalize_three_successful_observations)
+TEST_CASE(adaptive_learner_does_not_penalize_five_successful_observations)
 {
     AdaptiveLearner learner;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
         learner.finish_observation(40.0f, 1300.0f, false, false, {});
@@ -2117,7 +2278,7 @@ TEST_CASE(adaptive_learner_does_not_penalize_three_successful_observations)
 TEST_CASE(adaptive_learner_keeps_load_and_speed_trend_buckets_separate)
 {
     AdaptiveLearner learner;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         learner.start_observation(5, 6, 40.0f, 0.2f, 0.0f);
         learner.finish_observation(39.5f, 1300.0f, false, false, {});
@@ -2167,6 +2328,53 @@ TEST_CASE(adaptive_learner_rejects_invalid_observation_data)
     learner.finish_observation(
         std::numeric_limits<float>::quiet_NaN(), 1200.0f, false, false, {});
     CHECK(!learner.is_observation_pending());
+}
+
+TEST_CASE(adaptive_learner_rejects_rpm_above_truck_limit)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(1, 2, 20.0f, 0.8f, 0.0f);
+
+    // A completed shift at an impossible RPM must be discarded, not trained
+    // as a very poor result that permanently raises the economy floor.
+    for (int i = 0; i < 240; ++i)
+        learner.on_speed_update(19.9f, 14174.0f, 2, false, {});
+
+    CHECK(!learner.is_observation_pending());
+    CHECK(!learner.has_data());
+
+    // A normal observation remains eligible.
+    learner.start_observation(1, 2, 20.0f, 0.8f, 0.0f);
+    for (int i = 0; i < 240; ++i)
+        learner.on_speed_update(19.9f, 1300.0f, 2, false, {});
+    CHECK(learner.has_data());
+}
+
+TEST_CASE(adaptive_learner_prunes_saved_buckets_above_current_truck_limit)
+{
+    AdaptiveLearner legacy_profile;
+    legacy_profile.start_observation(1, 2, 20.0f, 0.8f, 0.0f);
+    legacy_profile.finish_observation(
+        19.9f, 14174.0f, false, false, {}, 20000.0f);
+    CHECK(legacy_profile.has_data());
+
+    std::stringstream saved;
+    CHECK(legacy_profile.save_to_stream(saved));
+
+    AdaptiveLearner loaded;
+    CHECK(loaded.load_from_stream(saved));
+    CHECK(loaded.has_data());
+
+    CHECK_EQ(loaded.discard_observations_above_rpm(2300.0f), 1u);
+    CHECK(!loaded.has_data());
+
+    // Buckets within the configured engine limit are retained.
+    AdaptiveLearner normal_profile;
+    normal_profile.start_observation(1, 2, 20.0f, 0.8f, 0.0f);
+    normal_profile.finish_observation(
+        19.9f, 1800.0f, false, false, {});
+    CHECK_EQ(normal_profile.discard_observations_above_rpm(2300.0f), 0u);
+    CHECK(normal_profile.has_data());
 }
 
 // -----------------------------------------------------------------------------
@@ -2598,11 +2806,31 @@ TEST_CASE(cruise_sailing_requires_overrun_released_throttle_and_safe_conditions)
         true, config, context));
     coasting.on_throttle_sample(0.0f, 0.0f, 12, false, config, 1.0f);
 
+    // The accepted entry window is +1.5 to +2.0 m/s: 0.5 m/s
+    // hysteresis away from both the +1.0 recovery and +2.5 overspeed exits.
+    CHECK(coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.5f, 20.0f,
+        true, config, context));
     CHECK(coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.49f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.01f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 20.5f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.5f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 24.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
@@ -2641,6 +2869,39 @@ TEST_CASE(cruise_sailing_requires_overrun_released_throttle_and_safe_conditions)
     CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
         true, config, context));
+}
+
+TEST_CASE(cruise_sailing_start_rejects_speeds_outside_the_valid_hysteresis_window)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    scs_input_event_t event{};
+
+    // The public start method independently rejects both overlapping entry
+    // bands and overspeeds, so callers cannot bypass the eligibility guard.
+    CHECK(!coasting.start_cruise_sailing(
+        input, 12, 21.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    CHECK(!coasting.start_cruise_sailing(
+        input, 12, 22.01f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    CHECK(!coasting.start_cruise_sailing(
+        input, 12, 25.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 21.5f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK(event.value_bool.value != 0);
 }
 
 TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
@@ -2726,8 +2987,8 @@ TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_inp
     CHECK(context.calculate_engine_rpm(target, 22.0f) <= 1700.0f);
     CHECK(context.calculate_engine_rpm(target, 20.0f) <= 1700.0f);
 
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
 
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -2781,8 +3042,8 @@ TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
     CHECK(target >= 1);
     CHECK(target != 1);
 
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
 
@@ -2808,8 +3069,8 @@ TEST_CASE(cruise_sailing_does_not_resume_cruise_if_it_is_still_active)
         1, 16, config, quiet_log, context);
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
 
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
@@ -2864,8 +3125,8 @@ TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise
 
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
 
     // The restore is complete, but no cruise-resume command was queued.
     CHECK(input.request_command(InputDevice::Command::gear_up));
@@ -2897,8 +3158,8 @@ TEST_CASE(cruise_sailing_forced_safety_restore_resumes_cruise_only_when_authoriz
 
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
 
     // Cruise resume is queued only because the caller explicitly authorized it.
     CHECK(!input.request_command(InputDevice::Command::gear_up));
@@ -3159,6 +3420,130 @@ TEST_CASE(coasting_very_low_speed_recovery_allows_takeoff_without_ratios)
     CHECK(input.is_clutch_held());
 }
 
+
+TEST_CASE(coasting_restore_keeps_clutch_hold_if_restore_target_temporarily_exceeds_gear_count)
+{
+    Config config;
+    CoastingController coasting;
+    InputDevice input;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    coasting.observe_effective_clutch(1.0f, 1);
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+
+    // A temporary drop in available gear metadata must neither release the
+    // clutch nor discard the saved restore target.
+    coasting.update_restore_logic(
+        input, 0, true, 5, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.restore_target_gear(), 6);
+    CHECK(!shift_in_progress);
+
+    // Once the reported gear range is valid again, the still-fresh post-hold
+    // readback can authorize the first gear-up pulse.
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK(input.is_clutch_held());
+}
+
+TEST_CASE(coasting_restore_requires_fresh_disengaged_clutch_readback_before_every_pulse)
+{
+    Config config;
+    config.restore_wait_updates = 2;
+    CoastingController coasting;
+    InputDevice input;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    scs_input_event_t event{};
+
+    // The requested clutch hold itself must be delivered, but does not prove
+    // that the game has actually disengaged the clutch.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+
+    // Missing readback, an old sequence, and a released/partially engaged
+    // clutch must all prevent the gear-up command.
+    for (int i = 0; i < 10; ++i)
+        coasting.update_restore_logic(
+            input, 0, true, 6, config, quiet_log,
+            shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    coasting.observe_effective_clutch(0.5f, 1);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+
+    coasting.observe_effective_clutch(1.0f, 2);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+    CHECK(input.is_clutch_held());
+
+    // The first step has to reach the input callback before the test may
+    // simulate the game's gear acknowledgement.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // The previous sample cannot authorize another pulse after an
+    // acknowledgement. Only the next sample can.
+    shift_in_progress = false;
+    requested_gear = 0;
+    purpose = ShiftPurpose::none;
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::restore, 1, 6, config, quiet_log);
+    coasting.update_restore_logic(
+        input, 1, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    coasting.observe_effective_clutch(1.0f, 3);
+    coasting.update_restore_logic(
+        input, 1, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 2);
+    CHECK(input.is_clutch_held());
+}
+
 TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
 {
     Config config;
@@ -3171,6 +3556,8 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     const PowertrainContext context = standard_powertrain();
     coasting.set_remembered_cruise_speed(22.0f);
 
+    // A readback from before the hold request cannot authorize restoration.
+    coasting.observe_effective_clutch(1.0f, 1);
     coasting.start_restore_if_needed(
         input, 0, 18.14f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
@@ -3185,6 +3572,28 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     float shift_wait_updates = 0.0f;
     scs_input_event_t event{};
 
+    // Consume the requested clutch press. No gear command may follow until
+    // a sample newer than the pre-hold sample reports full disengagement.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+
+    std::uint64_t clutch_sequence = 1;
+    coasting.observe_effective_clutch(0.5f, ++clutch_sequence);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
+
     // Begin with one gear-up step from neutral to first.
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
@@ -3194,16 +3603,13 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK_EQ(requested_gear, 1);
     CHECK_EQ(purpose, ShiftPurpose::restore);
 
-    // Clutch engagement is emitted before the first gear-up input pulse.
+    // The clutch press was already delivered before waiting for readback.
+    // Once confirmed, exactly one gear-up press and release is emitted.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
-
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -3222,6 +3628,7 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     // Start the sequential restore delay after each acknowledged gear.
     for (int next_gear = 2; next_gear <= 6; ++next_gear)
     {
+        coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
         shift_in_progress = shifter.is_shift_in_progress();
         requested_gear = shifter.requested_gear();
         purpose = shifter.shift_purpose();
@@ -3273,6 +3680,19 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
         }
     }
 
+    // Final gear acknowledgement still does not release the clutch. Require
+    // a new simulation sample after that acknowledgement.
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
+    shift_in_progress = shifter.is_shift_in_progress();
+    requested_gear = shifter.requested_gear();
+    purpose = shifter.shift_purpose();
+    shift_wait_updates = shifter.shift_wait_updates();
+    coasting.update_restore_logic(
+        input, 6, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.restore_target_gear(), 0);
@@ -3290,7 +3710,7 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK_EQ(event.value_bool.value, 0);
 }
 
-TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
+TEST_CASE(shifter_restore_timeout_preserves_recovery_and_retries_only_after_fresh_clutch_readback)
 {
     Config config;
     Shifter shifter;
@@ -3299,6 +3719,7 @@ TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
     AdaptiveLearner learner;
     TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
 
     coasting.set_remembered_cruise_speed(22.0f);
     coasting.start_restore_if_needed(
@@ -3306,6 +3727,88 @@ TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
         1, 6, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.observe_effective_clutch(1.0f, 1);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+
+    // Consume the clutch press and first gear-up press/release, so a later
+    // "no pending command" assertion does not confuse a button release with
+    // a duplicate command.
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(1);
+    shifter.set_shift_purpose(ShiftPurpose::restore);
+    for (int i = 0; i < 120; ++i)
+    {
+        shifter.on_gear_update(
+            input, 0, 0, 6, config, coasting, learner, tracker, quiet_log);
+    }
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+    CHECK_EQ(coasting.restore_target_gear(), 6);
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK(!coasting.is_restore_retry_exhausted());
+    shift_in_progress = shifter.is_shift_in_progress();
+    requested_gear = shifter.requested_gear();
+    purpose = shifter.shift_purpose();
+    shift_wait_updates = shifter.shift_wait_updates();
+
+    // A timeout does not immediately retry from a cached clutch value.
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 300.0f);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    // Retry requires a sample received after the timeout and the one-second
+    // backoff. It resumes the same saved target without starting a new session.
+    coasting.observe_effective_clutch(1.0f, 2);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 60.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+}
+
+TEST_CASE(shifter_accepts_a_late_restore_acknowledgement_without_dropping_recovery)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    scs_input_event_t event{};
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, standard_powertrain());
+    coasting.observe_effective_clutch(1.0f, 1);
 
     bool shift_in_progress = false;
     int requested_gear = 0;
@@ -3321,15 +3824,133 @@ TEST_CASE(shifter_restore_timeout_releases_held_clutch_and_aborts_recovery)
     shifter.set_requested_gear(1);
     shifter.set_shift_purpose(ShiftPurpose::restore);
     for (int i = 0; i < 120; ++i)
-    {
         shifter.on_gear_update(
             input, 0, 0, 6, config, coasting, learner, tracker, quiet_log);
-    }
 
     CHECK(!shifter.is_shift_in_progress());
+    CHECK(coasting.is_restore_in_progress());
+    shift_in_progress = shifter.is_shift_in_progress();
+    requested_gear = shifter.requested_gear();
+    purpose = shifter.shift_purpose();
+    shift_wait_updates = shifter.shift_wait_updates();
+
+    // The exact timed-out target arriving late is accepted as its delayed
+    // acknowledgement, not mistaken for a driver override.
+    shifter.on_gear_update(
+        input, 1, 0, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+
+    // That late acknowledgement requires a newer clutch sample before step 2.
+    coasting.update_restore_logic(
+        input, 1, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 20.0f);
+    CHECK(!shift_in_progress);
+    coasting.observe_effective_clutch(1.0f, 2);
+    coasting.update_restore_logic(
+        input, 1, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 2);
+    CHECK(input.is_clutch_held());
+}
+
+TEST_CASE(shifter_restore_retries_are_bounded_and_manual_gear_change_takes_over)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    scs_input_event_t event{};
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, standard_powertrain());
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    std::uint64_t clutch_sequence = 1;
+    coasting.observe_effective_clutch(1.0f, clutch_sequence);
+
+    for (unsigned failure = 0; failure < 3; ++failure)
+    {
+        coasting.update_restore_logic(
+            input, 0, true, 6, config, quiet_log,
+            shift_in_progress, requested_gear, purpose, shift_wait_updates,
+            failure == 0 ? 2.0f : 60.0f);
+        CHECK(shift_in_progress);
+        CHECK_EQ(requested_gear, 1);
+        CHECK(input.is_clutch_held());
+
+        // Simulate the input pulse having reached SCS; its release is also
+        // consumed before timing out so no old pulse can leak into a retry.
+        if (failure == 0)
+        {
+            CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+            CHECK_EQ(event.input_index, 4u);
+            CHECK(event.value_bool.value != 0);
+        }
+        CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 0);
+
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(1);
+        shifter.set_shift_purpose(ShiftPurpose::restore);
+        for (int i = 0; i < 120; ++i)
+            shifter.on_gear_update(
+                input, 0, 0, 6, config, coasting, learner, tracker, quiet_log);
+
+        CHECK(!shifter.is_shift_in_progress());
+        CHECK(coasting.is_restore_in_progress());
+        CHECK(input.is_clutch_held());
+
+        if (failure < 2)
+        {
+            CHECK(!coasting.is_restore_retry_exhausted());
+            coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
+            shift_in_progress = false;
+            requested_gear = 0;
+            purpose = ShiftPurpose::none;
+        }
+    }
+
+    CHECK(coasting.is_restore_retry_exhausted());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+    shift_in_progress = shifter.is_shift_in_progress();
+    requested_gear = shifter.requested_gear();
+    purpose = shifter.shift_purpose();
+    shift_wait_updates = shifter.shift_wait_updates();
+
+    // Permanent failure never creates another automatic pulse, even after a
+    // new clutch sample and a long elapsed interval.
+    coasting.observe_effective_clutch(1.0f, ++clutch_sequence);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 300.0f);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+
+    // Selecting a different gear is the explicit manual takeover path.
+    shifter.on_gear_update(
+        input, 2, 0, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_restore_retry_exhausted());
     CHECK(!input.is_clutch_held());
-    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+    CHECK_EQ(coasting.remembered_gear(), 2);
 }
 
 TEST_CASE(coasting_recovery_respects_the_configured_engine_rpm_limit)
@@ -4132,6 +4753,116 @@ TEST_CASE(shifter_cruise_economy_rejection_block_is_independent_of_cancelled_lea
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(post_neutral_recovery_hold_diagnostics_are_rate_limited)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message) {
+        messages.emplace_back(message);
+    };
+
+    // No ratio metadata means no candidate can be proven safe at both speeds.
+    coasting.set_post_neutral_recovery(true);
+    for (int i = 0; i < 60; ++i)
+    {
+        shifter.on_rpm_tick();
+        shifter.update_automatic_shifter(
+            input, 3, 1500.0f, 12.0f, 0.0f, 0.0f, 0.0f,
+            true, 18.0f, false, 1, false, 6,
+            config, coasting, learner, logger, PowertrainContext{});
+    }
+
+    const auto count_hold_messages = [&messages]() {
+        return std::count_if(
+            messages.begin(), messages.end(),
+            [](const std::string& message) {
+                return message.find("cruise recovery held") != std::string::npos;
+            });
+    };
+    CHECK_EQ(count_hold_messages(), 1);
+
+    // After the configured 120-update interval, one concise reminder is
+    // emitted; the 60-frame burst no longer floods the log.
+    for (int i = 0; i < 70; ++i)
+    {
+        shifter.on_rpm_tick();
+        shifter.update_automatic_shifter(
+            input, 3, 1500.0f, 12.0f, 0.0f, 0.0f, 0.0f,
+            true, 18.0f, false, 1, false, 6,
+            config, coasting, learner, logger, PowertrainContext{});
+    }
+    CHECK_EQ(count_hold_messages(), 2);
+}
+
+TEST_CASE(cruise_torque_demand_alone_does_not_trigger_load_downshift)
+{
+    Config config;
+    config.load_downshift_rpm = 1100.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float speed = 15.0f;
+    constexpr float cruise_target = 15.0f;
+    constexpr float low_rpm = 1000.0f;
+
+    // Cruise is applying substantial effective throttle, but speed is stable.
+    // This was the logged 12->11->12 hunting trigger: torque demand alone
+    // must not be interpreted as a ratio that cannot maintain road speed.
+    for (int i = 0; i < 30; ++i)
+        shifter.on_speed_sample(
+            speed, 0.0f, 0.80f, cruise_target, 6, low_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 6, low_rpm, speed, 0.0f, 0.80f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(cruise_load_downshift_remains_available_after_sustained_speed_loss)
+{
+    Config config;
+    config.load_downshift_rpm = 1100.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float cruise_target = 15.0f;
+    constexpr float low_rpm = 1000.0f;
+
+    // Genuine sustained speed loss under cruise torque demand remains a
+    // protective reason to downshift; it is not disabled wholesale.
+    for (int i = 0; i < 12; ++i)
+        shifter.on_speed_sample(
+            15.0f - 0.06f * static_cast<float>(i + 1), -0.06f,
+            0.80f, cruise_target, 6, low_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 6, low_rpm, 14.28f, -0.06f, 0.80f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK(shifter.requested_gear() >= 1);
+    CHECK(shifter.requested_gear() < 6);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
+}
+
 TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
 {
     Config config;
@@ -4791,7 +5522,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
 
     // Enter cruise sailing in a realistic rolling gear, then confirm neutral.
     CHECK(coasting.start_cruise_sailing(
-        input, 6, 20.0f, 1300.0f, 22.0f, config, quiet_log));
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log));
     scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
@@ -4813,6 +5544,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     coasting.start_restore_if_needed(
         input, 0, 22.0f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
+    coasting.observe_effective_clutch(1.0f, 1);
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
 
@@ -4869,6 +5601,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     coasting.start_restore_if_needed(
         input, 0, 22.0f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
+    coasting.observe_effective_clutch(1.0f, 1);
     CHECK(coasting.is_restore_in_progress());
     const int new_target = coasting.restore_target_gear();
     CHECK(new_target >= 1);
@@ -4949,8 +5682,8 @@ TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
 
     const int target = coasting.restore_target_gear();
     CHECK(target > 1);
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::restore, target, 16, config, quiet_log);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, config, quiet_log);
     CHECK(coasting.is_post_neutral_recovery());
 
     // Telemetry's engine-stop path first cancels queued inputs (including
@@ -5713,4 +6446,513 @@ TEST_CASE(shifter_brake_downshift_setting_can_disable_brake_shifts)
 int main()
 {
     return test::run_all();
+}
+
+
+TEST_CASE(truck_knowledge_requires_matching_identity_and_transmission_geometry)
+{
+    TruckKnowledgeDescriptor base;
+    base.identity = "scs.truck.a";
+    base.brand = "Brand";
+    base.name = "Model";
+    base.forward_gears = 4;
+    base.differential_ratio = 3.2f;
+    base.rpm_limit = 2300.0f;
+    base.forward_ratios = {4.0f, 3.0f, 2.0f, 1.5f};
+
+    CHECK(TruckKnowledgeCatalog::valid_descriptor(base));
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, base),
+        TruckKnowledgeMatch::exact);
+
+    TruckKnowledgeDescriptor similar = base;
+    similar.forward_ratios[1] = 2.97f;
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, similar),
+        TruckKnowledgeMatch::similar);
+
+    TruckKnowledgeDescriptor unsafe = base;
+    unsafe.forward_ratios[1] = 2.80f;
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, unsafe),
+        TruckKnowledgeMatch::none);
+
+    unsafe = base;
+    unsafe.identity = "scs.truck.b";
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, unsafe),
+        TruckKnowledgeMatch::none);
+
+    unsafe = base;
+    unsafe.forward_gears = 5;
+    unsafe.forward_ratios.push_back(1.2f);
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(base, unsafe),
+        TruckKnowledgeMatch::none);
+}
+
+TEST_CASE(truck_knowledge_catalog_keeps_exact_cards_and_separates_similar_transmissions)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor base;
+    base.identity = "truck";
+    base.forward_gears = 3;
+    base.differential_ratio = 3.0f;
+    base.rpm_limit = 2200.0f;
+    base.forward_ratios = {3.0f, 2.0f, 1.0f};
+
+    const std::size_t first = catalog.upsert(base);
+    CHECK(first != TruckKnowledgeCatalog::invalid_index());
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.upsert(base), first);
+    CHECK_EQ(catalog.cards().size(), 1u);
+
+    TruckKnowledgeDescriptor similar = base;
+    similar.forward_ratios[1] = 1.96f;
+    CHECK_EQ(catalog.find(similar).match, TruckKnowledgeMatch::similar);
+    const std::size_t separate = catalog.upsert(similar);
+    CHECK(separate != first);
+    CHECK_EQ(catalog.cards().size(), 2u);
+}
+
+TEST_CASE(truck_knowledge_training_requires_both_valid_time_and_observations)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "truck";
+    descriptor.forward_gears = 2;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f, 1.0f};
+    const std::size_t card = catalog.upsert(descriptor);
+
+    CHECK(!catalog.training_complete(card));
+    CHECK(catalog.record_valid_driving(card, 180.0, 29));
+    CHECK(!catalog.training_complete(card));
+    CHECK(catalog.record_valid_driving(card, 1.0, 1));
+    CHECK(catalog.training_complete(card));
+    CHECK(!catalog.record_valid_driving(card, -1.0, 100));
+    CHECK(!catalog.record_valid_driving(card, 3601.0, 100));
+}
+
+TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "truck";
+    descriptor.forward_gears = 2;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f, 1.0f};
+    const std::size_t card = catalog.upsert(descriptor);
+
+    CHECK(catalog.record_wheel_radius(card, 0.50f, 10));
+    CHECK(catalog.record_wheel_radius(card, 0.60f, 10));
+    CHECK_NEAR(catalog.cards()[card].calibrated_wheel_radius, 0.55f, 0.0001f);
+    CHECK_EQ(catalog.cards()[card].wheel_radius_samples, 20u);
+
+    CHECK(catalog.begin_job(card, 12000.0f));
+    CHECK(catalog.record_job(card, 12000.0f, 0.20f, 4));
+    CHECK(catalog.record_job(card, 12000.0f, 0.10f, 4));
+    CHECK_EQ(TruckKnowledgeCatalog::load_band(12000.0f), 1u);
+    CHECK_EQ(catalog.cards()[card].load_history[1].jobs, 1u);
+    CHECK_EQ(catalog.cards()[card].load_history[1].observations, 8u);
+    CHECK_NEAR(catalog.cards()[card].load_history[1].average_speed_loss, 0.15f, 0.0001f);
+    CHECK(catalog.begin_job(card, 30000.0f)); // A job can finish with no learning samples.
+
+    TruckKnowledgeDescriptor second_descriptor = descriptor;
+    second_descriptor.forward_ratios[1] = 0.98f;
+    const std::size_t second_card = catalog.upsert(second_descriptor);
+    CHECK(second_card != card);
+    CHECK(catalog.begin_job(second_card, 48000.0f));
+    CHECK(catalog.record_job(second_card, 48000.0f, 0.30f, 2));
+
+    std::stringstream serialized;
+    CHECK(catalog.save_to_stream(serialized));
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(serialized));
+    CHECK_EQ(restored.cards().size(), 2u);
+    CHECK_NEAR(restored.cards()[0].calibrated_wheel_radius, 0.55f, 0.0001f);
+    CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
+    CHECK_EQ(restored.cards()[0].load_history[1].jobs, 1u);
+    CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
+    CHECK_EQ(restored.cards()[0].load_history[3].jobs, 1u);
+    CHECK_EQ(restored.cards()[0].load_history[3].observations, 0u);
+    CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
+    CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
+}
+
+TEST_CASE(truck_knowledge_rejects_corrupt_catalog_without_destroying_existing_cards)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "existing";
+    descriptor.forward_gears = 1;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f};
+    catalog.upsert(descriptor);
+
+    std::stringstream corrupt;
+    corrupt << "ECODRIVE_TRUCK_KNOWLEDGE 1\n"
+            << "CARD \"bad\" \"\" \"\" 2 3.0 2300 0 0 0 0 0 3.0\n";
+    CHECK(!catalog.load_from_stream(corrupt));
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.cards()[0].descriptor.identity, std::string("existing"));
+}
+
+
+TEST_CASE(adaptive_learner_reports_total_observations_without_losing_session_history)
+{
+    AdaptiveLearner learner;
+    CHECK_EQ(learner.total_observations(), 0u);
+    const auto logger = [](const char*) {};
+    learner.start_observation(2, 3, 20.0f, 0.2f, 0.0f);
+    learner.finish_observation(19.9f, 1400.0f, false, false, logger);
+    learner.start_observation(2, 3, 20.0f, 0.2f, 0.0f);
+    learner.finish_observation(19.8f, 1450.0f, false, false, logger);
+    CHECK_EQ(learner.total_observations(), 2u);
+    CHECK(learner.has_data());
+    learner.cancel_observation();
+    CHECK_EQ(learner.total_observations(), 2u);
+}
+
+
+TEST_CASE(adaptive_learning_warmup_collects_data_without_using_it_for_recommendations)
+{
+    AdaptiveLearner learner;
+    const auto logger = [](const char*) {};
+    for (int i = 0; i < 5; ++i)
+    {
+        learner.start_observation(2, 3, 20.0f, 0.2f, 0.0f);
+        learner.finish_observation(19.5f, 1400.0f, false, false, logger);
+    }
+
+    const float learned_floor =
+        learner.calculate_cruise_rpm_floor(2, 0.0f, 0.2f, 1000.0f);
+    CHECK(learned_floor > 1000.0f);
+
+    learner.set_recommendations_enabled(false);
+    CHECK_NEAR(
+        learner.calculate_cruise_rpm_floor(2, 0.0f, 0.2f, 1000.0f),
+        1000.0f, 0.001f);
+    CHECK_EQ(learner.total_observations(), 5u);
+
+    learner.set_recommendations_enabled(true);
+    CHECK_NEAR(
+        learner.calculate_cruise_rpm_floor(2, 0.0f, 0.2f, 1000.0f),
+        learned_floor, 0.001f);
+}
+
+
+TEST_CASE(truck_knowledge_preserves_incomplete_ratio_metadata_without_unsafe_reuse)
+{
+    TruckKnowledgeDescriptor unknown_diff;
+    unknown_diff.identity = "truck-without-diff";
+    unknown_diff.forward_gears = 3;
+    unknown_diff.differential_ratio = 0.0f;
+    unknown_diff.forward_ratios = {3.0f, 2.0f, 1.0f};
+    CHECK(TruckKnowledgeCatalog::valid_descriptor(unknown_diff));
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(unknown_diff, unknown_diff),
+        TruckKnowledgeMatch::exact);
+    TruckKnowledgeDescriptor no_geometry = unknown_diff;
+    no_geometry.forward_ratios.clear();
+    CHECK(!TruckKnowledgeCatalog::valid_descriptor(no_geometry));
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(no_geometry, no_geometry),
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeDescriptor incomplete;
+    incomplete.identity = "truck";
+    incomplete.forward_gears = 3;
+    incomplete.differential_ratio = 3.0f;
+    incomplete.forward_ratios = {3.0f, 0.0f, 1.0f};
+    CHECK(TruckKnowledgeCatalog::valid_descriptor(incomplete));
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(incomplete, incomplete),
+        TruckKnowledgeMatch::exact);
+
+    TruckKnowledgeDescriptor changed_diff = incomplete;
+    changed_diff.differential_ratio = 3.03f;
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(incomplete, changed_diff),
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeDescriptor different_missing_pattern = incomplete;
+    different_missing_pattern.forward_ratios = {3.0f, 2.0f};
+    CHECK_EQ(
+        TruckKnowledgeCatalog::compare(
+            incomplete, different_missing_pattern),
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeCatalog catalog;
+    const std::size_t index = catalog.upsert(incomplete);
+    CHECK(index != TruckKnowledgeCatalog::invalid_index());
+    std::stringstream serialized;
+    CHECK(catalog.save_to_stream(serialized));
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(serialized));
+    CHECK_EQ(restored.cards()[0].descriptor.forward_ratios.size(), 3u);
+    CHECK_NEAR(restored.cards()[0].descriptor.forward_ratios[1], 0.0f, 0.0f);
+}
+
+
+TEST_CASE(adaptive_observations_keep_the_job_cargo_mass_for_load_history)
+{
+    AdaptiveLearner learner;
+    const auto logger = [](const char*) {};
+    learner.start_observation(4, 5, 30.0f, 0.3f, 0.0f, 28000.0f);
+    learner.finish_observation(29.7f, 1500.0f, false, false, logger);
+
+    const auto completed = learner.take_completed_observations();
+    CHECK_EQ(completed.size(), 1u);
+    CHECK_NEAR(completed[0].cargo_mass_kg, 28000.0f, 0.001f);
+    CHECK_NEAR(completed[0].speed_loss, 0.3f, 0.001f);
+    CHECK(learner.take_completed_observations().empty());
+}
+
+
+TEST_CASE(truck_recommendation_gate_preserves_warmup_across_restarts)
+{
+    CHECK(!should_enable_truck_recommendations(
+        TruckKnowledgeMatch::exact, true, false));
+    CHECK(!should_enable_truck_recommendations(
+        TruckKnowledgeMatch::exact, false, false));
+    CHECK(should_enable_truck_recommendations(
+        TruckKnowledgeMatch::exact, true, true));
+    CHECK(should_enable_truck_recommendations(
+        TruckKnowledgeMatch::none, true, false));
+    CHECK(!should_enable_truck_recommendations(
+        TruckKnowledgeMatch::similar, false, false));
+}
+
+
+TEST_CASE(truck_card_preserves_established_profile_warmup_exemption)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "legacy-exact";
+    descriptor.forward_gears = 2;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f, 1.0f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(!catalog.training_complete(card));
+
+    catalog.cards()[card].warmup_complete = true;
+    CHECK(catalog.training_complete(card));
+
+    std::stringstream serialized;
+    CHECK(catalog.save_to_stream(serialized));
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(serialized));
+    CHECK(restored.training_complete(0));
+    CHECK(restored.cards()[0].warmup_complete);
+}
+
+
+TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shift_response)
+{
+    AdaptiveLearner learner;
+    const auto logger = [](const char*) {};
+    AdaptiveLearner::ShiftContext context;
+    context.rpm_before = 1180.0f;
+    context.grade_percent = 3.5f;
+    context.cruise_target_mps = 25.0f;
+    context.retarder_level = 2;
+    context.motor_brake_active = true;
+
+    learner.start_observation(5, 6, 25.0f, 0.42f, -0.02f, 18000.0f, context);
+    learner.mark_shift_acknowledged(4.0f);
+    for (int i = 0; i < 120; ++i)
+    {
+        const float speed = 25.0f + static_cast<float>(i + 1) * 0.001f;
+        const float rpm = 1320.0f + static_cast<float>(i % 7) * 5.0f;
+        learner.on_speed_update(speed, rpm, 6, false, logger);
+    }
+
+    const auto& learned = learner.learning_for(5, 6, 0.42f, -0.02f);
+    CHECK_EQ(learned.attempts, 1u);
+    CHECK_NEAR(learned.average_rpm_before, 1180.0f, 0.001f);
+    CHECK_NEAR(learned.average_start_speed, 25.0f, 0.001f);
+    CHECK_NEAR(learned.average_throttle, 0.42f, 0.001f);
+    CHECK_NEAR(learned.average_cargo_mass_kg, 18000.0f, 0.001f);
+    CHECK_NEAR(learned.average_grade_percent, 3.5f, 0.001f);
+    CHECK_NEAR(learned.average_cruise_target_mps, 25.0f, 0.001f);
+    CHECK_NEAR(learned.average_retarder_level, 2.0f, 0.001f);
+    CHECK_NEAR(learned.average_motor_brake_active, 1.0f, 0.001f);
+    CHECK_NEAR(learned.average_motor_brake_active, 1.0f, 0.001f);
+    CHECK_NEAR(learned.average_shift_ack_updates, 4.0f, 0.001f);
+    CHECK_NEAR(learned.average_post_speed_delta, 0.001f, 0.0001f);
+    CHECK(learned.minimum_rpm_after >= 1320.0f);
+    CHECK(learned.peak_rpm_after >= 1350.0f);
+
+    std::stringstream saved;
+    CHECK(learner.save_to_stream(saved));
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(saved));
+    const auto& round_trip = restored.learning_for(5, 6, 0.42f, -0.02f);
+    CHECK_EQ(round_trip.attempts, 1u);
+    CHECK_NEAR(round_trip.average_grade_percent, 3.5f, 0.001f);
+    CHECK_NEAR(round_trip.average_cargo_mass_kg, 18000.0f, 0.001f);
+    CHECK_NEAR(round_trip.average_shift_ack_updates, 4.0f, 0.001f);
+    CHECK_NEAR(round_trip.peak_rpm_after, learned.peak_rpm_after, 0.001f);
+}
+
+TEST_CASE(adaptive_learning_loads_legacy_v1_profiles_with_empty_context)
+{
+    std::stringstream legacy;
+    legacy << "ECODRIVE_LEARNING 1\n";
+    legacy << "424 2 1 0.12 1450\n";
+    AdaptiveLearner learner;
+    CHECK(learner.load_from_stream(legacy));
+    CHECK(learner.has_data());
+    CHECK_EQ(learner.total_observations(), 2u);
+    CHECK_NEAR(learner.confidence_at(1, 2, 0.2f, 0.0f, 2000000000ull),
+               0.125f, 0.001f);
+}
+
+
+TEST_CASE(adaptive_learning_tracks_unacknowledged_cruise_shifts_separately)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(4, 5, 22.0f, 0.3f, 0.0f, 12000.0f);
+    learner.record_shift_acknowledgement_failure();
+    learner.cancel_observation();
+    const auto& value = learner.learning_for(4, 5, 0.3f, 0.0f);
+    CHECK_EQ(value.attempts, 0u);
+    CHECK_EQ(value.acknowledgement_failures, 1u);
+
+    std::stringstream saved;
+    CHECK(learner.save_to_stream(saved));
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(saved));
+    CHECK(restored.has_data());
+    CHECK_EQ(restored.learning_for(4, 5, 0.3f, 0.0f).acknowledgement_failures, 1u);
+}
+
+
+TEST_CASE(adaptive_learning_rejects_invalid_context_and_over_limit_intermediate_rpm)
+{
+    AdaptiveLearner learner;
+    AdaptiveLearner::ShiftContext invalid;
+    invalid.grade_percent = std::numeric_limits<float>::quiet_NaN();
+    learner.start_observation(2, 3, 20.0f, 0.3f, 0.0f, 5000.0f, invalid);
+    CHECK(!learner.is_observation_pending());
+
+    learner.start_observation(2, 3, 20.0f, 0.3f, 0.0f, 5000.0f);
+    learner.mark_shift_acknowledged(1.0f);
+    learner.on_speed_update(20.0f, 2400.0f, 3, false, {}, 1.0f, 2300.0f);
+    CHECK(!learner.is_observation_pending());
+    CHECK_EQ(learner.total_observations(), 0u);
+}
+
+
+TEST_CASE(adaptive_learning_confidence_requires_repeated_stable_evidence_and_decays)
+{
+    AdaptiveLearner stable;
+    for (int i = 0; i < 4; ++i)
+    {
+        stable.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        stable.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+    CHECK(stable.confidence_at(5, 6, 0.8f, -0.02f, 2000000000ull) < 0.5f);
+    CHECK_NEAR(
+        stable.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1100.0f, 0.001f);
+
+    stable.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+    stable.finish_observation(39.6f, 1300.0f, false, false, {});
+    const auto& stable_learning = stable.learning_for(5, 6, 0.8f, -0.02f);
+    CHECK(stable_learning.confidence >= 0.5f);
+    CHECK(stable_learning.sample_quality > 0.99f);
+    CHECK(stable_learning.last_updated_unix_seconds > 0);
+    CHECK_NEAR(
+        stable.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1200.0f, 0.001f);
+    CHECK_NEAR(
+        stable.confidence_at(
+            5, 6, 0.8f, -0.02f,
+            stable_learning.last_updated_unix_seconds +
+                90ull * 24ull * 60ull * 60ull),
+        stable_learning.confidence * 0.5f, 0.001f);
+
+    AdaptiveLearner noisy;
+    const float losses[] = {0.0f, 1.0f, 0.0f, 1.0f, 0.0f};
+    for (float loss : losses)
+    {
+        noisy.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        noisy.finish_observation(40.0f - loss, 1300.0f, false, false, {});
+    }
+    const auto& noisy_learning = noisy.learning_for(5, 6, 0.8f, -0.02f);
+    CHECK(noisy_learning.sample_quality < 0.5f);
+    CHECK(noisy_learning.confidence < 0.5f);
+    CHECK_NEAR(
+        noisy.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1100.0f, 0.001f);
+}
+
+TEST_CASE(adaptive_learning_v3_persists_confidence_variance_and_update_time)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 5; ++i)
+    {
+        learner.start_observation(3, 4, 30.0f, 0.5f, 0.0f);
+        learner.finish_observation(29.8f, 1400.0f + i * 10.0f, false, false, {});
+    }
+    const auto before = learner.learning_for(3, 4, 0.5f, 0.0f);
+    std::stringstream saved;
+    CHECK(learner.save_to_stream(saved));
+    CHECK(saved.str().find("ECODRIVE_LEARNING 3") == 0);
+
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(saved));
+    const auto& after = restored.learning_for(3, 4, 0.5f, 0.0f);
+    CHECK_NEAR(after.confidence, before.confidence, 0.0001f);
+    CHECK_NEAR(after.sample_quality, before.sample_quality, 0.0001f);
+    CHECK_NEAR(after.speed_loss_m2, before.speed_loss_m2, 0.0001f);
+    CHECK_NEAR(after.rpm_after_m2, before.rpm_after_m2, 0.0001f);
+    CHECK_EQ(after.last_updated_unix_seconds, before.last_updated_unix_seconds);
+}
+
+
+TEST_CASE(adaptive_learning_migrates_v2_context_profiles_to_v3_conservatively)
+{
+    std::stringstream v2;
+    v2 << "ECODRIVE_LEARNING 2\n";
+    v2 << "424 5 4 0.1 1400 1300 20 0.2 15000 0 2.5 25 0 0 0 0 3 0.01 1300 1500\n";
+    AdaptiveLearner learner;
+    CHECK(learner.load_from_stream(v2));
+    const auto& value = learner.learning_for(1, 2, 0.2f, 0.0f);
+    CHECK_EQ(value.attempts, 5u);
+    CHECK_NEAR(value.average_grade_percent, 2.5f, 0.001f);
+    CHECK_NEAR(value.average_cargo_mass_kg, 15000.0f, 0.001f);
+    CHECK_NEAR(value.sample_quality, 0.5f, 0.001f);
+    CHECK_NEAR(value.confidence, 0.3125f, 0.001f);
+
+    std::stringstream migrated;
+    CHECK(learner.save_to_stream(migrated));
+    CHECK(migrated.str().find("ECODRIVE_LEARNING 3") == 0);
+}
+
+TEST_CASE(adaptive_learning_failed_acknowledgements_reduce_confidence)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 5; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+    const float initial_confidence =
+        learner.learning_for(5, 6, 0.8f, -0.02f).confidence;
+    for (int i = 0; i < 2; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.record_shift_acknowledgement_failure();
+        learner.cancel_observation();
+    }
+    const auto& updated = learner.learning_for(5, 6, 0.8f, -0.02f);
+    CHECK(updated.acknowledgement_failures == 2u);
+    CHECK(updated.confidence < initial_confidence);
+    CHECK(updated.confidence < 0.5f);
+    CHECK_NEAR(
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        1100.0f, 0.001f);
 }
