@@ -31,9 +31,9 @@ A valid `logging_level` takes precedence over `telemetry_logging` and `shift_log
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
 | `multi_upshift_enabled` | `true` | Boolean | Enables multi-gear upshifts during strong acceleration. |
-| `multi_upshift_max_gear` | 5 | 1–32 | Highest gear that may be selected as the destination of a multi-gear upshift. Set to `1` to effectively disable multi-gear upshifts. |
+| `multi_upshift_max_gear` | 7 | 1–32 | Highest gear that may be selected as the destination of a multi-gear upshift. Set to `1` to effectively disable multi-gear upshifts. |
 
-Multi-upshifts require valid gearbox and differential ratios so EcoDrive can calculate the landing RPM. They are considered only at 75% throttle or higher while speed is increasing. The destination is limited by both the truck's detected forward-gear count and `multi_upshift_max_gear`. Without usable ratio data, EcoDrive falls back to one-gear-at-a-time shifting. Each input pulse is paced across a separate game frame; intermediate gear changes are tracked until the requested destination is reached.
+Multi-upshifts require valid gearbox and differential ratios so EcoDrive can calculate the landing RPM. They are considered only at 45% throttle or higher while speed is increasing. The destination is limited by both the truck's detected forward-gear count and `multi_upshift_max_gear`. Without usable ratio data, EcoDrive falls back to one-gear-at-a-time shifting. Each input pulse is paced across a separate game frame; intermediate gear changes are tracked until the requested destination is reached.
 
 ## Cruise sailing, in-gear coasting, and neutral recovery
 
