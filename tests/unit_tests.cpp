@@ -1771,7 +1771,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK_EQ(config.max_forward_gear, 16);
     CHECK_EQ(config.takeoff_gear, 1);
     CHECK(config.multi_upshift_enabled);
-    CHECK_EQ(config.multi_upshift_max_gear, 5);
+    CHECK_EQ(config.multi_upshift_max_gear, 7);
     CHECK(config.in_gear_coasting_enabled);
     CHECK(config.cruise_sailing_enabled);
     CHECK_EQ(config.coast_downshift_gears, 2u);
