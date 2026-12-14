@@ -955,6 +955,40 @@ void Shifter::on_gear_update(
               g < multi_shift_start_gear_ &&
               g > requested_gear_));
 
+        if (cancelled_purpose == ShiftPurpose::restore &&
+            coasting.accept_game_selected_restore_target(
+                input, g, effective_max_gear, current_speed,
+                context, config, logger))
+        {
+            // Some ETS2 transmission modes select the safe target gear
+            // directly when the restore pulse is sent from neutral. This is
+            // a successful restore selection, not a driver override.
+            shift_in_progress_ = false;
+            requested_gear_ = 0;
+            shift_purpose_ = ShiftPurpose::none;
+            shift_wait_updates_ = 0;
+            set_multi_shift_active(false, 0);
+            learner.cancel_observation();
+
+            // This was one game-selected engagement, not a sequence of
+            // individually acknowledged intermediate gears.
+            tracker.on_shift_confirmed(
+                ShiftPurpose::restore, g - 1, g);
+            post_shift_drive_grace_updates_ =
+                POST_SHIFT_DRIVE_GRACE_UPDATES;
+
+            if (config.shift_logging && logger)
+            {
+                char message[192];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: game-selected neutral restore gear %d accepted; protected recovery continues until fresh clutch confirmation.",
+                    g);
+                logger(message);
+            }
+            return;
+        }
+
         if (multi_shift_progress)
         {
             const bool shifting_up = requested_gear_ > multi_shift_start_gear_;
