@@ -168,6 +168,8 @@ private:
 
     float cruise_shift_start_speed_ = 0.0f;
     int cruise_shift_from_gear_ = 0;
+    float cruise_shift_start_target_speed_ = 0.0f;
+    float cruise_shift_start_throttle_ = 0.0f;
 
     // Block cruise-economy upshifts while road speed is persistently falling.
     // Clear only after a sustained stable/recovering speed trend.
