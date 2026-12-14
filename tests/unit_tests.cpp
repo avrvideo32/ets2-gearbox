@@ -597,6 +597,13 @@ TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity
     valid_configuration.attributes = valid_attributes;
     CHECK(fixture.host.emit_configuration(valid_configuration));
     CHECK(!fixture.telemetry.truck_configuration_incomplete());
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("valid ratios 0/12") != std::string::npos &&
+                   message.find("contiguous from gear 1: 0/12") != std::string::npos;
+        }));
 }
 
 TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_channels)
