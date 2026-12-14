@@ -3998,6 +3998,19 @@ TEST_CASE(shifter_restore_rejects_unsafe_manual_takeover_until_safe_gear_is_sele
     CHECK(input.is_clutch_held());
     CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
     scs_input_event_t event{};
+    // Retaining the clutch hold correctly queues the clutch press. It must not
+    // queue a gear-up pulse for the unsafe gear-2 readback.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
