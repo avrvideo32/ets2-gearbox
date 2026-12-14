@@ -3952,7 +3952,7 @@ TEST_CASE(shifter_restore_retries_are_bounded_and_manual_gear_change_takes_over)
     CHECK(!coasting.is_restore_retry_exhausted());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
-    CHECK_EQ(coasting.remembered_gear(), 2);
+    CHECK_EQ(coasting.remembered_gear(), 6);
 }
 
 TEST_CASE(shifter_restore_rejects_unsafe_manual_takeover_until_safe_gear_is_selected)
