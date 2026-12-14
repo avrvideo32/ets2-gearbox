@@ -54,6 +54,10 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - **In-game proof required:** reproduce the gear-2 takeover case and record effective clutch, selected gear, speed and RPM through clutch release. Do not treat a single RPM snapshot as proof of engine damage.
   - **Implemented on this PR:** a different gear readback during neutral recovery is accepted as a manual takeover only when the exact gear ratio is available and the predicted engine RPM is at least 150 RPM below the configured engine limit. Unsafe/unknown selections retain the recovery target and clutch hold, cancel any pending gear command, and wait for a later safe selection.
 
+## Shift-rule cleanup
+
+- [ ] **P1 — Keep minimum-gear enforcement behind the driver's clutch interlock.** The minimum-gear floor currently runs before the ordinary clutch guard, so it can issue a gear-up pulse while the driver is holding the clutch pedal. The enforcement condition now requires the clutch input to be released; add/retain a regression proving that the floor waits while the clutch is pressed and resumes after release. Automated CI must pass before marking complete.
+
 ## Priority 1 — confirmed logic defects / shift quality
 
 - [x] **P1 — Preserve active cargo data when truck configuration is refreshed.** The original log showed a valid 20,991 kg job mass being erased by a later truck-configuration callback, causing telemetry snapshots to report `Cargo 0.0t`.
