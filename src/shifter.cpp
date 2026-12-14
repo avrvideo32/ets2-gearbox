@@ -44,6 +44,7 @@ constexpr float LOAD_DOWNSHIFT_THROTTLE_THRESHOLD = 0.35f;
 constexpr float LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED = 12.0f;
 constexpr float LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE = 0.02f;
 constexpr float CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.05f;
+constexpr float LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS = 0.06f;
 constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_SPEED_LOSS_MPS = 0.18f;
 constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED = 6.0f;
 constexpr float CRUISE_FAILED_GEAR_BLOCK_UPDATES = 240.0f;
@@ -358,20 +359,28 @@ void Shifter::on_speed_sample(
     }
 
     // One sustained-load tracker handles both ordinary lugging and prolonged
-    // speed loss. Under cruise, small per-sample losses accumulate instead of
-    // requiring a single large speed drop.
-    const bool load_speed_not_recovering =
-        current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD
-            ? delta <= 0.0f
-            : delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE;
-
+    // speed loss. Small speed rebounds are tolerated; only a clear recovery
+    // resets the history, preventing noisy samples from hiding a losing climb.
     if (!shift_in_progress_ &&
-        throttle >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
-        load_speed_not_recovering)
+        throttle >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD)
     {
         if (load_downshift_stable_updates_ <= 0.0f)
             load_downshift_reference_speed_ = new_speed - delta;
-        load_downshift_stable_updates_ += elapsed;
+
+        if (delta < 0.0f ||
+            (current_cruise <= CRUISE_ACTIVE_SPEED_THRESHOLD &&
+             delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE))
+        {
+            load_downshift_stable_updates_ += elapsed;
+        }
+        else if (delta > LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS)
+        {
+            load_downshift_stable_updates_ = 0.0f;
+            load_downshift_reference_speed_ = new_speed;
+        }
+        // A small positive speed change neither advances nor clears the
+        // tracker. Under cruise, a steady speed by itself never accumulates
+        // enough history to request a downshift.
     }
     else
     {
