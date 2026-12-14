@@ -4937,6 +4937,57 @@ TEST_CASE(cruise_load_downshift_remains_available_after_sustained_speed_loss)
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
 }
 
+TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+
+    const float rpm = context.calculate_engine_rpm(5, 20.0f);
+    shifter.update_automatic_shifter(
+        input, 4, rpm, 20.0f, 0.0f, 0.20f, 0.0f,
+        true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(shifter.requested_gear(), 5);
+
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, logger,
+        1.0f);
+    CHECK(!shifter.is_shift_in_progress());
+
+    shifter.on_speed_sample(
+        19.80f, -0.20f, 0.20f, 20.0f, 5, rpm,
+        config, learner, logger, 1.0f, context.rpm_limit);
+
+    const auto diagnostic = std::find_if(
+        messages.begin(), messages.end(),
+        [](const std::string& value)
+        {
+            return value.find("cruise economy rejected gear 4 -> 5") != std::string::npos;
+        });
+    CHECK(diagnostic != messages.end());
+    if (diagnostic != messages.end())
+    {
+        CHECK(diagnostic->find("start 20.00") != std::string::npos);
+        CHECK(diagnostic->find("loss 0.20 m/s") != std::string::npos);
+        CHECK(diagnostic->find("throttle at shift 0.20") != std::string::npos);
+        CHECK(diagnostic->find("cruise target 20.00 -> 20.00 m/s") != std::string::npos);
+        CHECK(diagnostic->find("retry block 240") != std::string::npos);
+    }
+}
+
 TEST_CASE(shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_until_recovery)
 {
     Config config;
