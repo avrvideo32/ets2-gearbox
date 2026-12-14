@@ -169,6 +169,7 @@ void Telemetry::reset_runtime_state()
     retarder_channel_available_.store(false, std::memory_order_release);
     cruise_channel_available_.store(false, std::memory_order_release);
     motor_brake_channel_available_.store(false, std::memory_order_release);
+    fuel_channel_available_.store(false, std::memory_order_release);
     active_job_cargo_mass_kg_ = 0.0f;
     active_job_valid_ = false;
     truck_brand_.clear();
@@ -194,6 +195,7 @@ void Telemetry::reset_runtime_state()
     last_brake_update_ns_.store(0, std::memory_order_relaxed);
     last_gear_update_ns_.store(0, std::memory_order_relaxed);
     last_clutch_update_ns_.store(0, std::memory_order_relaxed);
+    last_fuel_update_ns_.store(0, std::memory_order_relaxed);
     telemetry_stale_warning_active_ = false;
     driver_throttle_warning_active_ = false;
     input_inactive_warning_active_ = false;
@@ -298,18 +300,23 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     const bool retarder_registered = channel_registered(CHANNEL_RETARDER_LEVEL);
     const bool cruise_registered = channel_registered(CHANNEL_CRUISE);
     const bool motor_brake_registered = channel_registered(CHANNEL_MOTOR_BRAKE);
+    const bool fuel_registered = channel_registered(CHANNEL_FUEL);
     retarder_channel_available_.store(
         retarder_registered, std::memory_order_release);
     cruise_channel_available_.store(
         cruise_registered, std::memory_order_release);
     motor_brake_channel_available_.store(
         motor_brake_registered, std::memory_order_release);
+    fuel_channel_available_.store(
+        fuel_registered, std::memory_order_release);
     if (!retarder_registered)
         log("EcoDrive: retarder telemetry unavailable; retarder-dependent downshifts are disabled and snapshots will show N/A.");
     if (!motor_brake_registered)
         log("EcoDrive: motor-brake telemetry unavailable; motor-brake-dependent downshifts are disabled and snapshots will show N/A.");
     if (!cruise_registered)
         log("EcoDrive: cruise-control set-speed telemetry unavailable; cruise shifting and sailing cannot be verified.");
+    if (!fuel_registered)
+        log("EcoDrive: fuel amount telemetry unavailable; trip fuel consumption will be omitted.");
 
     initialized_.store(true, std::memory_order_release);
     minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
@@ -447,7 +454,10 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
     {
         const float sample = value->value_float.value;
         if (std::isfinite(sample) && sample >= 0.0f && sample <= 10000.0f)
+        {
             fuel_.store(sample, std::memory_order_relaxed);
+            last_fuel_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
     }
     else if (std::strcmp(name, CHANNEL_WORLD_PLACEMENT) == 0 &&
              value->type == SCS_VALUE_TYPE_dplacement)
@@ -1363,6 +1373,8 @@ void Telemetry::on_frame_end()
         char cruise_target_text[40];
         char motor_brake_text[16];
         char retarder_text[16];
+        char fuel_amount_text[40];
+        char trip_fuel_text[40];
         if (driver_throttle_available)
             std::snprintf(
                 driver_throttle_text, sizeof(driver_throttle_text), "%.2f",
@@ -1388,13 +1400,29 @@ void Telemetry::on_frame_end()
             std::snprintf(retarder_text, sizeof(retarder_text), "%d", context.retarder_level);
         else
             std::snprintf(retarder_text, sizeof(retarder_text), "N/A");
+        if (fuel_channel_available_.load(std::memory_order_acquire) &&
+            fresh(last_fuel_update_ns_))
+        {
+            std::snprintf(
+                fuel_amount_text, sizeof(fuel_amount_text), "%.2f L",
+                fuel);
+            std::snprintf(
+                trip_fuel_text, sizeof(trip_fuel_text), "%.3f L",
+                trip_tracker_.metrics().fuel_consumed);
+        }
+        else
+        {
+            std::snprintf(fuel_amount_text, sizeof(fuel_amount_text), "N/A");
+            std::snprintf(trip_fuel_text, sizeof(trip_fuel_text), "N/A");
+        }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | Cargo %.1ft | Limit %.0f km/h",
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
             mode, rpm, speed_abs, speed_delta_, sim_throttle,
             driver_throttle_text, brake, clutch, current_gear,
             cruise_target_text, context.grade_percent, motor_brake_text,
-            retarder_text, context.cargo_mass_kg / 1000.0f,
+            retarder_text, fuel_amount_text, trip_fuel_text,
+            context.cargo_mass_kg / 1000.0f,
             context.speed_limit_mps * 3.6f);
         log(b);
     }
