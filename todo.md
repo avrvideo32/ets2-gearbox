@@ -54,6 +54,11 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - **In-game proof required:** reproduce the gear-2 takeover case and record effective clutch, selected gear, speed and RPM through clutch release. Do not treat a single RPM snapshot as proof of engine damage.
   - **Implemented on this PR:** a different gear readback during neutral recovery is accepted as a manual takeover only when the exact gear ratio is available and the predicted engine RPM is at least 150 RPM below the configured engine limit. Unsafe/unknown selections retain the recovery target and clutch hold, cancel any pending gear command, and wait for a later safe selection.
 
+## Shift-rule cleanup
+
+- [x] **P1 — Keep minimum-gear enforcement behind the driver's clutch interlock.** The minimum-gear floor now waits until the clutch input is released. Regression `minimum_gear_enforcement_waits_until_driver_releases_clutch` proves that no gear command is sent while the clutch is pressed and that enforcement resumes after release. PR #13 CI run #482 passed Windows Debug and Release builds and CTest.
+- [x] **P1 — Consolidate load and hill downshifts into one sustained-load tracker.** Replaced the parallel hill/load counters with one speed-trend history. Gradual cruise speed loss accumulates across samples, small speed rebounds do not erase the history, ordinary lugging retains its lower RPM threshold, and sustained higher-load losses can use the earlier response. The protective upshift holdoff remains active after the downshift. Regression `cruise_sustained_load_downshift_uses_cumulative_speed_loss` covers gradual loss with a small rebound and confirms that the load-downshift holdoff blocks an immediate cruise-economy upshift; existing tests continue to cover stable-speed cruise torque and normal cruise/load behavior. PR #13 CI run #485 passed Windows Debug and Release builds, Debug and Release CTest, and the Release DLL artifact step. In-game hill behavior still requires validation.
+
 ## Priority 1 — confirmed logic defects / shift quality
 
 - [x] **P1 — Preserve active cargo data when truck configuration is refreshed.** The original log showed a valid 20,991 kg job mass being erased by a later truck-configuration callback, causing telemetry snapshots to report `Cargo 0.0t`.
