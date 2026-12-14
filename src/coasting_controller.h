@@ -156,6 +156,18 @@ public:
         const Config& config,
         const std::function<void(const char*)>& logger);
 
+    // The game may select the speed-matched restore target itself when
+    // the sequential gear-up pulse leaves neutral. Accept only that exact
+    // prevalidated target and keep the clutch held until a newer readback.
+    bool accept_game_selected_restore_target(
+        InputDevice& input,
+        int confirmed_gear,
+        int effective_max_gear,
+        float current_speed,
+        const PowertrainContext& context,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
     bool is_restore_retry_exhausted() const
     {
         return restore_retry_exhausted_;

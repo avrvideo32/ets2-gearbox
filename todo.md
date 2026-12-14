@@ -1,14 +1,39 @@
 # EcoDrive TODO — latest log audit
 
 Audit date: 2026-12-14  
-Branch reviewed: `main` (PR #11 is merged)  
-Log reviewed: `ecodrive3.log` (1,328 lines; 283,152 characters; one runtime session)  
-Merged baseline: PR #11, merge commit `4a744fb412297d06db5926827d153bc1fb98e5b0`.  
+Branch reviewed: `main` (PR #11 and PR #14 are merged)  
+Log reviewed: `ecodrive4.log` (1,835 lines; 539,056 characters; one runtime session)  
+Main commit reviewed: `39f36f9cdcf405eac91de72c76c8043b335b8faa`; PR #14 merge commit `5ccbf6a035eba6b2c6e055d16401f0fb5134cdd2`.  
 Validation baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
 
 
+
+## Latest block review: `ecodrive4.log`
+
+The new run contains 1,835 lines and 1,297 telemetry snapshots. It uses the Mercedes-Benz New Actros with 12 forward gears and 20,991 kg cargo. PR #14 is now merged, so this run exercises the corrected cruise-rejection hysteresis, fuel accumulator, and clutch-input diagnostics.
+
+- **Startup — lines 1–16:** the incomplete-metadata gate clears when the real 12-gear New Actros configuration arrives. Cargo remains 21.0 t. The optional retarder channel remains unavailable and is reported as `N/A`.
+- **Loaded cruise and hills — approximately lines 395–470, 654–714 and 1341–1386:** load downshifts and cruise-economy upshifts still sometimes reverse each other. The failed upshift is now logged as `BAD`; the next audit should verify whether the rejection block survives long enough under a sustained climb and whether the load downshift rules keep the engine out of lugging range. Do not tune from this log alone; grade detection remains disabled by default.
+- **Fuel — entire session:** the new accumulator is working in the sense that it no longer reports zero. The final visible sample falls from 889.80 L to 782.46 L and reports 107.339 L accumulated. The report at line 1609 is a snapshot at 18.8 km / 90.36 L; later samples continue beyond that report. These values still look unusually high and must be compared with the in-game fuel display and the game's fuel-consumption setting before trusting L/100 km.
+- **Neutral sailing — first cycle, lines 1232–1281:** the truck enters neutral from gear 12 at 22.34 m/s. At the overspeed safety exit, EcoDrive calculates gear 12 as the safe target, requests clutch hold, receives effective clutch 1.00, and sends the sequential gear-up pulse for 0 -> 1. ETS2 then reports gear 12. That is exactly the calculated restore target, with predicted RPM 1,076 against a 2,150 safe ceiling. The current code incorrectly labels this as an unexpected/manual override and drops the protected restore state.
+- **Neutral sailing — second cycle, lines 1396–1430:** the same behavior repeats at the saved-speed recovery threshold. The calculated target is gear 12, effective clutch reaches 1.00, and the game reports gear 12 after the gear-up pulse. This is a second reproduction of the same target-acknowledgement issue.
+- **Clutch diagnostics:** `InputClutch 0.00` is the physical player's clutch pedal input; it is not the virtual `dclutch` event. The effective `Clutch 1.00` sample after `dclutch -> PRESS` confirms that the simulated clutch is disengaged. The previous suspicion that the clutch command was not reaching the game was incorrect.
+- **Restore reporting:** both recoveries are counted as zero restore shifts because the target readback is misclassified as manual takeover. The new fix accepts only the exact, ratio-verified, speed-safe restore target and still requires a newer effective-clutch sample before releasing the clutch or resuming cruise.
+- **Transmission-mode idea:** SCS exposes the semantic input mix `transemi`, which is the same action as the `Gearbox Switch Automatic/Sequential` binding (normally `\\`). However, the current telemetry channels do not report the active mode. Because this action is a toggle, automatic switching needs a known initial mode and careful interruption handling. Validate it manually with M21 before enabling a plugin-managed toggle.
+
+## New findings from `ecodrive4.log`
+
+- [x] **P0 — Accept an exact game-selected neutral restore target without treating it as manual takeover.** When the game reports the precomputed `restore_target_gear_` instead of the intermediate `requested_gear_`, accept it only if the ratio is available and predicted RPM is at least 150 RPM below the engine limit. Keep the clutch hold and restore state active, reset the clutch-sample baseline to the gear acknowledgement, and complete restoration only after a newer effective-clutch sample of at least 0.95. A different or unsafe gear readback must continue through the existing safe-manual-takeover validation.
+  - **Implemented in PR #16:** the game-selected target is recognized as a restore acknowledgement, not a manual override; the protected state and saved cruise speed remain intact until the fresh clutch confirmation.
+  - **Automated proof:** regression simulates a request for gear 1 followed by the game's selection of the exact safe target (e.g. gear 12), verifies that the prior clutch sample cannot release the hold, and confirms that a newer sample completes recovery and queues cruise resume afterward. PR #16 CI run [#496](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49311523999) passed Debug/Release builds and CTest and uploaded the Release DLL.
+  - [ ] **In-game proof still required:** merge the fix and repeat both the overspeed and saved-speed exits. Expect a game-selected-target log, then a fresh effective-clutch readback, clutch release, and cruise resume. No manual-override message should appear for the exact target.
+- [ ] **P1 — Validate a managed automatic/sequential mode toggle before implementing it by default.** The `transemi` semantic mix is available, but no current telemetry field exposes whether the game is in Automatic or Sequential mode. First perform M21 manually from a known Sequential state. Any automated implementation must track its own toggle state, restore Sequential after a valid gear selection, and avoid blind double-toggles after pause, input inactivity, cancellation, or plugin restart.
+- [ ] **P2 — Validate the fuel magnitude.** The accumulator now tracks per-frame consumption, but the total shown by `truck.fuel.amount` is still unusually high for the logged distance. Compare it with the truck dashboard over a measured route and check the in-game fuel-consumption setting. Do not use this value for strategy learning until it agrees with the game.
+- [ ] **P2 — Continue investigating loaded cruise gear hunting.** Review the new BAD observations and confirm the rejected-ratio block remains active while load downshifts occur. Tune only after checking a sustained climb at comparable load and speed.
+
+**Confirmed in this run:** truck metadata and cargo persistence; effective clutch hold reaches 1.00; ETS2 selects the exact safe target gear in both neutral recovery attempts; PR #14 fuel accumulation produces nonzero totals; optional retarder absence is handled correctly. **Still not confirmed:** end-to-end protected restoration after the target gear readback, automatic/sequential mode automation, trustworthy fuel-consumption magnitude, and stable loaded cruise behavior.
 
 ## Latest block review: `ecodrive3.log`
 

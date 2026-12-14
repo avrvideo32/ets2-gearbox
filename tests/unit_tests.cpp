@@ -3812,6 +3812,99 @@ TEST_CASE(coasting_restore_uses_clutch_and_acknowledged_single_gear_steps)
     CHECK_EQ(event.value_bool.value, 0);
 }
 
+TEST_CASE(shifter_accepts_game_selected_neutral_restore_target_and_waits_for_fresh_clutch_sample)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    // Model cruise sailing ending while the game is already rolling. The
+    // calculated restore target is deliberately above first gear.
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 21.5f, 0.0f, false, false, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+    const int target = coasting.restore_target_gear();
+    CHECK(target > 1);
+
+    // A fresh effective-clutch sample authorizes the initial sequential pulse.
+    coasting.observe_effective_clutch(1.0f, 1);
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, false, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates,
+        static_cast<float>(config.restore_wait_updates) + 1.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+
+    // Deliver the clutch hold and gear-up pulse as SCS would receive them.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // In the ecodrive4 run, ETS2 reported the already-calculated target gear
+    // (e.g. 12) rather than the intermediate gear 1 requested by the plugin.
+    // That is a successful game-selected target, not a manual override.
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(1);
+    shifter.set_shift_purpose(ShiftPurpose::restore);
+    shifter.on_gear_update(
+        input, target, 0, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 21.5f, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.restore_target_gear(), target);
+    CHECK_NEAR(coasting.remembered_cruise_speed(), 22.0f, 0.001f);
+    CHECK_EQ(tracker.metrics().restore_shifts, 1u);
+
+    // The sample which preceded the game-selected gear readback cannot
+    // release the clutch. A new effective-clutch sample is still required.
+    shift_in_progress = false;
+    requested_gear = 0;
+    purpose = ShiftPurpose::none;
+    coasting.update_restore_logic(
+        input, target, false, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 10.0f);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    coasting.observe_effective_clutch(1.0f, 2);
+    coasting.update_restore_logic(
+        input, target, false, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 10.0f);
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK(coasting.is_post_neutral_recovery());
+
+    // Saved cruise restoration is queued only after the final clutch
+    // confirmation; normal gear commands remain blocked behind that action.
+    CHECK(!input.request_command(InputDevice::Command::gear_up));
+}
+
 TEST_CASE(shifter_restore_timeout_preserves_recovery_and_retries_only_after_fresh_clutch_readback)
 {
     Config config;

@@ -841,6 +841,67 @@ bool CoastingController::accept_late_restore_step_acknowledgement(
     return true;
 }
 
+bool CoastingController::accept_game_selected_restore_target(
+    InputDevice& input,
+    int confirmed_gear,
+    int effective_max_gear,
+    float current_speed,
+    const PowertrainContext& context,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (!restore_in_progress_ ||
+        confirmed_gear != restore_target_gear_ ||
+        confirmed_gear < 1 ||
+        confirmed_gear > effective_max_gear ||
+        !std::isfinite(current_speed) ||
+        !context.has_ratio_for_gear(confirmed_gear))
+    {
+        return false;
+    }
+
+    const float speed = std::fabs(current_speed);
+    const float rpm_limit =
+        std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+            ? context.rpm_limit
+            : 2300.0f;
+    const float safe_rpm_limit = std::max(0.0f, rpm_limit - 150.0f);
+    const float landing_rpm =
+        context.calculate_engine_rpm(confirmed_gear, speed);
+    const bool safe_landing =
+        speed <= 0.05f ||
+        (std::isfinite(landing_rpm) &&
+         landing_rpm > 0.0f &&
+         landing_rpm <= safe_rpm_limit);
+    if (!safe_landing)
+        return false;
+
+    // The game has already selected our exact ratio- and speed-validated
+    // target. Stop any remaining sequential pulse, but do not finish restore:
+    // a fresh effective-clutch sample after this gear readback is still
+    // required before releasing the clutch or resuming cruise.
+    input.cancel_gear_command();
+    input.set_clutch_hold(true);
+    remembered_gear_ = confirmed_gear;
+    restore_pending_gear_ = 0;
+    restore_retry_delay_updates_ = 0.0f;
+    restore_retry_exhausted_ = false;
+    restore_wait_updates_ = 0.0f;
+    restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
+    restore_clutch_wait_logged_ = false;
+
+    if (config.shift_logging && logger)
+    {
+        char message[260];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: game-selected neutral restore target accepted -> gear %d | predicted RPM %.0f / %.0f; waiting for a fresh post-selection clutch readback.",
+            confirmed_gear, landing_rpm, safe_rpm_limit);
+        logger(message);
+    }
+    return true;
+}
+
 void CoastingController::on_shift_confirmed(
     InputDevice& input,
     ShiftPurpose purpose,
