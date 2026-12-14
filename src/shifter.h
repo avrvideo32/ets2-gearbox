@@ -30,7 +30,8 @@ public:
         AdaptiveLearner& learner,
         const std::function<void(const char*)>& logger,
         float elapsed_updates = 1.0f,
-        float engine_rpm_limit = 2300.0f);
+        float engine_rpm_limit = 2300.0f,
+        const PowertrainContext& context = {});
 
     void on_brake_sample(float brake, const Config& config, float elapsed_updates = 1.0f);
 
@@ -58,7 +59,8 @@ public:
         CoastingController& coasting,
         AdaptiveLearner& learner,
         const std::function<void(const char*)>& logger,
-        const PowertrainContext& context = {});
+        const PowertrainContext& context = {},
+        bool automatic_transmission = false);
 
     void on_gear_update(
         InputDevice& input,
