@@ -1067,7 +1067,7 @@ void Telemetry::on_frame_end()
         coasting_,
         adaptive_learner_,
         trip_tracker_,
-        logger, elapsed_updates);
+        logger, elapsed_updates, speed_abs, context);
     previous_gear_ = current_gear;
     coasting_.observe_cruise_state(cruise_active());
     if (cruise_active())
