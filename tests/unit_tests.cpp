@@ -5282,6 +5282,63 @@ TEST_CASE(shifter_multi_upshift_selects_safe_destination_and_sends_one_initial_p
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
+TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 7;
+
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.1f, 0.95f
+    };
+
+    // The latest driving log regularly shows about 50% throttle, not 75%.
+    // At 20 m/s the verified seventh-gear ratio gives a safe landing RPM.
+    shifter.update_automatic_shifter(
+        input, 4, 1900.0f, 20.0f, 0.10f, 0.50f, 0.0f,
+        false, 0.0f, true, 1, false, 7,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 7);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_multi_upshift_below_throttle_gate_falls_back_to_one_step)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 7;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios.resize(7, 0.0f);
+    context.forward_ratios[5] = 0.9f;
+    context.forward_ratios[6] = 0.8f;
+
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 20.0f, 0.10f, 0.44f, 0.0f,
+        false, 0.0f, true, 1, false, 7,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+}
+
 TEST_CASE(shifter_partial_ratios_allow_one_step_upshift_without_skipping_unknown_gears)
 {
     Config config;
