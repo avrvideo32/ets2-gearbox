@@ -143,6 +143,7 @@ private:
     std::atomic<bool> retarder_channel_available_{false};
     std::atomic<bool> cruise_channel_available_{false};
     std::atomic<bool> motor_brake_channel_available_{false};
+    std::atomic<bool> fuel_channel_available_{false};
 
     mutable std::mutex state_mutex_;
 
@@ -186,6 +187,7 @@ private:
     std::atomic<std::int64_t> last_input_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_brake_update_ns_{0};
     std::atomic<std::int64_t> last_clutch_update_ns_{0};
+    std::atomic<std::int64_t> last_fuel_update_ns_{0};
     std::atomic<std::int64_t> last_gear_update_ns_{0};
     bool telemetry_stale_warning_active_ = false;
     bool driver_throttle_warning_active_ = false;
