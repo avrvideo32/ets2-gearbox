@@ -144,6 +144,7 @@ private:
     std::atomic<bool> cruise_channel_available_{false};
     std::atomic<bool> motor_brake_channel_available_{false};
     std::atomic<bool> fuel_channel_available_{false};
+    std::atomic<bool> input_clutch_channel_available_{false};
 
     mutable std::mutex state_mutex_;
 
@@ -175,6 +176,7 @@ private:
     std::atomic<float> throttle_{0.0f};
     std::atomic<float> input_throttle_{0.0f};
     std::atomic<float> input_brake_{0.0f};
+    std::atomic<float> input_clutch_{0.0f};
     std::atomic<float> clutch_{0.0f};
     std::atomic<std::uint64_t> clutch_sample_sequence_{0};
     std::atomic<int> gear_{0};
@@ -186,6 +188,7 @@ private:
     std::atomic<std::int64_t> last_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_input_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_brake_update_ns_{0};
+    std::atomic<std::int64_t> last_input_clutch_update_ns_{0};
     std::atomic<std::int64_t> last_clutch_update_ns_{0};
     std::atomic<std::int64_t> last_fuel_update_ns_{0};
     std::atomic<std::int64_t> last_gear_update_ns_{0};

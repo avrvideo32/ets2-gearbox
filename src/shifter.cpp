@@ -920,20 +920,22 @@ void Shifter::on_gear_update(
     float current_speed,
     const PowertrainContext& context)
 {
-    // A rejection block remains useful while the truck downshifts below the
-    // rejected gear, because the next attempted upshift may be the same one.
-    // Once the truck is deliberately shifted into or beyond that gear, the
-    // old rejection no longer describes the current transmission state.
-    if (cruise_blocked_upshift_gear_ > 0 &&
-        g != previous_gear &&
-        g >= cruise_blocked_upshift_gear_)
+    // A failed cruise-economy ratio remains blocked while the plugin changes
+    // gears for other reasons. Clear it only when an external gear readback
+    // represents a driver takeover, not when one of our own shifts completes.
+    const auto clear_cruise_block_after_external_selection = [&]()
     {
-        cruise_blocked_upshift_gear_ = 0;
-        cruise_blocked_target_speed_ = 0.0f;
-        cruise_block_updates_ = 0.0f;
-        if (config.shift_logging && logger)
-            logger("EcoDrive: cruise economy block cleared after gear changed into/above the rejected gear.");
-    }
+        if (cruise_blocked_upshift_gear_ > 0 &&
+            g != previous_gear &&
+            g >= cruise_blocked_upshift_gear_)
+        {
+            cruise_blocked_upshift_gear_ = 0;
+            cruise_blocked_target_speed_ = 0.0f;
+            cruise_block_updates_ = 0.0f;
+            if (config.shift_logging && logger)
+                logger("EcoDrive: cruise economy block cleared after external gear selection into/above the rejected gear.");
+        }
+    };
 
     const bool plugin_shift = shift_in_progress_;
     const ShiftPurpose cancelled_purpose = shift_purpose_;
@@ -996,6 +998,10 @@ void Shifter::on_gear_update(
             }
             return;
         }
+
+        // This readback did not acknowledge the plugin's requested gear, so
+        // the branch below treats it as an external/manual takeover.
+        clear_cruise_block_after_external_selection();
 
         if (config.shift_logging && logger)
         {
@@ -1144,6 +1150,7 @@ void Shifter::on_gear_update(
     }
     else if (g >= 1 && g <= effective_max_gear && g != previous_gear)
     {
+        clear_cruise_block_after_external_selection();
         if (coasting.is_restore_in_progress())
         {
             // A gear readback for the exact step which timed out is a delayed

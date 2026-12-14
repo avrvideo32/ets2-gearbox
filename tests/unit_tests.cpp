@@ -621,6 +621,7 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
         CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
         CHECK(fixture.host.emit_float("truck.cruise_control", 18.0f));
         CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
+        CHECK(fixture.host.emit_float("truck.input.clutch", 0.75f));
 
         for (int i = 0; i < 60; ++i)
         {
@@ -642,10 +643,14 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
         {
             CHECK(snapshot->find("PedalThrottle 0.50") != std::string::npos);
             CHECK(snapshot->find("Clutch 0.00") != std::string::npos);
+            CHECK(snapshot->find("InputClutch 0.75") != std::string::npos);
             CHECK(snapshot->find("CruiseTarget 18.00 m/s") != std::string::npos);
             CHECK(snapshot->find("MotorBrake OFF") != std::string::npos);
             CHECK(snapshot->find("Retarder 0") != std::string::npos);
             CHECK(snapshot->find("FuelAmount 1000.00 L") != std::string::npos);
+            CHECK(snapshot->find("FuelSamples 60") != std::string::npos);
+            CHECK(snapshot->find("FuelDelta 0.0000 L") != std::string::npos);
+            CHECK(snapshot->find("FuelPending 0.0000 L") != std::string::npos);
             CHECK(snapshot->find("TripFuel 0.000 L") != std::string::npos);
         }
     }
@@ -727,12 +732,12 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_ok);
-    CHECK_EQ(host.channels.size(), 13u);
+    CHECK_EQ(host.channels.size(), 14u);
     CHECK_EQ(host.events.size(), 2u);
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_already_registered);
-    CHECK_EQ(host.channels.size(), 13u);
+    CHECK_EQ(host.channels.size(), 14u);
     CHECK_EQ(host.events.size(), 2u);
 
     const auto emit_required = [&host](
@@ -913,7 +918,7 @@ TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sd
 {
     TelemetryIntegrationFixture fixture;
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 13u);
+    CHECK_EQ(fixture.host.channels.size(), 14u);
     CHECK_EQ(fixture.host.events.size(), 2u);
 
     fixture.emit_required_samples(
@@ -1027,7 +1032,7 @@ TEST_CASE(telemetry_optional_driver_throttle_failure_keeps_automatic_shifting_av
 {
     TelemetryIntegrationFixture fixture("truck.input.throttle");
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 12u);
+    CHECK_EQ(fixture.host.channels.size(), 13u);
 
     // Effective throttle remains a fresh control input even though the
     // separate physical-pedal channel could not be registered.
@@ -1494,6 +1499,15 @@ TEST_CASE(telemetry_fuel_channel_requests_each_frame_updates)
     CHECK(fuel_subscription != fixture.host.channels.end());
     if (fuel_subscription != fixture.host.channels.end())
         CHECK((fuel_subscription->flags & SCS_TELEMETRY_CHANNEL_FLAG_each_frame) != 0);
+
+    const auto input_clutch_subscription = std::find_if(
+        fixture.host.channels.begin(), fixture.host.channels.end(),
+        [](const FakeSCSChannelSubscription& channel) {
+            return channel.name == "truck.input.clutch";
+        });
+    CHECK(input_clutch_subscription != fixture.host.channels.end());
+    if (input_clutch_subscription != fixture.host.channels.end())
+        CHECK((input_clutch_subscription->flags & SCS_TELEMETRY_CHANNEL_FLAG_each_frame) != 0);
 }
 
 TEST_CASE(telemetry_registration_optional_failures_are_reported_but_do_not_abort)
@@ -2501,21 +2515,55 @@ TEST_CASE(trip_tracker_counts_fuel_drops_between_change_only_or_sparse_samples)
     tracker.on_fuel_sample(100.0f);
     tracker.on_fuel_sample(99.997f);
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+    CHECK_NEAR(tracker.metrics().pending_fuel_drop, 0.003f, 0.0001f);
 
     tracker.on_fuel_sample(99.897f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.1f, 0.001f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.103f, 0.001f);
+    CHECK_NEAR(tracker.metrics().pending_fuel_drop, 0.0f, 0.0001f);
 
     // A drop greater than 0.20 L can be real consumption between updates.
     tracker.on_fuel_sample(99.50f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.497f, 0.001f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.5f, 0.001f);
 
-    // Refuelling moves the baseline forward but never subtracts prior use.
+    // Refuelling clears only the unconfirmed fraction and never subtracts
+    // previously counted consumption.
     tracker.on_fuel_sample(150.0f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.497f, 0.001f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.5f, 0.001f);
     tracker.on_fuel_sample(149.70f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.797f, 0.001f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.8f, 0.001f);
 }
 
+
+TEST_CASE(trip_tracker_accumulates_subthreshold_per_frame_fuel_drops)
+{
+    TripTracker tracker;
+    tracker.on_fuel_sample(100.0f);
+
+    // Each frame drops by less than the old 0.005 L noise threshold.
+    for (int sample = 1; sample <= 100; ++sample)
+        tracker.on_fuel_sample(100.0f - 0.003f * static_cast<float>(sample));
+
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.300f, 0.001f);
+    CHECK_EQ(tracker.metrics().fuel_sample_count, 101ull);
+    CHECK_NEAR(tracker.metrics().pending_fuel_drop, 0.0f, 0.001f);
+    CHECK_NEAR(
+        tracker.session_metrics().fuel_consumed,
+        tracker.metrics().fuel_consumed, 0.001f);
+
+    // Small upward fluctuations offset an unconfirmed remainder; a true
+    // refuel discards that remainder but preserves already counted use.
+    TripTracker jitter_tracker;
+    jitter_tracker.on_fuel_sample(100.0f);
+    jitter_tracker.on_fuel_sample(99.997f);
+    jitter_tracker.on_fuel_sample(99.998f);
+    CHECK_NEAR(jitter_tracker.metrics().pending_fuel_drop, 0.002f, 0.0001f);
+    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.0f, 0.0001f);
+    jitter_tracker.on_fuel_sample(150.0f);
+    CHECK_NEAR(jitter_tracker.metrics().pending_fuel_drop, 0.0f, 0.0001f);
+    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.0f, 0.0001f);
+    jitter_tracker.on_fuel_sample(149.994f);
+    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.006f, 0.001f);
+}
 
 TEST_CASE(trip_tracker_rebases_fuel_after_vehicle_change_without_clearing_session_totals)
 {
@@ -4852,6 +4900,58 @@ TEST_CASE(shifter_cruise_economy_rejection_block_survives_return_downshift_but_c
         0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+}
+
+TEST_CASE(shifter_cruise_economy_rejection_block_survives_plugin_ack_into_rejected_gear)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    CoastingController coasting;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+
+    simulate_failed_cruise_economy_upshift(
+        shifter, input, config, learner, context);
+    shifter.on_rpm_tick(25.0f); // Expire only the post-shift cooldown.
+
+    // Return below the rejected gear. The rejection must remain active.
+    shifter.on_gear_update(
+        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
+
+    // Simulate an EcoDrive-initiated shift from another rule completing in
+    // the previously rejected gear. This is not a driver selection and must
+    // not erase the cruise-economy rejection.
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(5);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+    shifter.set_shift_wait_updates(0.0f);
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log);
+
+    shifter.on_gear_update(
+        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
+    shifter.on_rpm_tick(25.0f);
+    shifter.update_automatic_shifter(
+        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+
+    // An external selection into the blocked gear is an explicit driver
+    // choice and may clear the old rejection, preserving the existing rule.
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log);
+    shifter.on_gear_update(
+        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
+    shifter.update_automatic_shifter(
+        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        0.0f, 0.25f, 0.0f, true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
 }

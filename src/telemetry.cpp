@@ -21,6 +21,7 @@ constexpr const char* CHANNEL_SPEED = "truck.speed";
 constexpr const char* CHANNEL_THROTTLE = "truck.effective.throttle";
 constexpr const char* CHANNEL_INPUT_THROTTLE = "truck.input.throttle";
 constexpr const char* CHANNEL_INPUT_BRAKE = "truck.input.brake";
+constexpr const char* CHANNEL_INPUT_CLUTCH = "truck.input.clutch";
 constexpr const char* CHANNEL_GEAR = "truck.engine.gear";
 constexpr const char* CHANNEL_CLUTCH = "truck.effective.clutch";
 constexpr const char* CHANNEL_CRUISE = "truck.cruise_control";
@@ -170,6 +171,7 @@ void Telemetry::reset_runtime_state()
     cruise_channel_available_.store(false, std::memory_order_release);
     motor_brake_channel_available_.store(false, std::memory_order_release);
     fuel_channel_available_.store(false, std::memory_order_release);
+    input_clutch_channel_available_.store(false, std::memory_order_release);
     active_job_cargo_mass_kg_ = 0.0f;
     active_job_valid_ = false;
     truck_brand_.clear();
@@ -181,6 +183,7 @@ void Telemetry::reset_runtime_state()
     throttle_.store(0.0f, std::memory_order_relaxed);
     input_throttle_.store(0.0f, std::memory_order_relaxed);
     input_brake_.store(0.0f, std::memory_order_relaxed);
+    input_clutch_.store(0.0f, std::memory_order_relaxed);
     clutch_.store(0.0f, std::memory_order_relaxed);
     clutch_sample_sequence_.store(0, std::memory_order_relaxed);
     gear_.store(0, std::memory_order_relaxed);
@@ -193,6 +196,7 @@ void Telemetry::reset_runtime_state()
     last_throttle_update_ns_.store(0, std::memory_order_relaxed);
     last_input_throttle_update_ns_.store(0, std::memory_order_relaxed);
     last_brake_update_ns_.store(0, std::memory_order_relaxed);
+    last_input_clutch_update_ns_.store(0, std::memory_order_relaxed);
     last_gear_update_ns_.store(0, std::memory_order_relaxed);
     last_clutch_update_ns_.store(0, std::memory_order_relaxed);
     last_fuel_update_ns_.store(0, std::memory_order_relaxed);
@@ -245,6 +249,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_INPUT_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_GEAR, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_CLUTCH, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
 
@@ -301,6 +306,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     const bool cruise_registered = channel_registered(CHANNEL_CRUISE);
     const bool motor_brake_registered = channel_registered(CHANNEL_MOTOR_BRAKE);
     const bool fuel_registered = channel_registered(CHANNEL_FUEL);
+    const bool input_clutch_registered = channel_registered(CHANNEL_INPUT_CLUTCH);
     retarder_channel_available_.store(
         retarder_registered, std::memory_order_release);
     cruise_channel_available_.store(
@@ -309,6 +315,10 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         motor_brake_registered, std::memory_order_release);
     fuel_channel_available_.store(
         fuel_registered, std::memory_order_release);
+    input_clutch_channel_available_.store(
+        input_clutch_registered, std::memory_order_release);
+    if (!input_clutch_registered)
+        log("EcoDrive: player clutch-input telemetry unavailable; neutral recovery diagnostics cannot compare commanded input with effective clutch.");
     if (!retarder_registered)
         log("EcoDrive: retarder telemetry unavailable; retarder-dependent downshifts are disabled and snapshots will show N/A.");
     if (!motor_brake_registered)
@@ -423,6 +433,15 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
         {
             input_brake_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
             last_brake_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
+    }
+    else if (std::strcmp(name, CHANNEL_INPUT_CLUTCH) == 0 && value->type == SCS_VALUE_TYPE_float)
+    {
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample >= -0.02f && sample <= 1.02f)
+        {
+            input_clutch_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
+            last_input_clutch_update_ns_.store(stamp, std::memory_order_relaxed);
         }
     }
     else if (std::strcmp(name, CHANNEL_GEAR) == 0 && value->type == SCS_VALUE_TYPE_s32)
@@ -1370,11 +1389,15 @@ void Telemetry::on_frame_end()
 
         char b[760];
         char driver_throttle_text[40];
+        char input_clutch_text[40];
         char cruise_target_text[40];
         char motor_brake_text[16];
         char retarder_text[16];
         char fuel_amount_text[40];
+        char fuel_delta_text[40];
+        char fuel_pending_text[40];
         char trip_fuel_text[40];
+        unsigned long long fuel_samples = 0;
         if (driver_throttle_available)
             std::snprintf(
                 driver_throttle_text, sizeof(driver_throttle_text), "%.2f",
@@ -1383,6 +1406,13 @@ void Telemetry::on_frame_end()
             std::snprintf(
                 driver_throttle_text, sizeof(driver_throttle_text),
                 "STALE/FALLBACK %.2f", driver_throttle);
+        if (input_clutch_channel_available_.load(std::memory_order_acquire) &&
+            fresh(last_input_clutch_update_ns_))
+            std::snprintf(
+                input_clutch_text, sizeof(input_clutch_text), "%.2f",
+                input_clutch_.load(std::memory_order_relaxed));
+        else
+            std::snprintf(input_clutch_text, sizeof(input_clutch_text), "N/A");
         if (cruise_channel_available_.load(std::memory_order_acquire))
             std::snprintf(
                 cruise_target_text, sizeof(cruise_target_text), "%.2f m/s",
@@ -1406,22 +1436,33 @@ void Telemetry::on_frame_end()
             std::snprintf(
                 fuel_amount_text, sizeof(fuel_amount_text), "%.2f L",
                 fuel);
+            const auto& fuel_metrics = trip_tracker_.metrics();
             std::snprintf(
                 trip_fuel_text, sizeof(trip_fuel_text), "%.3f L",
-                trip_tracker_.metrics().fuel_consumed);
+                fuel_metrics.fuel_consumed);
+            std::snprintf(
+                fuel_delta_text, sizeof(fuel_delta_text), "%.4f L",
+                fuel_metrics.last_fuel_delta);
+            std::snprintf(
+                fuel_pending_text, sizeof(fuel_pending_text), "%.4f L",
+                fuel_metrics.pending_fuel_drop);
+            fuel_samples = trip_tracker_.session_metrics().fuel_sample_count;
         }
         else
         {
             std::snprintf(fuel_amount_text, sizeof(fuel_amount_text), "N/A");
+            std::snprintf(fuel_delta_text, sizeof(fuel_delta_text), "N/A");
+            std::snprintf(fuel_pending_text, sizeof(fuel_pending_text), "N/A");
             std::snprintf(trip_fuel_text, sizeof(trip_fuel_text), "N/A");
         }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelDelta %s | FuelPending %s | FuelSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
             mode, rpm, speed_abs, speed_delta_, sim_throttle,
-            driver_throttle_text, brake, clutch, current_gear,
+            driver_throttle_text, brake, clutch, input_clutch_text, current_gear,
             cruise_target_text, context.grade_percent, motor_brake_text,
-            retarder_text, fuel_amount_text, trip_fuel_text,
+            retarder_text, fuel_amount_text, fuel_delta_text, fuel_pending_text,
+            fuel_samples, trip_fuel_text,
             context.cargo_mass_kg / 1000.0f,
             context.speed_limit_mps * 3.6f);
         log(b);

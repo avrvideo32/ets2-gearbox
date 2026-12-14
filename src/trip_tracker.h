@@ -26,6 +26,9 @@ namespace ecodrive
             float initial_fuel = -1.0f;
             float current_fuel = -1.0f;
             float fuel_consumed = 0.0f;
+            float pending_fuel_drop = 0.0f;
+            float last_fuel_delta = 0.0f;
+            unsigned long long fuel_sample_count = 0;
         };
 
         TripTracker() = default;
