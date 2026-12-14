@@ -167,6 +167,8 @@ void Telemetry::reset_runtime_state()
     detected_forward_gears_ = 0;
     truck_configuration_incomplete_.store(false, std::memory_order_release);
     retarder_channel_available_.store(false, std::memory_order_release);
+    cruise_channel_available_.store(false, std::memory_order_release);
+    motor_brake_channel_available_.store(false, std::memory_order_release);
     active_job_cargo_mass_kg_ = 0.0f;
     active_job_valid_ = false;
     truck_brand_.clear();
@@ -283,17 +285,31 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         return registration_result;
     }
 
-    const bool retarder_registered = std::any_of(
-        registration_state_.channels.begin(),
-        registration_state_.channels.end(),
-        [](const TelemetryChannelRegistration& channel)
-        {
-            return std::strcmp(channel.name, CHANNEL_RETARDER_LEVEL) == 0;
-        });
+    const auto channel_registered = [this](const char* name)
+    {
+        return std::any_of(
+            registration_state_.channels.begin(),
+            registration_state_.channels.end(),
+            [name](const TelemetryChannelRegistration& channel)
+            {
+                return std::strcmp(channel.name, name) == 0;
+            });
+    };
+    const bool retarder_registered = channel_registered(CHANNEL_RETARDER_LEVEL);
+    const bool cruise_registered = channel_registered(CHANNEL_CRUISE);
+    const bool motor_brake_registered = channel_registered(CHANNEL_MOTOR_BRAKE);
     retarder_channel_available_.store(
         retarder_registered, std::memory_order_release);
+    cruise_channel_available_.store(
+        cruise_registered, std::memory_order_release);
+    motor_brake_channel_available_.store(
+        motor_brake_registered, std::memory_order_release);
     if (!retarder_registered)
         log("EcoDrive: retarder telemetry unavailable; retarder-dependent downshifts are disabled and snapshots will show N/A.");
+    if (!motor_brake_registered)
+        log("EcoDrive: motor-brake telemetry unavailable; motor-brake-dependent downshifts are disabled and snapshots will show N/A.");
+    if (!cruise_registered)
+        log("EcoDrive: cruise-control set-speed telemetry unavailable; cruise shifting and sailing cannot be verified.");
 
     initialized_.store(true, std::memory_order_release);
     minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
@@ -614,12 +630,27 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 configured_truck_descriptor.rpm_limit = powertrain_context_.rpm_limit;
                 configured_truck_descriptor.forward_ratios =
                     powertrain_context_.forward_ratios;
-                char message[256];
+                std::size_t usable_ratio_count = 0;
+                std::size_t contiguous_ratio_count = 0;
+                for (int gear = 1; gear <= detected_forward_gears_; ++gear)
+                {
+                    const float ratio = powertrain_context_.get_ratio(gear);
+                    if (ratio > 0.0f)
+                    {
+                        ++usable_ratio_count;
+                        if (static_cast<std::size_t>(gear) ==
+                            contiguous_ratio_count + 1)
+                            ++contiguous_ratio_count;
+                    }
+                }
+                char message[320];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: Truck detected: %s %s (ID: %s, Forward Gears: %d, Diff: %.2f)",
+                    "EcoDrive: Truck detected: %s %s (ID: %s, Forward Gears: %d, Diff: %.2f) | valid ratios %zu/%d, contiguous from gear 1: %zu/%d",
                     truck_brand_.c_str(), truck_name_.c_str(), truck_id_.c_str(),
-                    detected_forward_gears_, powertrain_context_.differential_ratio);
+                    detected_forward_gears_, powertrain_context_.differential_ratio,
+                    usable_ratio_count, detected_forward_gears_,
+                    contiguous_ratio_count, detected_forward_gears_);
                 truck_message = message;
                 if (was_incomplete)
                     truck_message += " | truck metadata complete; automatic control may resume.";
@@ -1327,13 +1358,44 @@ void Telemetry::on_frame_end()
         else if (cruise_active()) mode = "CRUISE_ECO";
         else if (coast_state) mode = "COAST";
 
-        char b[512];
+        char b[760];
+        char driver_throttle_text[40];
+        char cruise_target_text[40];
+        char motor_brake_text[16];
         char retarder_text[16];
+        if (driver_throttle_available)
+            std::snprintf(
+                driver_throttle_text, sizeof(driver_throttle_text), "%.2f",
+                driver_throttle);
+        else
+            std::snprintf(
+                driver_throttle_text, sizeof(driver_throttle_text),
+                "STALE/FALLBACK %.2f", driver_throttle);
+        if (cruise_channel_available_.load(std::memory_order_acquire))
+            std::snprintf(
+                cruise_target_text, sizeof(cruise_target_text), "%.2f m/s",
+                cruise);
+        else
+            std::snprintf(
+                cruise_target_text, sizeof(cruise_target_text), "N/A");
+        if (motor_brake_channel_available_.load(std::memory_order_acquire))
+            std::snprintf(
+                motor_brake_text, sizeof(motor_brake_text), "%s",
+                context.motor_brake_active ? "ON" : "OFF");
+        else
+            std::snprintf(motor_brake_text, sizeof(motor_brake_text), "N/A");
         if (retarder_channel_available_.load(std::memory_order_acquire))
             std::snprintf(retarder_text, sizeof(retarder_text), "%d", context.retarder_level);
         else
             std::snprintf(retarder_text, sizeof(retarder_text), "N/A");
-        std::snprintf(b, sizeof(b), "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | Throttle %.2f | Brake %.2f | Gear %d | Grade %.1f%% | Retarder %s | Cargo %.1ft | Limit %.0f km/h", mode, rpm, speed_abs, speed_delta_, sim_throttle, brake, current_gear, context.grade_percent, retarder_text, context.cargo_mass_kg / 1000.0f, context.speed_limit_mps * 3.6f);
+        std::snprintf(
+            b, sizeof(b),
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | Cargo %.1ft | Limit %.0f km/h",
+            mode, rpm, speed_abs, speed_delta_, sim_throttle,
+            driver_throttle_text, brake, clutch, current_gear,
+            cruise_target_text, context.grade_percent, motor_brake_text,
+            retarder_text, context.cargo_mass_kg / 1000.0f,
+            context.speed_limit_mps * 3.6f);
         log(b);
     }
 }
