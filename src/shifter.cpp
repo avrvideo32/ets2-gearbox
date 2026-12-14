@@ -409,6 +409,8 @@ void Shifter::on_speed_sample(
         cruise_blocked_target_speed_ = current_cruise;
         cruise_block_updates_ = CRUISE_FAILED_GEAR_BLOCK_UPDATES;
         cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_start_target_speed_ = 0.0f;
+        cruise_shift_start_throttle_ = 0.0f;
         cruise_shift_from_gear_ = 0;
 
         if (config.adaptive_learning_enabled &&
@@ -422,13 +424,17 @@ void Shifter::on_speed_sample(
 
         if (config.shift_logging && logger)
         {
-            char message[220];
+            char message[300];
+            const float observed_speed_loss =
+                std::max(0.0f, cruise_shift_start_speed_ - new_speed);
             std::snprintf(
                 message,
                 sizeof(message),
-                "EcoDrive: cruise economy rejected gear %d -> speed fell to %.2f m/s; retry blocked",
-                cruise_blocked_upshift_gear_,
-                new_speed);
+                "EcoDrive: cruise economy rejected gear %d -> %d | speed %.2f (start %.2f, loss %.2f m/s) | throttle at shift %.2f | cruise target %.2f -> %.2f m/s | retry block %.0f update-equivalents",
+                cruise_shift_from_gear_, cruise_blocked_upshift_gear_,
+                new_speed, cruise_shift_start_speed_, observed_speed_loss,
+                cruise_shift_start_throttle_, cruise_shift_start_target_speed_,
+                current_cruise, CRUISE_FAILED_GEAR_BLOCK_UPDATES);
             logger(message);
         }
     }
@@ -458,6 +464,8 @@ void Shifter::on_speed_sample(
         cruise_blocked_target_speed_ = 0.0f;
         cruise_block_updates_ = 0;
         cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_start_target_speed_ = 0.0f;
+        cruise_shift_start_throttle_ = 0.0f;
         cruise_shift_from_gear_ = 0;
 
         if (config.shift_logging && logger)
@@ -490,6 +498,8 @@ void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config
         cruise_blocked_target_speed_ = 0.0f;
         cruise_block_updates_ = 0.0f;
         cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_start_target_speed_ = 0.0f;
+        cruise_shift_start_throttle_ = 0.0f;
         cruise_shift_from_gear_ = 0;
         cruise_speed_loss_updates_ = 0.0f;
         cruise_speed_recovery_updates_ = 0.0f;
@@ -506,6 +516,8 @@ void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config
         cruise_blocked_target_speed_ = 0.0f;
         cruise_block_updates_ = 0.0f;
         cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_start_target_speed_ = 0.0f;
+        cruise_shift_start_throttle_ = 0.0f;
         cruise_shift_from_gear_ = 0;
         cruise_speed_loss_updates_ = 0.0f;
         cruise_speed_recovery_updates_ = 0.0f;
@@ -865,6 +877,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         shift_wait_updates_ = 0;
         cruise_shift_start_speed_ = s;
         cruise_shift_from_gear_ = g;
+        cruise_shift_start_target_speed_ = cruise_target;
+        cruise_shift_start_throttle_ = t;
         if (config.adaptive_learning_enabled && !learner.is_observation_pending())
         {
             AdaptiveLearner::ShiftContext learning_context;
@@ -1015,6 +1029,8 @@ void Shifter::on_gear_update(
         if (cancelled_cruise_economy_shift)
         {
             cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_start_target_speed_ = 0.0f;
+        cruise_shift_start_throttle_ = 0.0f;
             cruise_shift_from_gear_ = 0;
         }
         return;
@@ -1106,6 +1122,8 @@ void Shifter::on_gear_update(
             if (shift_purpose_ == ShiftPurpose::cruise_economy)
             {
                 cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_start_target_speed_ = 0.0f;
+        cruise_shift_start_throttle_ = 0.0f;
                 cruise_shift_from_gear_ = 0;
             }
             shift_in_progress_ = false;
@@ -1171,6 +1189,8 @@ void Shifter::reset()
     cruise_blocked_target_speed_ = 0.0f;
     cruise_block_updates_ = 0;
     cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_start_target_speed_ = 0.0f;
+        cruise_shift_start_throttle_ = 0.0f;
     cruise_shift_from_gear_ = 0;
     post_neutral_hold_log_updates_ = 0.0f;
     post_neutral_hold_logged_ = false;
