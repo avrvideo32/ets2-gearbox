@@ -3944,13 +3944,78 @@ TEST_CASE(shifter_restore_retries_are_bounded_and_manual_gear_change_takes_over)
              SCS_RESULT_not_found);
 
     // Selecting a different gear is the explicit manual takeover path.
+    const PowertrainContext safe_context = standard_powertrain();
     shifter.on_gear_update(
-        input, 2, 0, 6, config, coasting, learner, tracker, quiet_log);
+        input, 6, 0, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.14f, safe_context);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!coasting.is_restore_retry_exhausted());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
     CHECK_EQ(coasting.remembered_gear(), 2);
+}
+
+TEST_CASE(shifter_restore_rejects_unsafe_manual_takeover_until_safe_gear_is_selected)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.observe_effective_clutch(1.0f, 1);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+    CHECK(input.is_clutch_held());
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(1);
+    shifter.set_shift_purpose(ShiftPurpose::restore);
+    shifter.on_gear_update(
+        input, 2, 0, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.14f, context);
+
+    const float unsafe_landing_rpm = context.calculate_engine_rpm(2, 18.14f);
+    CHECK(unsafe_landing_rpm > context.rpm_limit);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(coasting.is_restore_retry_exhausted());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // A later ratio-verified gear with a safe predicted RPM is an allowed
+    // manual takeover and is the only path that releases the clutch hold.
+    const float safe_landing_rpm = context.calculate_engine_rpm(6, 18.14f);
+    CHECK(safe_landing_rpm > 0.0f);
+    CHECK(safe_landing_rpm < context.rpm_limit - 150.0f);
+    shifter.on_gear_update(
+        input, 6, 2, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.14f, context);
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_restore_retry_exhausted());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_gear(), 6);
+    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
 }
 
 TEST_CASE(coasting_recovery_respects_the_configured_engine_rpm_limit)
@@ -4861,6 +4926,59 @@ TEST_CASE(cruise_load_downshift_remains_available_after_sustained_speed_loss)
     CHECK(shifter.requested_gear() >= 1);
     CHECK(shifter.requested_gear() < 6);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
+}
+
+TEST_CASE(shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_until_recovery)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float speed = 15.0f;
+    constexpr float cruise_target = 15.0f;
+    const float fifth_gear_rpm = context.calculate_engine_rpm(5, speed);
+    CHECK(fifth_gear_rpm > config.cruise_economy_min_rpm);
+
+    // Persistent speed loss must prevent a cruise-economy upshift into a
+    // ratio the truck is already struggling to hold.
+    for (int i = 0; i < 20; ++i)
+        shifter.on_speed_sample(
+            speed - 0.01f * static_cast<float>(i + 1), -0.01f,
+            0.20f, cruise_target, 5, fifth_gear_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 5, fifth_gear_rpm, 14.80f, -0.01f, 0.20f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // A sustained stable/recovering trend clears the hold and restores normal
+    // RPM-safe cruise-economy behavior.
+    for (int i = 0; i < 20; ++i)
+        shifter.on_speed_sample(
+            14.80f, 0.0f, 0.20f, cruise_target, 5, fifth_gear_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 5, fifth_gear_rpm, 14.80f, 0.0f, 0.20f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
 }
 
 TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
