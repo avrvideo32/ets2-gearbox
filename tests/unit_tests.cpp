@@ -599,6 +599,49 @@ TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity
     CHECK(!fixture.telemetry.truck_configuration_incomplete());
 }
 
+TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_channels)
+{
+    const auto config_path =
+        std::filesystem::temp_directory_path() /
+        "ecodrive_telemetry_snapshot_controls.cfg";
+    {
+        std::ofstream config_file(config_path);
+        config_file << "logging_level=verbose\n";
+    }
+
+    {
+        TelemetryIntegrationFixture fixture({}, config_path.string());
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+        CHECK(fixture.host.emit_float("truck.cruise_control", 18.0f));
+
+        for (int i = 0; i < 60; ++i)
+        {
+            fixture.emit_required_samples(
+                1200.0f, 18.0f, 0.30f, 0.50f, 0.0f, 6, 0.0f);
+            CHECK(fixture.host.emit_frame_end());
+        }
+
+        const auto snapshot = std::find_if(
+            fixture.host.log_messages.begin(),
+            fixture.host.log_messages.end(),
+            [](const std::string& value)
+            {
+                return value.find("EcoDrive telemetry:") != std::string::npos;
+            });
+        CHECK(snapshot != fixture.host.log_messages.end());
+        if (snapshot != fixture.host.log_messages.end())
+        {
+            CHECK(snapshot->find("PedalThrottle 0.50") != std::string::npos);
+            CHECK(snapshot->find("Clutch 0.00") != std::string::npos);
+            CHECK(snapshot->find("CruiseTarget 18.00 m/s") != std::string::npos);
+            CHECK(snapshot->find("MotorBrake OFF") != std::string::npos);
+            CHECK(snapshot->find("Retarder 0") != std::string::npos);
+        }
+    }
+
+    std::filesystem::remove(config_path);
+}
+
 TEST_CASE(retarder_channel_registration_availability_is_explicit)
 {
     {
