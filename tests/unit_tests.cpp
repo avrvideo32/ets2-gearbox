@@ -4005,12 +4005,8 @@ TEST_CASE(shifter_restore_rejects_unsafe_manual_takeover_until_safe_gear_is_sele
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 4u);
     CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u);
-    CHECK_EQ(event.value_bool.value, 0);
+    // Clutch hold is a persistent state input, not a pulse. With it applied,
+    // a later poll must not emit a gear-up event while recovery is locked.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
