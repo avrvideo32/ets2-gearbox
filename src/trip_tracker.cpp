@@ -116,7 +116,8 @@ void TripTracker::on_shift_confirmed(
             ++metrics.neutral_coasts;
         else if (purpose == ShiftPurpose::restore)
             metrics.restore_shifts += gear_steps;
-        else if (purpose == ShiftPurpose::brake_downshift ||
+        else if (purpose == ShiftPurpose::takeoff_correction ||
+                 purpose == ShiftPurpose::brake_downshift ||
                  purpose == ShiftPurpose::load_downshift ||
                  purpose == ShiftPurpose::retarder_downshift ||
                  purpose == ShiftPurpose::coast_downshift)
