@@ -55,8 +55,12 @@ void TripTracker::reset_fuel_baseline()
 {
     metrics_.initial_fuel = -1.0f;
     metrics_.current_fuel = -1.0f;
+    metrics_.pending_fuel_drop = 0.0f;
+    metrics_.last_fuel_delta = 0.0f;
     session_metrics_.initial_fuel = -1.0f;
     session_metrics_.current_fuel = -1.0f;
+    session_metrics_.pending_fuel_drop = 0.0f;
+    session_metrics_.last_fuel_delta = 0.0f;
 }
 
 void TripTracker::on_fuel_sample(float fuel_amount)
@@ -66,19 +70,42 @@ void TripTracker::on_fuel_sample(float fuel_amount)
 
     auto update = [&](Metrics& metrics)
     {
+        ++metrics.fuel_sample_count;
         if (metrics.initial_fuel < 0.0f)
         {
             metrics.initial_fuel = fuel_amount;
             metrics.current_fuel = fuel_amount;
+            metrics.pending_fuel_drop = 0.0f;
+            metrics.last_fuel_delta = 0.0f;
             return;
         }
 
         const float delta = metrics.current_fuel - fuel_amount;
-        if (delta > FUEL_NOISE_THRESHOLD)
-            metrics.fuel_consumed += delta;
+        metrics.last_fuel_delta = delta;
+        if (delta > 0.0f)
+        {
+            // Fuel can fall by less than the telemetry noise threshold on
+            // every frame. Accumulate those positive deltas rather than
+            // discarding each one while advancing the baseline.
+            metrics.pending_fuel_drop += delta;
+            if (metrics.pending_fuel_drop >= FUEL_NOISE_THRESHOLD)
+            {
+                metrics.fuel_consumed += metrics.pending_fuel_drop;
+                metrics.pending_fuel_drop = 0.0f;
+            }
+        }
+        else if (delta < 0.0f)
+        {
+            // Small upward fluctuations offset an unconfirmed drop. A larger
+            // increase is treated as refuelling/tank adjustment and clears
+            // only the pending fraction, never previously counted fuel use.
+            if (-delta > FUEL_NOISE_THRESHOLD)
+                metrics.pending_fuel_drop = 0.0f;
+            else
+                metrics.pending_fuel_drop =
+                    std::max(0.0f, metrics.pending_fuel_drop + delta);
+        }
 
-        // An increase is a refuel or tank adjustment; moving the baseline
-        // forward prevents the increase from cancelling earlier consumption.
         metrics.current_fuel = fuel_amount;
     };
 
