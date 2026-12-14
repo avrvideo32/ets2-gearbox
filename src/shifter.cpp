@@ -459,9 +459,6 @@ void Shifter::on_speed_sample(
         cruise_block_updates_ = 0;
         cruise_shift_start_speed_ = 0.0f;
         cruise_shift_from_gear_ = 0;
-        cruise_speed_loss_updates_ = 0.0f;
-        cruise_speed_recovery_updates_ = 0.0f;
-        cruise_speed_loss_hold_ = false;
 
         if (config.shift_logging && logger)
             logger("EcoDrive: cruise economy block cleared after cruise target change.");
@@ -510,6 +507,9 @@ void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config
         cruise_block_updates_ = 0.0f;
         cruise_shift_start_speed_ = 0.0f;
         cruise_shift_from_gear_ = 0;
+        cruise_speed_loss_updates_ = 0.0f;
+        cruise_speed_recovery_updates_ = 0.0f;
+        cruise_speed_loss_hold_ = false;
 
         if (config.shift_logging && logger)
             logger("EcoDrive: cruise economy block cleared after cruise target change.");
