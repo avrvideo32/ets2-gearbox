@@ -34,6 +34,9 @@ constexpr float CRUISE_ECONOMY_COOLDOWN_UPDATES = 25.0f;
 constexpr float CRUISE_SPEED_TOLERANCE = 0.015f;
 constexpr float CRUISE_TARGET_SPEED_TOLERANCE = 0.35f;
 constexpr float CRUISE_SPEED_LOSS_TO_REJECT = 0.15f;
+constexpr float CRUISE_ECONOMY_SPEED_LOSS_DELTA = 0.003f;
+constexpr float CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED = 12.0f;
+constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED = 18.0f;
 constexpr float CRUISE_ECONOMY_RECOVERY_RPM = 1300.0f;
 constexpr float NEUTRAL_RECOVERY_UPSHIFT_RPM = 1800.0f;
 constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
@@ -300,6 +303,47 @@ void Shifter::on_speed_sample(
     float engine_rpm_limit)
 {
     const float elapsed = std::max(0.0f, elapsed_updates);
+
+    if (current_cruise <= CRUISE_ACTIVE_SPEED_THRESHOLD)
+    {
+        cruise_speed_loss_updates_ = 0.0f;
+        cruise_speed_recovery_updates_ = 0.0f;
+        cruise_speed_loss_hold_ = false;
+    }
+    else if (delta <= -CRUISE_ECONOMY_SPEED_LOSS_DELTA)
+    {
+        cruise_speed_loss_updates_ += elapsed;
+        cruise_speed_recovery_updates_ = 0.0f;
+        if (!cruise_speed_loss_hold_ &&
+            cruise_speed_loss_updates_ >=
+                CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED)
+        {
+            cruise_speed_loss_hold_ = true;
+            if (config.shift_logging && logger)
+                logger("EcoDrive: cruise-economy upshifts held after sustained road-speed loss.");
+        }
+    }
+    else
+    {
+        cruise_speed_loss_updates_ = 0.0f;
+        if (cruise_speed_loss_hold_)
+        {
+            cruise_speed_recovery_updates_ += elapsed;
+            if (cruise_speed_recovery_updates_ >=
+                CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED)
+            {
+                cruise_speed_loss_hold_ = false;
+                cruise_speed_recovery_updates_ = 0.0f;
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: cruise-economy upshift hold cleared after sustained speed recovery.");
+            }
+        }
+        else
+        {
+            cruise_speed_recovery_updates_ = 0.0f;
+        }
+    }
+
     if (!shift_in_progress_ &&
         current_gear > 1 &&
         throttle >= 0.10f &&
@@ -415,6 +459,9 @@ void Shifter::on_speed_sample(
         cruise_block_updates_ = 0;
         cruise_shift_start_speed_ = 0.0f;
         cruise_shift_from_gear_ = 0;
+        cruise_speed_loss_updates_ = 0.0f;
+        cruise_speed_recovery_updates_ = 0.0f;
+        cruise_speed_loss_hold_ = false;
 
         if (config.shift_logging && logger)
             logger("EcoDrive: cruise economy block cleared after cruise target change.");
@@ -447,6 +494,9 @@ void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config
         cruise_block_updates_ = 0.0f;
         cruise_shift_start_speed_ = 0.0f;
         cruise_shift_from_gear_ = 0;
+        cruise_speed_loss_updates_ = 0.0f;
+        cruise_speed_recovery_updates_ = 0.0f;
+        cruise_speed_loss_hold_ = false;
 
         if (config.shift_logging && logger)
             logger(now_active
@@ -799,6 +849,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !manual_brake_active &&
         !engine_brake_active &&
         !speed_limit_hold &&
+        !cruise_speed_loss_hold_ &&
+        speed_delta > -CRUISE_ECONOMY_SPEED_LOSS_DELTA &&
         load_downshift_upshift_block_updates_ == 0 &&
         exact_landing_ok &&
         r >= adaptive_floor &&
@@ -841,7 +893,9 @@ void Shifter::on_gear_update(
     AdaptiveLearner& learner,
     TripTracker& tracker,
     const std::function<void(const char*)>& logger,
-    float elapsed_updates)
+    float elapsed_updates,
+    float current_speed,
+    const PowertrainContext& context)
 {
     // A rejection block remains useful while the truck downshifts below the
     // rejected gear, because the next attempted upshift may be the same one.
@@ -859,6 +913,7 @@ void Shifter::on_gear_update(
     }
 
     const bool plugin_shift = shift_in_progress_;
+    const ShiftPurpose cancelled_purpose = shift_purpose_;
 
     if (plugin_shift && g != requested_gear_ && g != previous_gear)
     {
@@ -921,11 +976,21 @@ void Shifter::on_gear_update(
 
         if (config.shift_logging && logger)
         {
-            char message[180];
-            std::snprintf(
-                message, sizeof(message),
-                "EcoDrive: manual override -> gear %d (requested %d cancelled)",
-                g, requested_gear_);
+            char message[220];
+            if (cancelled_purpose == ShiftPurpose::restore)
+            {
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: unexpected gear readback during neutral restore -> gear %d (requested %d); validating safe takeover.",
+                    g, requested_gear_);
+            }
+            else
+            {
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: manual override -> gear %d (requested %d cancelled)",
+                    g, requested_gear_);
+            }
             logger(message);
         }
 
@@ -935,7 +1000,17 @@ void Shifter::on_gear_update(
         shift_purpose_ = ShiftPurpose::none;
         shift_wait_updates_ = 0;
         set_multi_shift_active(false, 0);
-        coasting.on_manual_override(input, g, effective_max_gear, config, logger);
+        if (cancelled_purpose == ShiftPurpose::restore)
+        {
+            coasting.on_manual_override_during_restore(
+                input, g, effective_max_gear, current_speed,
+                context, config, logger);
+        }
+        else
+        {
+            coasting.on_manual_override(
+                input, g, effective_max_gear, config, logger);
+        }
         learner.cancel_observation();
         if (cancelled_cruise_economy_shift)
         {
@@ -1051,9 +1126,10 @@ void Shifter::on_gear_update(
                     g, effective_max_gear, config, logger))
             {
                 if (config.shift_logging && logger)
-                    logger("EcoDrive: manual gear change takes control of failed neutral recovery.");
-                coasting.on_manual_override(
-                    input, g, effective_max_gear, config, logger);
+                    logger("EcoDrive: gear readback differs from the timed-out restore step; validating manual takeover safety.");
+                coasting.on_manual_override_during_restore(
+                    input, g, effective_max_gear, current_speed,
+                    context, config, logger);
             }
         }
         else if (coasting.is_in_gear_coasting())
@@ -1098,6 +1174,9 @@ void Shifter::reset()
     cruise_shift_from_gear_ = 0;
     post_neutral_hold_log_updates_ = 0.0f;
     post_neutral_hold_logged_ = false;
+    cruise_speed_loss_updates_ = 0.0f;
+    cruise_speed_recovery_updates_ = 0.0f;
+    cruise_speed_loss_hold_ = false;
 
     post_shift_drive_grace_updates_ = 0;
 }
