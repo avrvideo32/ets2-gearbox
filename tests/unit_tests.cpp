@@ -5242,6 +5242,43 @@ TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
     CHECK_EQ(event.value_bool.value, 1);
 }
 
+TEST_CASE(minimum_gear_enforcement_waits_until_driver_releases_clutch)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    // The takeoff-gear floor must not send a gear command while the driver
+    // has the clutch pedal pressed. It may enforce the floor after release.
+    shifter.update_automatic_shifter(
+        input, 1, 900.0f, 0.0f, 0.0f, 0.5f, 0.5f,
+        false, 0.0f, true, 3, true, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    shifter.update_automatic_shifter(
+        input, 1, 900.0f, 0.0f, 0.0f, 0.5f, 0.0f,
+        false, 0.0f, true, 3, true, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+}
+
 TEST_CASE(shifter_requests_general_low_rpm_downshift_after_stable_samples)
 {
     Config config;
