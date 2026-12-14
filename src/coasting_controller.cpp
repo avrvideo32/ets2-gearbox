@@ -909,7 +909,7 @@ bool CoastingController::on_manual_override_during_restore(
     const float landing_rpm = ratio_verified
         ? context.calculate_engine_rpm(confirmed_gear, current_speed)
         : 0.0f;
-    const float safe_rpm_limit = std::max(800.0f, rpm_limit - 150.0f);
+    const float safe_rpm_limit = std::max(0.0f, rpm_limit - 150.0f);
     const bool safe_takeover =
         std::isfinite(current_speed) &&
         ratio_verified &&
