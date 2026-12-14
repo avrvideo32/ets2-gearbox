@@ -882,6 +882,82 @@ void CoastingController::on_shift_confirmed(
     }
 }
 
+bool CoastingController::on_manual_override_during_restore(
+    InputDevice& input,
+    int confirmed_gear,
+    int effective_max_gear,
+    float current_speed,
+    const PowertrainContext& context,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (!restore_in_progress_)
+    {
+        on_manual_override(
+            input, confirmed_gear, effective_max_gear, config, logger);
+        return true;
+    }
+
+    const float rpm_limit =
+        std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+            ? context.rpm_limit
+            : 2300.0f;
+    const bool ratio_verified =
+        confirmed_gear >= 1 &&
+        confirmed_gear <= effective_max_gear &&
+        context.has_ratio_for_gear(confirmed_gear);
+    const float landing_rpm = ratio_verified
+        ? context.calculate_engine_rpm(confirmed_gear, current_speed)
+        : 0.0f;
+    const float safe_rpm_limit = std::max(0.0f, rpm_limit - 150.0f);
+    const bool safe_takeover =
+        std::isfinite(current_speed) &&
+        ratio_verified &&
+        (std::fabs(current_speed) <= 0.05f ||
+         (std::isfinite(landing_rpm) &&
+          landing_rpm > 0.0f &&
+          landing_rpm <= safe_rpm_limit));
+
+    if (!safe_takeover)
+    {
+        // A different gear readback is not proof of a safe driver takeover.
+        // Keep the drivetrain disconnected until a verified safe gear arrives.
+        input.cancel_gear_command();
+        input.set_clutch_hold(true);
+        restore_pending_gear_ = 0;
+        restore_retry_delay_updates_ = 0.0f;
+        restore_retry_exhausted_ = true;
+        restore_wait_updates_ = 0.0f;
+        restore_clutch_wait_logged_ = false;
+
+        if (config.shift_logging && logger)
+        {
+            char message[260];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: neutral recovery rejected gear %d takeover | speed %.2f m/s | ratio %s | predicted RPM %.0f | safe ceiling %.0f; clutch hold retained until a safe gear is selected.",
+                confirmed_gear, current_speed,
+                ratio_verified ? "verified" : "unavailable",
+                landing_rpm, safe_rpm_limit);
+            logger(message);
+        }
+        return false;
+    }
+
+    if (config.shift_logging && logger)
+    {
+        char message[192];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: safe manual takeover accepted -> gear %d | predicted RPM %.0f / %.0f",
+            confirmed_gear, landing_rpm, safe_rpm_limit);
+        logger(message);
+    }
+    on_manual_override(
+        input, confirmed_gear, effective_max_gear, config, logger);
+    return true;
+}
+
 void CoastingController::on_manual_override(InputDevice& input, int confirmed_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger)
 {
     stop_gear_coasting();

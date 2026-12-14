@@ -52,6 +52,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - Before releasing the clutch, validate the selected gear against current speed, known ratio and the truck RPM ceiling. If it is unsafe or cannot be verified, keep the clutch held and retain a clear recovery state until a safe gear is selected.
   - **Automated proof:** a gear-2 takeover at highway speed must not release the clutch; safe gear selections may take over; late acknowledgements and explicit manual takeover must remain distinguishable.
   - **In-game proof required:** reproduce the gear-2 takeover case and record effective clutch, selected gear, speed and RPM through clutch release. Do not treat a single RPM snapshot as proof of engine damage.
+  - **Implemented on this PR:** a different gear readback during neutral recovery is accepted as a manual takeover only when the exact gear ratio is available and the predicted engine RPM is at least 150 RPM below the configured engine limit. Unsafe/unknown selections retain the recovery target and clutch hold, cancel any pending gear command, and wait for a later safe selection.
 
 ## Priority 1 — confirmed logic defects / shift quality
 
@@ -65,6 +66,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - **Required behavior:** during sustained speed loss, high cruise throttle demand, or an active hill/load-downshift holdoff, do not upshift into a gear that the truck has just demonstrated it cannot hold. After a rejected upshift, keep the failed-ratio block until speed/load has recovered with a meaningful margin; do not clear it merely because the same gear is reached again.
   - **Automated proof:** reproduce the 12 -> 11 -> 12 -> 10 and 10 -> 11 -> 10 patterns with synthetic uphill speed-loss telemetry. Verify no cruise-economy upshift occurs until speed trend and engine/load demand recover; preserve normal economy upshifts on level ground and safe protective downshifts on climbs.
   - **In-game proof:** repeat the same heavy-cargo hill route with cruise active. The gearbox should settle on a ratio it can hold instead of repeatedly upshifting into a failing ratio and immediately downshifting again.
+  - **Implemented on this PR:** cruise-economy upshifts are blocked immediately on a falling-speed sample and latched after 12 update-equivalents of speed loss. The hold clears only after 18 update-equivalents of stable/recovering speed. Protective hill/load downshifts remain enabled; regression coverage verifies the inhibit and recovery behavior.
 
 - [ ] **P1 — Prevent invalid high-RPM observations from contaminating adaptive learning.** The original log contained 18 of 82 adaptive results above 2,300 RPM, including a 14,174 RPM 1→2 result.
   - **Implemented and merged in PR #11:** adaptive observations now receive the configured truck RPM limit and are discarded if the final sample exceeds it. Saved profiles are pruned on load when a bucket's stored average RPM exceeds that truck's current limit; discarded bucket counts are logged. Normal observations remain unchanged.
@@ -82,10 +84,9 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 
 
 - [ ] **P1 — Enforce the configured takeoff gear after a full stop, even when ETS2 has already reported a nonzero gear.** The second session records gear 0 at standstill and then starts moving in gear 10 (line 4105), gear 6 (line 4287) and gear 2 (line 4743). The first session also shows gear 4 appearing at 0.00 m/s around line 739. These takeoffs have no preceding `neutral -> FAST restoring` diagnostic or EcoDrive gear command, so the game appears to report/select a nonzero gear before the neutral-recovery path can apply its configured takeoff floor. In the source, `takeoff_gear` is enforced during neutral recovery, but once telemetry has changed to a valid nonzero gear, ordinary automatic shifting does not check whether that gear is too tall for a standstill launch.
-  - Add a low-speed launch check when the driver requests power from standstill. If the reported gear is above the configured/load-appropriate takeoff gear, request a safe correction before applying normal upshift logic.
-  - Do not override deliberate manual gear selection. Use current speed, verified ratios, cargo and engine RPM limits; never downshift into an unsafe ratio.
-  - **Automated proof:** cover gear 0 -> high gear at standstill, nonzero high gear appearing on the same update as throttle, loaded/unloaded takeoff, manual mode, and no-ratio metadata.
-  - **In-game proof:** stop fully several times and confirm launch gear is appropriate and repeatable, without fighting intentional manual input.
+  - **Deferred by design for the current driving setup:** the user does not use an automatic transmission. A nonzero gear reported at standstill may be an intentional manual/sequential selection; current SDK telemetry does not provide a reliable event that distinguishes that selection from a game-side automatic choice. Do not force a downshift or override the selected gear.
+  - Revisit only if an explicit driver gear-selection signal or reliable transmission-mode information becomes available. Any future correction must preserve intentional manual selection and retain verified-ratio / predicted-RPM safety checks.
+  - **Validation status:** intentionally not implemented for the current user setup. Do not send corrective gear commands without a reliable way to distinguish a deliberate sequential/manual gear selection from a game-side automatic choice.
 
 ## Priority 1 — persistent truck knowledge base
 
@@ -99,8 +100,8 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 
 
 
-- [ ] **P2 — Make early acceleration multi-upshifts useful through approximately gear 7.** The user wants to skip two or three gears at a time during initial acceleration to reduce the long sequence of single-step upshifts, while retaining normal behavior once cruising. There are **zero** `MULTI UPSHIFT` events in `ecodrive2.log`; the observed launches and early acceleration still progress one gear at a time. The current `find_multi_upshift_target` requires complete exact ratio coverage, strong throttle and positive speed gain, and is capped by `multi_upshift_max_gear` (the generated default config sets this to 5).
-  - Review why the current conditions never trigger during ordinary launch acceleration. Allow a configurable destination ceiling around gear 7 and a two- or three-step target when every intermediate ratio and final landing RPM are verified.
+- [ ] **P2 — Validate early acceleration multi-upshifts through approximately gear 7.** The latest historical log contains zero `MULTI UPSHIFT` events. Source review showed the previous 75% throttle gate did not match the roughly 50% throttle seen during acceleration, and the generated default config still capped the destination at gear 5.
+  - **Implemented on this PR:** lower the multi-upshift throttle gate to 45% and raise the default destination ceiling to gear 7 (including the generated `ecodrive.cfg`). New/updated tests prove a ratio-safe 4 -> 7 target at 50% throttle, a one-step fallback below 45%, and the existing missing-ratio fallback.
   - Keep the existing acknowledgement-paced one-button-at-a-time sequence; skipping gears must not mean sending several unacknowledged inputs at once. Respect cargo, speed trend, gearbox mode and RPM ceiling.
   - **Automated proof:** cover 1 -> 3, 2 -> 4/5 and 4 -> 6/7 cases; incomplete ratio patterns must fall back to one step; over-RPM landing targets must be rejected; manual intervention cancels the sequence.
   - **In-game proof:** compare loaded and unloaded launches on the New Actros and confirm acceleration feels smoother/faster without lugging or overspeed.
@@ -119,17 +120,20 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - **Automated proof added:** integration test emits a null-attribute truck callback, feeds eight frames of fresh high-throttle/high-speed telemetry, verifies the incomplete state remains active and no input command is queued, then supplies a valid Mercedes identity and 12-gear count and verifies the gate clears. PR #11 run #357 passed Debug/Release build and CTest plus Release DLL artifact upload; run #359 passed the stronger null-attribute/no-command regression.
   - **In-game proof required:** confirm startup placeholder callbacks pause automatic control without spurious commands, then confirm normal shifting begins after the actual truck configuration arrives.
 
-- [ ] **P2 — Rate-limit repeated “cruise recovery held” diagnostics.** The original log emitted this message 60 times in one hold period.
+- [x] **P2 — Rate-limit repeated “cruise recovery held” diagnostics.** The original log emitted this message 60 times in one hold period.
   - **Implemented and merged in PR #11:** log the hold on entry and at most once per 120 telemetry updates. The diagnostic now includes current gear, current speed, saved cruise target, candidate gear range and RPM limit. The safety hold itself is unchanged.
   - **Automated proof added:** a 60-update hold emits one message; a further 70 updates emit only one additional reminder. PR #11 run #351 passed Debug and Release CTest and Release DLL artifact upload.
 
 - [ ] **P2 — Make cruise-economy rejection decisions easier to diagnose.** There are 52 `cruise economy rejected gear` events. These are protective blocks rather than automatically bugs, but the log does not provide enough context to tell whether rejection is caused by a genuinely weak gear, a grade/load transition, or an overly aggressive shift decision. Log the source gear, target gear, cruise set speed before/after, throttle source/value, speed loss, and block expiry. Review whether retry is correctly suppressed until the stated timer/gear/target condition changes.
+  - **Implemented on this PR:** rejected-ratio logs now include source/destination gear, pre/post speed and loss, throttle at shift, cruise target before/after, and the 240-update retry-block duration. The next log is needed to assess whether that context is sufficient.
 
-- [ ] **P2 — Verify fuel telemetry units and the trip-consumption calculation.** The final report shows only 0.02 L consumed over 36.3 km (0.1 L/100 km). `TripTracker` calculates consumption from decreases in `truck.fuel.amount`; the log does not establish that the registered channel is being reported in litres or that these small changes represent actual burn. Confirm the SCS channel's units and sampling behavior, then compare the reported amount with the in-game fuel change. If the channel is unavailable or not a reliable litre value, label consumption unavailable rather than presenting a misleading efficiency figure.
+- [ ] **P2 — Validate fuel telemetry sampling and trip-consumption accuracy.** The final report shows only 0.02 L consumed over 36.3 km (0.1 L/100 km). The bundled SCS SDK documents `truck.fuel.amount` in litres, so the unit itself is confirmed. The unresolved issue is whether the channel changes at a useful cadence and whether the calculated consumption matches the in-game fuel change over a meaningful drive. Do not present an implausibly low figure as verified fuel efficiency.
   - **Automated proof:** test valid litre deltas, noise below the threshold, refuelling, sparse samples, and channel unavailability/unit conversion.
   - **In-game proof required:** compare the plugin report with the truck's actual fuel decrease over a meaningful distance.
 
-- [ ] **P2 — Expand telemetry snapshots for shift-safety investigations.** Current snapshots include RPM, speed, throttle, brake, gear, grade, retarder, cargo, and speed limit, but omit effective clutch, physical-pedal throttle, cruise set speed, motor-brake state, and optional-channel availability. Add these values (clearly labelling unavailable/stale channels) so future logs can distinguish driver intent, cruise torque, clutch state, and missing telemetry. Keep logging bounded/configurable.
+- [ ] **P2 — Validate expanded telemetry snapshots in-game.** 
+  - **Implemented on this PR:** verbose snapshots now include effective clutch, physical-pedal throttle (or an explicit stale/fallback label), cruise target (or N/A), motor-brake state (or N/A), and retarder state (or N/A). Truck detection also reports valid and contiguous forward-ratio coverage, which will explain why a multi-upshift was or was not eligible.
+  - **Automated proof:** an integration test verifies the control values and optional-channel states appear in the snapshot. The next ETS2 log must confirm those values are populated correctly on the New Actros.
 
 ## Priority 3 — manual validation and release confidence
 
@@ -157,9 +161,9 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 ## Suggested work order
 
 1. **Fix cruise-economy upshift behavior on climbs.** Add a speed-trend/load gate and stronger failed-ratio hysteresis, then run the synthetic hill-hunting regression tests before the next in-game drive.
-2. **Make neutral takeover safe and diagnose the 0 -> 1 command.** Preserve PR #11's protected timeout/retry behavior; do not release clutch on an unsafe gear-2 takeover. Reproduce the first-step input issue on the New Actros, then compare sequential and automatic transmission modes and a second truck.
-3. **Fix standstill takeoff gear handling.** Ensure a game-side nonzero gear readback at near-zero speed cannot bypass the configured takeoff floor unless the driver deliberately chose it.
-4. **Improve early multi-upshifts.** Investigate why no multi-upshift is emitted and implement safe 2–3 gear steps through approximately gear 7, using acknowledged steps and exact ratio/RPM checks.
+2. **Make neutral takeover safe and diagnose the 0 -> 1 command.** Preserve PR #11's protected timeout/retry behavior; do not release clutch on an unsafe gear-2 takeover. Reproduce the first-step input issue on the New Actros, then compare the user's sequential/manual setup with a second transmission configuration.
+3. **Do not force a standstill gear correction in the current setup.** A nonzero gear may be a deliberate sequential/manual selection; revisit only if a reliable gear-selection signal becomes available.
+4. **Validate early multi-upshifts.** The 45% throttle gate and gear-7 default are implemented with ratio/RPM checks; the next log should show ratio coverage and whether a multi-step decision is now emitted.
 5. **Run M13 in ETS2.** The entry window is behaving correctly in the new log; verify the neutral duration, saved-speed/overspeed exits, gear acknowledgement, cruise resume and explicit cancellation behavior.
 6. **Repeat M11 on a second transmission type.** Compare clutch readback, semantic input behavior, selected gear, speed and RPM.
 7. **Complete remaining manual checks:** cargo/load behavior, retarder availability, fuel telemetry units, telemetry-loss and input-device transitions, grade validation and reproducible test manifests.
@@ -192,9 +196,10 @@ These are planned enhancements, not implemented behavior. Learning must happen a
   - Keep exact-profile observations separate from borrowed values so one truck cannot silently contaminate another. Reject unsafe or incomplete matches and retain the existing authoritative SCS limits.
   - **Automated proof:** exact-match precedence, similarity scoring boundaries, incompatible geometry rejection, confidence reduction, no cross-card mutation, and local-evidence takeover tests.
 
-- [ ] **P1 — Make truck knowledge persist across jobs, truck changes, and game sessions.** Treat the catalogue as a long-lived knowledge base, not merely a cache for the current job. On every job start, look up the active configuration and load its exact history plus any safe similar-configuration priors. During a session, retain newly learned results when changing jobs or trucks; after restart, restore the same accumulated knowledge from the persistent catalogue.
-  - Keep per-truck records distinct, include schema/version migration, use atomic writes and corruption recovery, and avoid unbounded growth through sensible retention/compaction.
-  - **Automated proof:** multi-job and multi-truck session tests, restart/reload equivalence, migration, corruption recovery, bounded catalogue growth, and save-on-transition/shutdown behavior.
+- [x] **P1 — Persist truck knowledge across jobs, truck changes, and game sessions.**
+  - **Implemented and merged in PR #11:** the catalogue remains in memory across truck/job changes, loads the saved `ecodrive-trucks.dat` on startup, keeps exact truck/transmission cards separate, and saves atomically on transitions, periodic checkpoints and shutdown. Cargo-band history, calibrated wheel radius, warm-up state, observation counts and timestamps survive restart.
+  - **Automated proof:** catalogue round-trips, multi-card separation, job history, corruption handling, stable path, warm-up persistence and legacy profile compatibility are covered by the PR #11 test suite.
+  - **Still open separately:** safe similar-configuration priors, bounded retention/compaction, and inspect/reset/export diagnostics.
 
 - [ ] **P1 — Score shift quality from what happens after each shift.** Evaluate whether a shift actually helped, using a short post-shift observation window. Detect lugging, excessive RPM, weak acceleration/speed loss, unnecessary downshifts, and gear hunting (including quick reversals such as 12→11→12). Attribute the result to the original decision and its context.
   - Use quality scores to refine future shift thresholds/gear preferences gradually. Penalize repeated hunting and avoid oscillating in response to one transient grade/load change. Do not learn from driver overrides or ambiguous situations as though the automatic decision had been accepted.

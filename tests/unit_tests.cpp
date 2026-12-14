@@ -597,6 +597,60 @@ TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity
     valid_configuration.attributes = valid_attributes;
     CHECK(fixture.host.emit_configuration(valid_configuration));
     CHECK(!fixture.telemetry.truck_configuration_incomplete());
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("valid ratios 0/12") != std::string::npos &&
+                   message.find("contiguous from gear 1: 0/12") != std::string::npos;
+        }));
+}
+
+TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_channels)
+{
+    const auto config_path =
+        std::filesystem::temp_directory_path() /
+        "ecodrive_telemetry_snapshot_controls.cfg";
+    {
+        std::ofstream config_file(config_path);
+        config_file << "logging_level=verbose\n";
+    }
+
+    {
+        TelemetryIntegrationFixture fixture({}, config_path.string());
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+        CHECK(fixture.host.emit_float("truck.cruise_control", 18.0f));
+        CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
+
+        for (int i = 0; i < 60; ++i)
+        {
+            fixture.emit_required_samples(
+                1200.0f, 18.0f, 0.30f, 0.50f, 0.0f, 6, 0.0f);
+            CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
+            CHECK(fixture.host.emit_frame_end());
+        }
+
+        const auto snapshot = std::find_if(
+            fixture.host.log_messages.begin(),
+            fixture.host.log_messages.end(),
+            [](const std::string& value)
+            {
+                return value.find("EcoDrive telemetry:") != std::string::npos;
+            });
+        CHECK(snapshot != fixture.host.log_messages.end());
+        if (snapshot != fixture.host.log_messages.end())
+        {
+            CHECK(snapshot->find("PedalThrottle 0.50") != std::string::npos);
+            CHECK(snapshot->find("Clutch 0.00") != std::string::npos);
+            CHECK(snapshot->find("CruiseTarget 18.00 m/s") != std::string::npos);
+            CHECK(snapshot->find("MotorBrake OFF") != std::string::npos);
+            CHECK(snapshot->find("Retarder 0") != std::string::npos);
+            CHECK(snapshot->find("FuelAmount 1000.00 L") != std::string::npos);
+            CHECK(snapshot->find("TripFuel 0.000 L") != std::string::npos);
+        }
+    }
+
+    std::filesystem::remove(config_path);
 }
 
 TEST_CASE(retarder_channel_registration_availability_is_explicit)
@@ -1771,7 +1825,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK_EQ(config.max_forward_gear, 16);
     CHECK_EQ(config.takeoff_gear, 1);
     CHECK(config.multi_upshift_enabled);
-    CHECK_EQ(config.multi_upshift_max_gear, 5);
+    CHECK_EQ(config.multi_upshift_max_gear, 7);
     CHECK(config.in_gear_coasting_enabled);
     CHECK(config.cruise_sailing_enabled);
     CHECK_EQ(config.coast_downshift_gears, 2u);
@@ -3944,13 +3998,87 @@ TEST_CASE(shifter_restore_retries_are_bounded_and_manual_gear_change_takes_over)
              SCS_RESULT_not_found);
 
     // Selecting a different gear is the explicit manual takeover path.
+    const PowertrainContext safe_context = standard_powertrain();
     shifter.on_gear_update(
-        input, 2, 0, 6, config, coasting, learner, tracker, quiet_log);
+        input, 6, 0, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.14f, safe_context);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!coasting.is_restore_retry_exhausted());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
-    CHECK_EQ(coasting.remembered_gear(), 2);
+    CHECK_EQ(coasting.remembered_gear(), 6);
+}
+
+TEST_CASE(shifter_restore_rejects_unsafe_manual_takeover_until_safe_gear_is_selected)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.observe_effective_clutch(1.0f, 1);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 1);
+    CHECK_EQ(purpose, ShiftPurpose::restore);
+    CHECK(input.is_clutch_held());
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(1);
+    shifter.set_shift_purpose(ShiftPurpose::restore);
+    shifter.on_gear_update(
+        input, 2, 0, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.14f, context);
+
+    const float unsafe_landing_rpm = context.calculate_engine_rpm(2, 18.14f);
+    CHECK(unsafe_landing_rpm > context.rpm_limit);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(coasting.is_restore_retry_exhausted());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_cruise_speed(), 22.0f);
+    scs_input_event_t event{};
+    // Retaining the clutch hold correctly queues the clutch press. It must not
+    // queue a gear-up pulse for the unsafe gear-2 readback.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
+    // Clutch hold is a persistent state input, not a pulse. With it applied,
+    // a later poll must not emit a gear-up event while recovery is locked.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // A later ratio-verified gear with a safe predicted RPM is an allowed
+    // manual takeover and is the only path that releases the clutch hold.
+    const float safe_landing_rpm = context.calculate_engine_rpm(6, 18.14f);
+    CHECK(safe_landing_rpm > 0.0f);
+    CHECK(safe_landing_rpm < context.rpm_limit - 150.0f);
+    shifter.on_gear_update(
+        input, 6, 2, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.14f, context);
+
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_restore_retry_exhausted());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_gear(), 6);
+    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
 }
 
 TEST_CASE(coasting_recovery_respects_the_configured_engine_rpm_limit)
@@ -4863,6 +4991,113 @@ TEST_CASE(cruise_load_downshift_remains_available_after_sustained_speed_loss)
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
 }
 
+TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+
+    const float rpm = context.calculate_engine_rpm(5, 20.0f);
+    shifter.update_automatic_shifter(
+        input, 4, rpm, 20.0f, 0.0f, 0.20f, 0.0f,
+        true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(shifter.requested_gear(), 5);
+
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, logger,
+        1.0f);
+    CHECK(!shifter.is_shift_in_progress());
+
+    // In the telemetry loop the gear acknowledgement is processed after
+    // the frame's speed sample, so rejection is evaluated on the next frame.
+    shifter.on_rpm_tick();
+    shifter.on_speed_sample(
+        19.80f, -0.20f, 0.20f, 20.0f, 5, rpm,
+        config, learner, logger, 1.0f, context.rpm_limit);
+
+    const auto diagnostic = std::find_if(
+        messages.begin(), messages.end(),
+        [](const std::string& value)
+        {
+            return value.find("cruise economy rejected gear 4 -> 5") != std::string::npos;
+        });
+    CHECK(diagnostic != messages.end());
+    if (diagnostic != messages.end())
+    {
+        CHECK(diagnostic->find("start 20.00") != std::string::npos);
+        CHECK(diagnostic->find("loss 0.20 m/s") != std::string::npos);
+        CHECK(diagnostic->find("throttle at shift 0.20") != std::string::npos);
+        CHECK(diagnostic->find("cruise target 20.00 -> 20.00 m/s") != std::string::npos);
+        CHECK(diagnostic->find("retry block 240") != std::string::npos);
+    }
+}
+
+TEST_CASE(shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_until_recovery)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float speed = 15.0f;
+    constexpr float cruise_target = 15.0f;
+    const float fifth_gear_rpm = context.calculate_engine_rpm(5, speed);
+    CHECK(fifth_gear_rpm > config.cruise_economy_min_rpm);
+
+    // Persistent speed loss must prevent a cruise-economy upshift into a
+    // ratio the truck is already struggling to hold.
+    for (int i = 0; i < 20; ++i)
+        shifter.on_speed_sample(
+            speed - 0.01f * static_cast<float>(i + 1), -0.01f,
+            0.20f, cruise_target, 5, fifth_gear_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 5, fifth_gear_rpm, 14.80f, -0.01f, 0.20f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // A sustained stable/recovering trend clears the hold and restores normal
+    // RPM-safe cruise-economy behavior.
+    for (int i = 0; i < 20; ++i)
+        shifter.on_speed_sample(
+            14.80f, 0.0f, 0.20f, cruise_target, 5, fifth_gear_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 5, fifth_gear_rpm, 14.80f, 0.0f, 0.20f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+}
+
 TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
 {
     Config config;
@@ -5153,6 +5388,63 @@ TEST_CASE(shifter_multi_upshift_selects_safe_destination_and_sends_one_initial_p
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 7;
+
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.1f, 0.95f
+    };
+
+    // The latest driving log regularly shows about 50% throttle, not 75%.
+    // At 20 m/s the verified seventh-gear ratio gives a safe landing RPM.
+    shifter.update_automatic_shifter(
+        input, 4, 1900.0f, 20.0f, 0.10f, 0.50f, 0.0f,
+        false, 0.0f, true, 1, false, 7,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 7);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_multi_upshift_below_throttle_gate_falls_back_to_one_step)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 7;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios.resize(7, 0.0f);
+    context.forward_ratios[5] = 0.9f;
+    context.forward_ratios[6] = 0.8f;
+
+    shifter.update_automatic_shifter(
+        input, 3, 1900.0f, 20.0f, 0.10f, 0.44f, 0.0f,
+        false, 0.0f, true, 1, false, 7,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
 }
 
 TEST_CASE(shifter_partial_ratios_allow_one_step_upshift_without_skipping_unknown_gears)
