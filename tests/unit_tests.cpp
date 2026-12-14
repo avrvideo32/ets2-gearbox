@@ -5017,6 +5017,9 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
         1.0f);
     CHECK(!shifter.is_shift_in_progress());
 
+    // In the telemetry loop the gear acknowledgement is processed after
+    // the frame's speed sample, so rejection is evaluated on the next frame.
+    shifter.on_rpm_tick();
     shifter.on_speed_sample(
         19.80f, -0.20f, 0.20f, 20.0f, 5, rpm,
         config, learner, logger, 1.0f, context.rpm_limit);
