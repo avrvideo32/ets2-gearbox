@@ -137,7 +137,7 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "max_forward_gear=16\n"
          << "takeoff_gear=1\n"
          << "multi_upshift_enabled=true\n"
-         << "multi_upshift_max_gear=5\n\n"
+         << "multi_upshift_max_gear=7\n\n"
          << "in_gear_coasting_enabled=true\n"
          << "cruise_sailing_enabled=true\n"
          << "coast_downshift_gears=2\n"
