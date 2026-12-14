@@ -141,6 +141,8 @@ private:
     // An explicit partial SCS callback pauses control until truck metadata is usable.
     std::atomic<bool> truck_configuration_incomplete_{false};
     std::atomic<bool> retarder_channel_available_{false};
+    std::atomic<bool> cruise_channel_available_{false};
+    std::atomic<bool> motor_brake_channel_available_{false};
 
     mutable std::mutex state_mutex_;
 
