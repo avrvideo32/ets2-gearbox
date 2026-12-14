@@ -21,7 +21,7 @@ EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro
 - **Powertrain awareness** using detected forward-gear count, gearbox ratios, differential ratio, a calibrated wheel-radius estimate, cargo mass, and an optional experimental grade estimate (disabled by default pending in-game validation).
 - **Job and session efficiency summaries** containing distance, drive/coast time, shift counts, average RPM, and estimated fuel consumption. Job totals reset when a new job configuration arrives; session totals remain cumulative until the plugin unloads.
 
-Multi-gear upshifts require valid gearbox and differential ratios, at least 75% throttle, and increasing speed. `multi_upshift_max_gear` is the maximum destination gear (default 5). Every multi-step shift waits for each gear telemetry acknowledgement before it queues the next pulse; missing acknowledgements time out and cancel the remaining sequence.
+Multi-gear upshifts require valid gearbox and differential ratios, at least 75% throttle, and increasing speed. `multi_upshift_max_gear` is the maximum destination gear (default 7). Every multi-step shift waits for each gear telemetry acknowledgement before it queues the next pulse; missing acknowledgements time out and cancel the remaining sequence.
 
 ## Installation
 
