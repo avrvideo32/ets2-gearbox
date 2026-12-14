@@ -120,7 +120,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - **Automated proof added:** integration test emits a null-attribute truck callback, feeds eight frames of fresh high-throttle/high-speed telemetry, verifies the incomplete state remains active and no input command is queued, then supplies a valid Mercedes identity and 12-gear count and verifies the gate clears. PR #11 run #357 passed Debug/Release build and CTest plus Release DLL artifact upload; run #359 passed the stronger null-attribute/no-command regression.
   - **In-game proof required:** confirm startup placeholder callbacks pause automatic control without spurious commands, then confirm normal shifting begins after the actual truck configuration arrives.
 
-- [ ] **P2 — Rate-limit repeated “cruise recovery held” diagnostics.** The original log emitted this message 60 times in one hold period.
+- [x] **P2 — Rate-limit repeated “cruise recovery held” diagnostics.** The original log emitted this message 60 times in one hold period.
   - **Implemented and merged in PR #11:** log the hold on entry and at most once per 120 telemetry updates. The diagnostic now includes current gear, current speed, saved cruise target, candidate gear range and RPM limit. The safety hold itself is unchanged.
   - **Automated proof added:** a 60-update hold emits one message; a further 70 updates emit only one additional reminder. PR #11 run #351 passed Debug and Release CTest and Release DLL artifact upload.
 
