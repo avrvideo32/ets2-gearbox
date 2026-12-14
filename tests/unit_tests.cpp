@@ -620,11 +620,13 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
         TelemetryIntegrationFixture fixture({}, config_path.string());
         CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
         CHECK(fixture.host.emit_float("truck.cruise_control", 18.0f));
+        CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
 
         for (int i = 0; i < 60; ++i)
         {
             fixture.emit_required_samples(
                 1200.0f, 18.0f, 0.30f, 0.50f, 0.0f, 6, 0.0f);
+            CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
             CHECK(fixture.host.emit_frame_end());
         }
 
@@ -643,6 +645,8 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
             CHECK(snapshot->find("CruiseTarget 18.00 m/s") != std::string::npos);
             CHECK(snapshot->find("MotorBrake OFF") != std::string::npos);
             CHECK(snapshot->find("Retarder 0") != std::string::npos);
+            CHECK(snapshot->find("FuelAmount 1000.00 L") != std::string::npos);
+            CHECK(snapshot->find("TripFuel 0.000 L") != std::string::npos);
         }
     }
 
