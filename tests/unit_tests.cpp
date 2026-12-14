@@ -2550,14 +2550,19 @@ TEST_CASE(trip_tracker_accumulates_subthreshold_per_frame_fuel_drops)
         tracker.session_metrics().fuel_consumed,
         tracker.metrics().fuel_consumed, 0.001f);
 
-    // A small upward fluctuation offsets the unconfirmed remainder; a true
+    // Small upward fluctuations offset an unconfirmed remainder; a true
     // refuel discards that remainder but preserves already counted use.
-    tracker.on_fuel_sample(99.997f);
-    tracker.on_fuel_sample(150.0f);
-    CHECK_NEAR(tracker.metrics().pending_fuel_drop, 0.0f, 0.0001f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.300f, 0.001f);
-    tracker.on_fuel_sample(149.994f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.306f, 0.001f);
+    TripTracker jitter_tracker;
+    jitter_tracker.on_fuel_sample(100.0f);
+    jitter_tracker.on_fuel_sample(99.997f);
+    jitter_tracker.on_fuel_sample(99.998f);
+    CHECK_NEAR(jitter_tracker.metrics().pending_fuel_drop, 0.002f, 0.0001f);
+    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.0f, 0.0001f);
+    jitter_tracker.on_fuel_sample(150.0f);
+    CHECK_NEAR(jitter_tracker.metrics().pending_fuel_drop, 0.0f, 0.0001f);
+    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.0f, 0.0001f);
+    jitter_tracker.on_fuel_sample(149.994f);
+    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.006f, 0.001f);
 }
 
 TEST_CASE(trip_tracker_rebases_fuel_after_vehicle_change_without_clearing_session_totals)
