@@ -52,6 +52,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - Before releasing the clutch, validate the selected gear against current speed, known ratio and the truck RPM ceiling. If it is unsafe or cannot be verified, keep the clutch held and retain a clear recovery state until a safe gear is selected.
   - **Automated proof:** a gear-2 takeover at highway speed must not release the clutch; safe gear selections may take over; late acknowledgements and explicit manual takeover must remain distinguishable.
   - **In-game proof required:** reproduce the gear-2 takeover case and record effective clutch, selected gear, speed and RPM through clutch release. Do not treat a single RPM snapshot as proof of engine damage.
+  - **Implemented on this PR:** a different gear readback during neutral recovery is accepted as a manual takeover only when the exact gear ratio is available and the predicted engine RPM is at least 150 RPM below the configured engine limit. Unsafe/unknown selections retain the recovery target and clutch hold, cancel any pending gear command, and wait for a later safe selection.
 
 ## Priority 1 — confirmed logic defects / shift quality
 
@@ -65,6 +66,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - **Required behavior:** during sustained speed loss, high cruise throttle demand, or an active hill/load-downshift holdoff, do not upshift into a gear that the truck has just demonstrated it cannot hold. After a rejected upshift, keep the failed-ratio block until speed/load has recovered with a meaningful margin; do not clear it merely because the same gear is reached again.
   - **Automated proof:** reproduce the 12 -> 11 -> 12 -> 10 and 10 -> 11 -> 10 patterns with synthetic uphill speed-loss telemetry. Verify no cruise-economy upshift occurs until speed trend and engine/load demand recover; preserve normal economy upshifts on level ground and safe protective downshifts on climbs.
   - **In-game proof:** repeat the same heavy-cargo hill route with cruise active. The gearbox should settle on a ratio it can hold instead of repeatedly upshifting into a failing ratio and immediately downshifting again.
+  - **Implemented on this PR:** cruise-economy upshifts are blocked immediately on a falling-speed sample and latched after 12 update-equivalents of speed loss. The hold clears only after 18 update-equivalents of stable/recovering speed. Protective hill/load downshifts remain enabled; regression coverage verifies the inhibit and recovery behavior.
 
 - [ ] **P1 — Prevent invalid high-RPM observations from contaminating adaptive learning.** The original log contained 18 of 82 adaptive results above 2,300 RPM, including a 14,174 RPM 1→2 result.
   - **Implemented and merged in PR #11:** adaptive observations now receive the configured truck RPM limit and are discarded if the final sample exceeds it. Saved profiles are pruned on load when a bucket's stored average RPM exceeds that truck's current limit; discarded bucket counts are logged. Normal observations remain unchanged.
