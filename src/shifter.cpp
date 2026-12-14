@@ -408,10 +408,6 @@ void Shifter::on_speed_sample(
         cruise_blocked_upshift_gear_ = cruise_shift_from_gear_ + 1;
         cruise_blocked_target_speed_ = current_cruise;
         cruise_block_updates_ = CRUISE_FAILED_GEAR_BLOCK_UPDATES;
-        cruise_shift_start_speed_ = 0.0f;
-        cruise_shift_start_target_speed_ = 0.0f;
-        cruise_shift_start_throttle_ = 0.0f;
-        cruise_shift_from_gear_ = 0;
 
         if (config.adaptive_learning_enabled &&
             learner.is_observation_pending() &&
@@ -437,6 +433,10 @@ void Shifter::on_speed_sample(
                 current_cruise, CRUISE_FAILED_GEAR_BLOCK_UPDATES);
             logger(message);
         }
+        cruise_shift_start_speed_ = 0.0f;
+        cruise_shift_start_target_speed_ = 0.0f;
+        cruise_shift_start_throttle_ = 0.0f;
+        cruise_shift_from_gear_ = 0;
     }
 
     // The telemetry gear readback arrives before on_gear_update in the frame
