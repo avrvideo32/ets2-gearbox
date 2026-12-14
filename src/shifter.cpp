@@ -44,9 +44,8 @@ constexpr float LOAD_DOWNSHIFT_THROTTLE_THRESHOLD = 0.35f;
 constexpr float LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED = 12.0f;
 constexpr float LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE = 0.02f;
 constexpr float CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.05f;
-constexpr float HILLCLIMB_MIN_SPEED_LOSS = 0.18f;
-constexpr float HILLCLIMB_CLEAR_SPEED_GAIN = 0.06f;
-constexpr float HILLCLIMB_STABLE_UPDATES_REQUIRED = 6.0f;
+constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_SPEED_LOSS_MPS = 0.18f;
+constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED = 6.0f;
 constexpr float CRUISE_FAILED_GEAR_BLOCK_UPDATES = 240.0f;
 constexpr float ADAPTIVE_RETRY_SPEED_GAIN = 0.10f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
@@ -358,44 +357,26 @@ void Shifter::on_speed_sample(
         normal_downshift_stable_updates_ = 0;
     }
 
-    const bool cruise_speed_is_falling =
-        current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD &&
-        delta <= -CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS;
-    const bool load_speed_condition =
+    // One sustained-load tracker handles both ordinary lugging and prolonged
+    // speed loss. Under cruise, small per-sample losses accumulate instead of
+    // requiring a single large speed drop.
+    const bool load_speed_not_recovering =
         current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD
-            ? cruise_speed_is_falling
+            ? delta <= 0.0f
             : delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE;
 
     if (!shift_in_progress_ &&
         throttle >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
-        load_speed_condition)
+        load_speed_not_recovering)
     {
+        if (load_downshift_stable_updates_ <= 0.0f)
+            load_downshift_reference_speed_ = new_speed - delta;
         load_downshift_stable_updates_ += elapsed;
     }
     else
     {
-        load_downshift_stable_updates_ = 0;
-    }
-
-    if (!shift_in_progress_ &&
-        config.hillclimb_downshift_enabled &&
-        throttle >= config.hillclimb_throttle_threshold)
-    {
-        if (hillclimb_downshift_stable_updates_ == 0)
-            hillclimb_reference_speed_ = new_speed;
-
-        if (delta < 0.0f)
-            hillclimb_downshift_stable_updates_ += elapsed;
-        else if (delta > HILLCLIMB_CLEAR_SPEED_GAIN)
-        {
-            hillclimb_downshift_stable_updates_ = 0;
-            hillclimb_reference_speed_ = new_speed;
-        }
-    }
-    else
-    {
-        hillclimb_downshift_stable_updates_ = 0;
-        hillclimb_reference_speed_ = new_speed;
+        load_downshift_stable_updates_ = 0.0f;
+        load_downshift_reference_speed_ = new_speed;
     }
 
     if (cruise_economy_cooldown_updates_ > 0 &&
@@ -643,20 +624,39 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const float effective_hillclimb_throttle = std::max(0.40f, config.hillclimb_throttle_threshold - grade_throttle_bias);
     const float effective_hillclimb_rpm = config.hillclimb_rpm_threshold + grade_rpm_bias + cargo_rpm_bias;
     const float effective_load_downshift_rpm = config.load_downshift_rpm + grade_rpm_bias * 0.5f + cargo_rpm_bias;
-    const bool hillclimb_downshift = config.hillclimb_downshift_enabled && g > 2 && t >= effective_hillclimb_throttle && r <= effective_hillclimb_rpm && hillclimb_downshift_stable_updates_ >= HILLCLIMB_STABLE_UPDATES_REQUIRED && hillclimb_reference_speed_ > 0.0f && hillclimb_reference_speed_ - s >= HILLCLIMB_MIN_SPEED_LOSS;
-    // Cruise-control throttle is torque demand, not proof that the current
-    // ratio is unable to hold speed. Under cruise, only allow a load downshift
-    // after a sustained, measurable speed loss; flat-speed torque corrections
-    // must not fight the cruise-economy upshift strategy.
-    const bool cruise_speed_loss_is_material =
-        !cruise || speed_delta <= -CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS;
-    const bool low_rpm_load_downshift =
+    // Escalate the same load response when speed has been falling for long
+    // enough to matter. This replaces the separate hill-climb counter/state.
+    const float accumulated_load_speed_loss =
+        load_downshift_reference_speed_ > 0.0f
+            ? std::max(0.0f, load_downshift_reference_speed_ - s)
+            : 0.0f;
+    const bool early_load_response =
+        config.hillclimb_downshift_enabled &&
+        t >= effective_hillclimb_throttle &&
+        r <= effective_hillclimb_rpm &&
+        load_downshift_stable_updates_ >=
+            LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED &&
+        accumulated_load_speed_loss >=
+            LOAD_DOWNSHIFT_EARLY_RESPONSE_SPEED_LOSS_MPS;
+    const float required_load_rpm = early_load_response
+        ? effective_hillclimb_rpm
+        : effective_load_downshift_rpm;
+    const float required_load_updates = early_load_response
+        ? LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED
+        : LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED;
+
+    // Cruise torque alone is not enough: for the ordinary load threshold the
+    // truck must have lost speed cumulatively. The early response above is
+    // reserved for a sustained, meaningful loss under heavier demand.
+    const bool load_downshift =
         g > 2 &&
         t >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
-        r <= effective_load_downshift_rpm &&
-        load_downshift_stable_updates_ >= LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED &&
-        speed_delta <= 0.0f &&
-        cruise_speed_loss_is_material;
+        r <= required_load_rpm &&
+        load_downshift_stable_updates_ >= required_load_updates &&
+        (early_load_response ||
+         (speed_delta <= 0.0f &&
+          (!cruise || accumulated_load_speed_loss >=
+              CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS)));
 
     const bool engine_brake_active =
         context.retarder_level > 0 || context.motor_brake_active;
@@ -774,7 +774,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         }
     }
 
-    if ((hillclimb_downshift || low_rpm_load_downshift) &&
+    if (load_downshift &&
         !manual_brake_active &&
         !engine_brake_active &&
         load_downshift_cooldown_updates_ == 0)
@@ -1179,10 +1179,9 @@ void Shifter::reset()
     retarder_downshift_cooldown_updates_ = 0;
 
 
-    load_downshift_stable_updates_ = 0;
-    hillclimb_downshift_stable_updates_ = 0;
-    normal_downshift_stable_updates_ = 0;
-    hillclimb_reference_speed_ = 0.0f;
+    load_downshift_stable_updates_ = 0.0f;
+    load_downshift_reference_speed_ = 0.0f;
+    normal_downshift_stable_updates_ = 0.0f;
 
     cruise_economy_cooldown_updates_ = 0;
     cruise_blocked_upshift_gear_ = 0;

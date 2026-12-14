@@ -5181,14 +5181,60 @@ TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_exp
 }
 
 
+TEST_CASE(cruise_sustained_load_downshift_uses_cumulative_speed_loss)
+{
+    Config config;
+    config.load_downshift_rpm = 900.0f;
+    config.hillclimb_rpm_threshold = 1100.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+
+    // A climb can bleed speed gradually. No individual sample loses the old
+    // 0.05 m/s threshold, but the accumulated loss reaches 0.18 m/s.
+    for (int i = 0; i < 9; ++i)
+    {
+        const float speed = 20.0f - 0.02f * static_cast<float>(i + 1);
+        shifter.on_speed_sample(
+            speed, -0.02f, 0.80f, 20.0f, 6, 1000.0f,
+            config, learner, quiet_log);
+    }
+
+    shifter.update_automatic_shifter(
+        input, 6, 1000.0f, 19.82f, -0.02f, 0.80f, 0.0f,
+        true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
+
+    // The protective downshift must also arm the existing upshift holdoff.
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    for (int i = 0; i < 40; ++i)
+        shifter.on_rpm_tick();
+
+    const float fifth_gear_rpm = context.calculate_engine_rpm(5, 19.82f);
+    shifter.update_automatic_shifter(
+        input, 5, fifth_gear_rpm, 19.82f, 0.0f, 0.20f, 0.0f,
+        true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+}
+
 TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
 {
     const PowertrainContext context = standard_powertrain();
     auto prepare_hillclimb = [&](Shifter& shifter, Config& config,
                                  AdaptiveLearner& learner) {
-        // Six decreasing-speed samples establish the hillclimb condition.
-        // RPM remains above the separate low-RPM/load threshold so this test
-        // isolates hillclimb_downshift_enabled.
+        // Six decreasing-speed samples establish the early response using
+        // the shared load tracker. RPM is above the ordinary load threshold,
+        // so this isolates the optional higher-RPM response.
         for (int i = 0; i < 6; ++i)
         {
             const float speed = 20.0f - 0.05f * static_cast<float>(i);

@@ -153,11 +153,10 @@ private:
 
     // FIX: store actual brake value for correct logging.
 
+    // Shared history for the ordinary and early sustained-load downshift.
     float load_downshift_stable_updates_ = 0.0f;
-    float hillclimb_downshift_stable_updates_ = 0.0f;
+    float load_downshift_reference_speed_ = 0.0f;
     float normal_downshift_stable_updates_ = 0.0f;
-
-    float hillclimb_reference_speed_ = 0.0f;
 
     float cruise_economy_cooldown_updates_ = 0.0f;
     float post_neutral_hold_log_updates_ = 0.0f;
