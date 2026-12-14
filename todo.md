@@ -56,7 +56,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 
 ## Shift-rule cleanup
 
-- [ ] **P1 — Keep minimum-gear enforcement behind the driver's clutch interlock.** The minimum-gear floor currently runs before the ordinary clutch guard, so it can issue a gear-up pulse while the driver is holding the clutch pedal. The enforcement condition now requires the clutch input to be released; add/retain a regression proving that the floor waits while the clutch is pressed and resumes after release. Automated CI must pass before marking complete.
+- [x] **P1 — Keep minimum-gear enforcement behind the driver's clutch interlock.** The minimum-gear floor now waits until the clutch input is released. Regression `minimum_gear_enforcement_waits_until_driver_releases_clutch` proves that no gear command is sent while the clutch is pressed and that enforcement resumes after release. PR #13 CI run #482 passed Windows Debug and Release builds and CTest.
 
 ## Priority 1 — confirmed logic defects / shift quality
 
