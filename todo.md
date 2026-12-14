@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-14  
 Branch reviewed: `main` (PR #11 is merged)  
-Log reviewed: `ecodrive2.log` (6,551 lines; 866,675 bytes; two appended runtime sessions, split at lines 3668–3669)  
+Log reviewed: `ecodrive3.log` (1,328 lines; 283,152 characters; one runtime session)  
 Merged baseline: PR #11, merge commit `4a744fb412297d06db5926827d153bc1fb98e5b0`.  
 Validation baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
@@ -10,7 +10,31 @@ This checklist records issues found by comparing the latest log with the current
 
 
 
-## Block-by-block review of `ecodrive2.log`
+## Latest block review: `ecodrive3.log`
+
+The new file contains one run with 1,328 lines. It reports a Mercedes-Benz New Actros, 12 forward gears, 20,991 kg active cargo, 12.9 km and 13m 04s of driving. The job/session report reaches 96 shifts. This run is the first evidence against the merged PR #11 baseline.
+
+- **Startup — lines 1–18:** incomplete truck metadata correctly pauses control; the real 12-gear New Actros configuration clears the gate. Cargo is restored and remains 21.0 t in the snapshots. The optional retarder registration fails and is correctly reported as `N/A`.
+- **Early cruise — lines 70–167:** normal gear changes are acknowledged. Adaptive observations are captured and saved. A load downshift from 11 to 9 is paced through intermediate gears. Some cruise-economy upshifts are rejected after a 0.15 m/s speed loss, as intended.
+- **Downhill / in-gear coast — lines 245–324:** cruise disengages and in-gear coasting downshifts one gear at a time; brake downshifts are also acknowledged.
+- **Loaded cruise / climb — lines 419–908:** load downshifts and cruise-economy upshifts continue to reverse each other. Several observations are marked `BAD`; the failed-ratio block is later cleared after a gear change into/above the rejected gear. Source review found that this clearing currently happens before the code distinguishes plugin-confirmed shifts from external/driver gear selections. The block should only clear on an external selection.
+- **Fuel — throughout the run:** fuel amount falls from 889.80 L to 820.92 L, while every `TripFuel` snapshot and all three periodic reports remain at 0.000 L. The tracker currently discards every individual delta at or below 0.005 L while still advancing its baseline. Small per-frame drops can therefore vanish indefinitely. The new implementation accumulates sub-threshold decreases and records sample/delta diagnostics; the next log must confirm the count and compare with the game's fuel display.
+- **Neutral sailing — lines 1287–1307:** neutral entry succeeds from gear 12 at 22.33 m/s with a saved target of 20.83 m/s, exactly +1.50 m/s. The downhill speed then reaches the +2.50 m/s overspeed exit; restoration is requested at 23.33 m/s. The clutch-hold input emits `dclutch -> PRESS`, but effective clutch remains 0.00 in the following samples, so the fresh `truck.effective.clutch >= 0.95` interlock correctly refuses to send a gear-up pulse. This is not a completed neutral recovery.
+- **No multi-upshift:** the log contains no `MULTI UPSHIFT` diagnostic. It does contain ordinary one-step gear-up events; M1 still needs a purpose-built acceleration run to verify multi-upshift eligibility.
+- **Final report — lines 1308–1312:** 96 shifts, one neutral-coast event, zero restore shifts, and 1.6% coasting. Fuel efficiency is not yet a trustworthy metric.
+
+## New findings from `ecodrive3.log`
+
+- [ ] **P1 — Preserve cruise-economy rejection blocks across plugin shifts.** The log shows repeated failed upshifts followed by load downshifts and further reversals on climbs. In `Shifter::on_gear_update`, the failed-gear block was cleared on any gear readback into/above that gear, even when the change acknowledged a plugin-generated shift. Move clearing to external/manual takeover branches only. Add a regression proving that a plugin acknowledgement cannot clear the block while an explicit external selection still can.
+- [ ] **P1 — Accumulate per-frame fuel deltas below the noise threshold.** The old logic dropped each decrease smaller than 0.005 L but immediately moved `current_fuel`, so repeated small decreases never accumulated. Keep a pending positive-drop remainder, offset it with small upward jitter, clear only the unconfirmed remainder on a genuine refuel, and preserve already-counted consumption. Add sub-threshold, jitter, refuel and vehicle-rebaseline tests. The next in-game run must compare sample totals with the game's fuel display.
+- [ ] **P0 — Diagnose clutch command versus actual clutch input.** At line 1301 the plugin emits `dclutch -> PRESS`, but subsequent snapshots still show effective `Clutch 0.00`. Register optional `truck.input.clutch` telemetry and report it separately from `truck.effective.clutch`. If input clutch rises but effective clutch stays at zero, investigate game/transmission semantics; if both stay zero, the semantic input is not reaching the game. Do not weaken the effective-clutch safety gate.
+- [ ] **P0 — Complete a neutral-sailing recovery cycle in game.** The only sailing interval in this run ends at the overspeed safety threshold before any gear command is authorized. After resolving the clutch telemetry diagnosis, repeat M11/M13 and verify a ratio-safe gear acknowledgement, a fresh post-ack effective-clutch sample, safe clutch release and cruise-resume behavior.
+- [ ] **P2 — Validate fuel telemetry magnitude and reporting.** Even after the accumulator fix, the raw channel movement is unusually large for the logged 12.9 km. Confirm `truck.fuel.amount` sample cadence, units and actual in-game fuel change over a known journey before trusting L/100 km or using it for fuel-learning decisions.
+- [ ] **P3 — Verify early multi-upshifts.** No `MULTI UPSHIFT` event appears in this run. Record a deliberate, sustained acceleration test with all 12 ratios available and enough throttle/speed gain; distinguish plugin-generated burst steps from manual gear inputs.
+
+**Confirmed working in this run:** valid truck metadata gate, 20.991 t cargo persistence, adaptive observation saves, expected retarder-unavailable behavior, ordinary brake/coast downshifts, and cruise-sailing entry hysteresis. **Not confirmed:** neutral recovery completion, cruise-hill stability, multi-upshift behavior, or fuel reporting accuracy. Keep `grade_detection_enabled=false` until G1–G6 are completed.
+
+## Historical review: `ecodrive2.log`
 
 The file contains **two concatenated runtime sessions**, not one continuous session. Session 1 closes at line 3668; session 2 initializes at line 3669. The first session lacks the newer PR #11 diagnostics and appears to exercise the pre-merge behavior. Treat session 2 as the relevant evidence for the merged fixes.
 
