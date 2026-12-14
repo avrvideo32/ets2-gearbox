@@ -94,7 +94,7 @@ void Config::set_defaults()
     max_forward_gear = 16;
     takeoff_gear = 1;
     multi_upshift_enabled = true;
-    multi_upshift_max_gear = 5;
+    multi_upshift_max_gear = 7;
     in_gear_coasting_enabled = true;
     cruise_sailing_enabled = true;
     coast_downshift_gears = 2;
