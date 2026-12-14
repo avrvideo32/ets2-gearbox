@@ -70,7 +70,9 @@ public:
         AdaptiveLearner& learner,
         TripTracker& tracker,
         const std::function<void(const char*)>& logger,
-        float elapsed_updates = 1.0f);
+        float elapsed_updates = 1.0f,
+        float current_speed = 0.0f,
+        const PowertrainContext& context = {});
 
     void set_multi_shift_active(bool active, int start_gear, bool priority = false);
 
@@ -166,6 +168,12 @@ private:
 
     float cruise_shift_start_speed_ = 0.0f;
     int cruise_shift_from_gear_ = 0;
+
+    // Block cruise-economy upshifts while road speed is persistently falling.
+    // Clear only after a sustained stable/recovering speed trend.
+    float cruise_speed_loss_updates_ = 0.0f;
+    float cruise_speed_recovery_updates_ = 0.0f;
+    bool cruise_speed_loss_hold_ = false;
 
     float post_shift_drive_grace_updates_ = 0.0f;
 };
