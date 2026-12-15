@@ -444,7 +444,9 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
         {
             const float success_rate = static_cast<float>(learning.successful) / static_cast<float>(learning.attempts);
             if (success_rate < 0.34f || learning.average_speed_loss > ADAPTIVE_ACCEPTABLE_SPEED_LOSS + ADAPTIVE_SPEED_LOSS_MARGIN)
-                floor = std::max(floor, std::min(CRUISE_ECONOMY_RECOVERY_RPM, floor + ADAPTIVE_RPM_STEP));
+                floor = std::max(
+                    floor,
+                    std::min(ECONOMY_FLOOR_MAX_RPM, floor + ADAPTIVE_RPM_STEP));
         }
     }
 
