@@ -1450,7 +1450,6 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         : 0;
     automatic_gearbox_return_pending_ =
         preserve_handoff && saved_return_pending;
-        preserve_handoff && saved_fallback_restore;
     automatic_gear_drive_requested_ =
         preserve_handoff && saved_drive_requested;
     automatic_gear_drive_press_sequence_ =
