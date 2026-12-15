@@ -44,6 +44,13 @@ namespace ecodrive
         inputs_[INPUT_GEARBOX_MODE_TOGGLE].display_name = "EcoDrive Gearbox Mode";
         inputs_[INPUT_GEARBOX_MODE_TOGGLE].value_type = SCS_VALUE_TYPE_bool;
 
+        // This is distinct from transemi: it selects Drive after the gearbox
+        // has entered Automatic mode. It is intentionally not sent on Neutral
+        // entry, because that would terminate the free-coasting phase.
+        inputs_[INPUT_GEAR_DRIVE].name = "geardrive";
+        inputs_[INPUT_GEAR_DRIVE].display_name = "EcoDrive Select Drive";
+        inputs_[INPUT_GEAR_DRIVE].value_type = SCS_VALUE_TYPE_bool;
+
         device_.name = "ecodrive";
         device_.display_name = "EcoDrive";
         device_.type = SCS_INPUT_DEVICE_TYPE_semantical;
@@ -95,6 +102,13 @@ namespace ecodrive
         {
             bool expected = false;
             return gearbox_mode_toggle_pending_.compare_exchange_strong(
+                expected, true, std::memory_order_acq_rel);
+        }
+
+        if (command == Command::gear_drive)
+        {
+            bool expected = false;
+            return gear_drive_pending_.compare_exchange_strong(
                 expected, true, std::memory_order_acq_rel);
         }
 
@@ -203,7 +217,9 @@ namespace ecodrive
             log_message("EcoDrive: cruise confirmed active; remaining resume retries cancelled.");
     }
 
-    void InputDevice::cancel_pending_commands(bool preserve_gearbox_mode_toggle)
+    void InputDevice::cancel_pending_commands(
+        bool preserve_gearbox_mode_toggle,
+        bool preserve_gear_drive)
     {
         std::lock_guard<std::mutex> lock(event_mutex_);
         pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
@@ -214,6 +230,8 @@ namespace ecodrive
         cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
         if (!preserve_gearbox_mode_toggle)
             gearbox_mode_toggle_pending_.store(false, std::memory_order_release);
+        if (!preserve_gear_drive)
+            gear_drive_pending_.store(false, std::memory_order_release);
         // Temporary inactivity keeps a queued transemi press aligned with the
         // coasting controller's preserved mode state. A true lifecycle reset
         // explicitly opts out and drops an unsent old-session toggle.
@@ -276,6 +294,7 @@ namespace ecodrive
             cruise_resume_attempts_left_.store(0, std::memory_order_release);
             cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
             gearbox_mode_toggle_pending_.store(false, std::memory_order_release);
+            gear_drive_pending_.store(false, std::memory_order_release);
             clutch_hold_.store(false, std::memory_order_release);
 
             // The SDK removes the device before scs_input_shutdown. There is
@@ -311,6 +330,7 @@ namespace ecodrive
         case INPUT_NEUTRAL: name = "gear0"; break;
         case INPUT_CLUTCH: name = "dclutch"; break;
         case INPUT_GEARBOX_MODE_TOGGLE: name = "transemi"; break;
+        case INPUT_GEAR_DRIVE: name = "geardrive"; break;
         default: return;
         }
 
@@ -390,6 +410,17 @@ namespace ecodrive
             release_pending_ = true;
             gearbox_mode_toggle_press_count_.fetch_add(1, std::memory_order_acq_rel);
             log_input_event(INPUT_GEARBOX_MODE_TOGGLE, true);
+            return SCS_RESULT_ok;
+        }
+
+        if (gear_drive_pending_.exchange(false, std::memory_order_acq_rel))
+        {
+            event_info->input_index = static_cast<scs_u32_t>(INPUT_GEAR_DRIVE);
+            event_info->value_bool.value = 1;
+            release_input_index_ = INPUT_GEAR_DRIVE;
+            release_pending_ = true;
+            gear_drive_press_count_.fetch_add(1, std::memory_order_acq_rel);
+            log_input_event(INPUT_GEAR_DRIVE, true);
             return SCS_RESULT_ok;
         }
 
@@ -484,7 +515,8 @@ namespace ecodrive
             break;
 
         case Command::gearbox_mode_toggle:
-            // Handled through its dedicated priority slot above.
+        case Command::gear_drive:
+            // Handled through their dedicated priority slots above.
             return SCS_RESULT_not_found;
 
         case Command::cruise_resume:
