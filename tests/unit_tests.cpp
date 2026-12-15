@@ -3391,7 +3391,7 @@ TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_g
     CHECK(std::any_of(messages.begin(), messages.end(),
         [](const std::string& value)
         {
-            return value.find("Automatic gearbox gear 2 does not match calculated cruise gear") != std::string::npos;
+            return value.find("Automatic gearbox gear 2 rejected") != std::string::npos;
         }));
 
     // Sixth is safe at the same road speed, so accept it and queue the return
@@ -3574,6 +3574,13 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     int requested_gear = 0;
     ShiftPurpose purpose = ShiftPurpose::none;
     float shift_wait_updates = 0.0f;
+    // Before geardrive is actually emitted, a forward gear readback cannot
+    // complete the handoff (it could be stale or pre-existing telemetry).
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 4, 6, 13.9f, context, config, quiet_log));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.is_restore_in_progress());
+
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates,
@@ -3590,13 +3597,6 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 6u);
     CHECK_EQ(event.value_bool.value, 0);
-
-    // Before geardrive is actually emitted, a forward gear readback cannot
-    // complete the handoff (it could be stale or pre-existing telemetry).
-    CHECK(!coasting.accept_automatic_gear_selection(
-        input, 4, 6, 13.9f, context, config, quiet_log));
-    CHECK(coasting.is_automatic_gearbox_handoff());
-    CHECK(coasting.is_restore_in_progress());
 
     // Even after many minutes of simulated update time in Neutral, stay in
     // Automatic. There is no timer-driven return toggle, clutch hold or
@@ -3690,8 +3690,27 @@ TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cr
     CHECK_EQ(event.value_bool.value, 0);
 
     // Saved cruise speed makes this a restore that must resume cruise.
-    coasting.accept_automatic_gear_selection(
-        input, 6, 6, 18.14f, context, config, quiet_log);
+    // Deliver the protected restore's separate Drive command before accepting
+    // the selected forward gear.
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK(event.value_bool.value == 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, context, config, quiet_log));
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!coasting.is_restore_in_progress());
 

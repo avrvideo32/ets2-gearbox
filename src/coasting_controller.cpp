@@ -1048,9 +1048,14 @@ bool CoastingController::accept_automatic_gear_selection(
     // after transemi. ETS2 must also have received the separate geardrive
     // command, otherwise a pre-existing/manual gear could be mistaken for the
     // Automatic transmission's recovery selection.
-    if (!automatic_gear_drive_requested_ ||
-        input.gear_drive_press_count() <=
-            automatic_gear_drive_press_sequence_)
+    // When the plugin has started a protected restore, require proof that
+    // its separate Drive request was delivered before treating a readback as
+    // the game's recovery selection. An earlier game-selected Drive/gear
+    // transition is still valid when no protected restore has started.
+    if (restore_in_progress_ &&
+        (!automatic_gear_drive_requested_ ||
+         input.gear_drive_press_count() <=
+             automatic_gear_drive_press_sequence_))
     {
         return false;
     }
