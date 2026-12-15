@@ -20,6 +20,10 @@ constexpr float MAX_SHIFT_WAIT_GEAR_UPDATES = 120.0f;
 // recovery and releasing the clutch.
 constexpr float MAX_RESTORE_SHIFT_WAIT_GEAR_UPDATES = 120.0f;
 constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
+constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
+// Require a short stable stop before correcting a tall gear. At 60 Hz this
+// is 100 ms; elapsed update-equivalents keep the debounce frame-rate neutral.
+constexpr float STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED = 6.0f;
 constexpr float POST_SHIFT_DRIVE_GRACE_UPDATES = 25.0f;
 constexpr float MULTI_UPSHIFT_STRONG_THROTTLE = 0.45f;
 constexpr float MULTI_UPSHIFT_MIN_SPEED_GAIN = 0.01f;
@@ -574,26 +578,112 @@ void Shifter::on_cruise_changed(
     }
 }
 
-void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context)
+void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates)
 {
-    // Never send sequential gear pulses while ETS2 owns the gearbox in
-    // Automatic mode for a neutral recovery handoff.
     if (coasting.is_automatic_gearbox_handoff())
+    {
+        standstill_stable_updates_ = 0.0f;
         return;
+    }
 
     const bool effective_power_request = t > THROTTLE_RELEASE_THRESHOLD;
     const bool manual_brake_active = is_brake_active();
-    if (g == 0 && effective_power_request) { if (!shift_in_progress_ && !coasting.is_restore_in_progress()) coasting.start_restore_if_needed(input, g, s, t, cruise, true, shift_in_progress_, minimum_gear, effective_max_gear, config, logger, context); return; }
-    // A sequential neutral restore owns every forward-gear command until its
-    // acknowledgement/clutch state machine completes. Do not layer minimum-
-    // gear or ordinary automatic shifts over a transient clutch readback.
+    if (g == 0 && effective_power_request)
+    {
+        standstill_stable_updates_ = 0.0f;
+        if (!shift_in_progress_ && !coasting.is_restore_in_progress())
+            coasting.start_restore_if_needed(
+                input, g, s, t, cruise, true, shift_in_progress_,
+                minimum_gear, effective_max_gear, config, logger, context);
+        return;
+    }
+
     if (coasting.is_restore_in_progress())
+    {
+        standstill_stable_updates_ = 0.0f;
+        return;
+    }
+
+    // The telemetry layer already validates freshness; reject invalid gears
+    // locally too, so no stop correction can ever target Neutral or Reverse.
+    if (g < 1 || g > effective_max_gear)
+    {
+        standstill_stable_updates_ = 0.0f;
+        return;
+    }
+
+    const bool at_standstill =
+        std::isfinite(s) && std::fabs(s) <= STANDSTILL_SPEED_THRESHOLD;
+    if (at_standstill)
+    {
+        const float safe_elapsed_updates =
+            std::isfinite(elapsed_updates)
+                ? std::clamp(elapsed_updates, 0.0f, 15.0f)
+                : 0.0f;
+        standstill_stable_updates_ += safe_elapsed_updates;
+    }
+    else
+    {
+        standstill_stable_updates_ = 0.0f;
+    }
+
+    // A selected step must be acknowledged before another can be sent.
+    if (shift_in_progress_)
         return;
 
-    const bool is_coasting = !throttle_active && !effective_power_request && !manual_brake_active;
-    if (g < 1 || g > effective_max_gear || shift_in_progress_) return;
-    if (minimum_gear_locked && minimum_gear >= 1 && minimum_gear <= effective_max_gear && g < minimum_gear && !is_coasting && clutch <= 0.10f) { if (input.request_command(InputDevice::Command::gear_up)) { shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::automatic; shift_wait_updates_ = 0; } return; }
-    if (clutch > 0.10f) return;
+    const bool is_coasting =
+        !throttle_active && !effective_power_request && !manual_brake_active;
+
+    if (at_standstill)
+    {
+        const int safe_maximum_gear = std::max(1, effective_max_gear);
+        const int takeoff_gear =
+            std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
+        if (clutch > 0.10f ||
+            standstill_stable_updates_ <
+                STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
+            return;
+
+        if (g > takeoff_gear &&
+            input.request_command(InputDevice::Command::gear_down))
+        {
+            shift_in_progress_ = true;
+            requested_gear_ = g - 1;
+            shift_purpose_ = ShiftPurpose::automatic;
+            shift_wait_updates_ = 0.0f;
+            set_multi_shift_active(false, 0);
+
+            if (config.shift_logging && logger)
+            {
+                char message[192];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: STANDSTILL TAKEOFF downshift %d -> %d | configured gear %d | stable stop %.0f updates",
+                    g, g - 1, takeoff_gear, standstill_stable_updates_);
+                logger(message);
+            }
+        }
+        // Do not upshift from a stop or let ordinary logic undo the correction.
+        return;
+    }
+
+    if (minimum_gear_locked && minimum_gear >= 1 &&
+        minimum_gear <= effective_max_gear &&
+        g < minimum_gear && !is_coasting && clutch <= 0.10f)
+    {
+        if (input.request_command(InputDevice::Command::gear_up))
+        {
+            shift_in_progress_ = true;
+            requested_gear_ = g + 1;
+            shift_purpose_ = ShiftPurpose::automatic;
+            shift_wait_updates_ = 0;
+        }
+        return;
+    }
+
+    if (clutch > 0.10f)
+        return;
+
     if (!coasting.is_post_neutral_recovery())
     {
         post_neutral_hold_logged_ = false;
@@ -1401,6 +1491,7 @@ void Shifter::reset()
     requested_gear_ = 0;
     shift_purpose_ = ShiftPurpose::none;
     shift_wait_updates_ = 0;
+    standstill_stable_updates_ = 0.0f;
     set_multi_shift_active(false, 0);
     last_automatic_shift_time_ = {};
 

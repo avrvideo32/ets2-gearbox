@@ -6807,6 +6807,180 @@ TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
     CHECK_EQ(event.value_bool.value, 1);
 }
 
+
+TEST_CASE(shifter_corrects_stopped_high_gear_one_acknowledged_step_at_a_time)
+{
+    Config config; config.takeoff_gear = 2;
+    Shifter shifter; InputDevice input; CoastingController coasting;
+    AdaptiveLearner learner; TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    const auto update = [&](int gear, float elapsed)
+    {
+        shifter.update_automatic_shifter(input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, elapsed);
+    };
+    const auto ack = [&](int from, int to)
+    {
+        shifter.on_gear_update(input, to, from, 6, config, coasting, learner, tracker,
+            quiet_log, 1.0f, 0.0f, context);
+    };
+    scs_input_event_t event{};
+
+    update(5, 6.0f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::automatic);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u); CHECK(event.value_bool.value != 0);
+
+    update(5, 1.0f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u); CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+
+    ack(5, 4); update(4, 1.0f);
+    CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 3);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u); CHECK(event.value_bool.value != 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    ack(4, 3); update(3, 1.0f);
+    CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u); CHECK(event.value_bool.value != 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    ack(3, 2); update(2, 1.0f);
+    CHECK(!shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
+}
+
+TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
+{
+    Config config; config.takeoff_gear = 2;
+    Shifter shifter; InputDevice input; CoastingController coasting;
+    AdaptiveLearner learner; TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+    const auto update = [&](int gear, float speed, float elapsed)
+    {
+        shifter.update_automatic_shifter(input, gear, 900.0f, speed, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, elapsed);
+    };
+    update(5, 0.51f, 30.0f); update(5, 0.60f, 30.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+
+    update(5, 0.50f, 5.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    update(5, 0.50f, 1.0f);
+    CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(input, 4, 5, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 0.50f, context);
+    update(4, 0.51f, 30.0f); update(4, 0.50f, 5.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    update(4, 0.50f, 1.0f);
+    CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 3);
+}
+
+TEST_CASE(shifter_standstill_takeoff_respects_clutch_and_existing_shift_interlocks)
+{
+    Config config; config.takeoff_gear = 2;
+    Shifter shifter; InputDevice input; CoastingController coasting; AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+    const auto update = [&](float clutch)
+    {
+        shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.8f, clutch,
+            false, 0.0f, true, 5, true, 6, config, coasting, learner, quiet_log, context, 6.0f);
+    };
+    update(0.5f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    update(0.0f);
+    CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+}
+
+TEST_CASE(shifter_standstill_takeoff_does_not_upshift_from_a_lower_gear)
+{
+    Config config; config.takeoff_gear = 2;
+    Shifter shifter; InputDevice input; CoastingController coasting; AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+    shifter.update_automatic_shifter(input, 1, 900.0f, 0.0f, 0.0f, 0.8f, 0.0f,
+        false, 0.0f, true, 5, true, 6, config, coasting, learner, quiet_log, context, 6.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_standstill_takeoff_does_not_override_neutral_reverse_or_pending_shift)
+{
+    Config config; config.takeoff_gear = 2;
+    Shifter shifter; InputDevice input; CoastingController coasting; AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+    const auto update = [&](int gear)
+    {
+        shifter.update_automatic_shifter(input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+    };
+    update(0); update(-1);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    shifter.set_shift_in_progress(true); shifter.set_requested_gear(4);
+    shifter.set_shift_purpose(ShiftPurpose::automatic);
+    update(5);
+    CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_standstill_takeoff_waits_until_protected_recovery_ends)
+{
+    Config config; config.takeoff_gear = 2;
+    Shifter shifter; InputDevice input; CoastingController coasting; AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+    coasting.set_restore_in_progress(true);
+    shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    coasting.set_restore_in_progress(false);
+    shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+    CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 4);
+}
+
+TEST_CASE(shifter_standstill_takeoff_yields_during_automatic_gearbox_handoff)
+{
+    Config config; config.takeoff_gear = 2;
+    Shifter shifter; InputDevice input; CoastingController coasting; AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+    CHECK(coasting.start_cruise_sailing(input, 12, 21.5f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 12, config, quiet_log);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u); CHECK(event.value_bool.value != 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u); CHECK_EQ(event.value_bool.value, 0);
+    shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 60.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+}
+
 TEST_CASE(minimum_gear_enforcement_waits_until_driver_releases_clutch)
 {
     Config config;
@@ -6819,7 +6993,7 @@ TEST_CASE(minimum_gear_enforcement_waits_until_driver_releases_clutch)
     // The takeoff-gear floor must not send a gear command while the driver
     // has the clutch pedal pressed. It may enforce the floor after release.
     shifter.update_automatic_shifter(
-        input, 1, 900.0f, 0.0f, 0.0f, 0.5f, 0.5f,
+        input, 1, 900.0f, 5.0f, 0.0f, 0.5f, 0.5f,
         false, 0.0f, true, 3, true, 6,
         config, coasting, learner, quiet_log, context);
 
@@ -6831,7 +7005,7 @@ TEST_CASE(minimum_gear_enforcement_waits_until_driver_releases_clutch)
         SCS_RESULT_not_found);
 
     shifter.update_automatic_shifter(
-        input, 1, 900.0f, 0.0f, 0.0f, 0.5f, 0.0f,
+        input, 1, 900.0f, 5.0f, 0.0f, 0.5f, 0.0f,
         false, 0.0f, true, 3, true, 6,
         config, coasting, learner, quiet_log, context);
 
