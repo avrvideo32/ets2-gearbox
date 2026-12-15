@@ -561,6 +561,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool effective_power_request = t > THROTTLE_RELEASE_THRESHOLD;
     const bool manual_brake_active = is_brake_active();
     if (g == 0 && effective_power_request) { if (!shift_in_progress_ && !coasting.is_restore_in_progress()) coasting.start_restore_if_needed(input, g, s, t, cruise, true, shift_in_progress_, minimum_gear, effective_max_gear, config, logger, context); return; }
+    // A sequential neutral restore owns every forward-gear command until its
+    // acknowledgement/clutch state machine completes. Do not layer minimum-
+    // gear or ordinary automatic shifts over a transient clutch readback.
+    if (coasting.is_restore_in_progress())
+        return;
+
     const bool is_coasting = !throttle_active && !effective_power_request && !manual_brake_active;
     if (g < 1 || g > effective_max_gear || shift_in_progress_) return;
     if (minimum_gear_locked && minimum_gear >= 1 && minimum_gear <= effective_max_gear && g < minimum_gear && !is_coasting && clutch <= 0.10f) { if (input.request_command(InputDevice::Command::gear_up)) { shift_in_progress_ = true; requested_gear_ = g + 1; shift_purpose_ = ShiftPurpose::automatic; shift_wait_updates_ = 0; } return; }
@@ -734,6 +740,48 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
         if (block_upshifts)
             load_downshift_upshift_block_updates_ = LOAD_DOWNSHIFT_UPSHIFT_BLOCK_UPDATES;
+
+        // A LOAD downshift is direct evidence that a recent cruise-economy
+        // upshift selected a ratio the truck cannot sustain under the current
+        // load/grade. This can happen long after the short shift cooldown (and
+        // even after the learner's two-second observation), so latch the weak
+        // ratio here rather than waiting for the early speed-loss monitor.
+        const bool rejected_recent_cruise_gear =
+            purpose == ShiftPurpose::load_downshift &&
+            cruise &&
+            cruise_shift_from_gear_ > 0 &&
+            g == cruise_shift_from_gear_ + 1 &&
+            std::fabs(cruise_shift_start_target_speed_ - cruise_target) <=
+                CRUISE_TARGET_SPEED_TOLERANCE;
+        if (rejected_recent_cruise_gear)
+        {
+            cruise_blocked_upshift_gear_ = g;
+            cruise_blocked_target_speed_ = cruise_target;
+            cruise_block_updates_ = CRUISE_FAILED_GEAR_BLOCK_UPDATES;
+
+            if (std::isfinite(context.grade_percent) &&
+                context.grade_percent >= UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD)
+            {
+                uphill_bad_upshift_cooldown_updates_ =
+                    UPHILL_BAD_UPSHIFT_COOLDOWN_UPDATES;
+            }
+
+            if (config.shift_logging && logger)
+            {
+                char message[240];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: cruise upshift gear %d blocked after sustained-load downshift | retry block %.0f updates | grade %.1f%%",
+                    g, CRUISE_FAILED_GEAR_BLOCK_UPDATES,
+                    context.grade_percent);
+                logger(message);
+            }
+
+            cruise_shift_start_speed_ = 0.0f;
+            cruise_shift_start_target_speed_ = 0.0f;
+            cruise_shift_start_throttle_ = 0.0f;
+            cruise_shift_from_gear_ = 0;
+        }
 
         if (config.shift_logging && logger)
         {
@@ -1195,7 +1243,19 @@ void Shifter::on_gear_update(
             learner.mark_shift_acknowledged(acknowledged_wait_updates);
 
         if (purpose == ShiftPurpose::cruise_economy)
+        {
             cruise_economy_cooldown_updates_ = CRUISE_ECONOMY_COOLDOWN_UPDATES;
+        }
+        else
+        {
+            // Any other acknowledged gear change supersedes the pending
+            // cruise-economy observation. A LOAD downshift has already copied
+            // its failed-ratio evidence into the persistent retry block.
+            cruise_shift_start_speed_ = 0.0f;
+            cruise_shift_start_target_speed_ = 0.0f;
+            cruise_shift_start_throttle_ = 0.0f;
+            cruise_shift_from_gear_ = 0;
+        }
 
         coasting.on_shift_confirmed(
             input, purpose, g, effective_max_gear, config, logger);
