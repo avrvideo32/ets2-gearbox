@@ -193,6 +193,12 @@ namespace ecodrive
             static_cast<int>(Command::none), std::memory_order_release);
     }
 
+    void InputDevice::cancel_gear_drive_command()
+    {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        gear_drive_pending_.store(false, std::memory_order_release);
+    }
+
     void InputDevice::notify_cruise_active()
     {
         if (shutdown_.load(std::memory_order_acquire))
