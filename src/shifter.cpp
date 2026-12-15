@@ -368,28 +368,38 @@ void Shifter::on_speed_sample(
         throttle >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD)
     {
         if (load_downshift_stable_updates_ <= 0.0f)
+        {
             load_downshift_reference_speed_ = new_speed - delta;
+            load_downshift_recovery_speed_gain_ = 0.0f;
+        }
 
         if (delta <= 0.0f)
         {
             load_downshift_stable_updates_ += elapsed;
+            load_downshift_recovery_speed_gain_ = 0.0f;
         }
-        else if (new_speed - load_downshift_reference_speed_ >=
-                 LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS)
+        else
         {
-            // Compare accumulated road-speed recovery in m/s, not a
-            // per-update delta (which is m/s per 1/60-second equivalent).
-            load_downshift_stable_updates_ = 0.0f;
-            load_downshift_reference_speed_ = new_speed;
+            // delta is m/s per 60 Hz update-equivalent, not m/s. Accumulate
+            // positive changes so small, realistic truck acceleration clears
+            // the history after 0.06 m/s of total recovery.
+            load_downshift_recovery_speed_gain_ += delta;
+            if (load_downshift_recovery_speed_gain_ >=
+                LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS)
+            {
+                load_downshift_stable_updates_ = 0.0f;
+                load_downshift_reference_speed_ = new_speed;
+                load_downshift_recovery_speed_gain_ = 0.0f;
+            }
         }
-        // A small positive speed change neither advances nor clears the
-        // tracker. Under cruise, a steady speed by itself never accumulates
-        // enough history to request a downshift.
+        // Small positive changes neither advance nor erase the history until
+        // their accumulated recovery reaches the threshold.
     }
     else
     {
         load_downshift_stable_updates_ = 0.0f;
         load_downshift_reference_speed_ = new_speed;
+        load_downshift_recovery_speed_gain_ = 0.0f;
     }
 
     if (cruise_economy_cooldown_updates_ > 0 &&
@@ -1313,6 +1323,7 @@ void Shifter::reset()
 
     load_downshift_stable_updates_ = 0.0f;
     load_downshift_reference_speed_ = 0.0f;
+    load_downshift_recovery_speed_gain_ = 0.0f;
     normal_downshift_stable_updates_ = 0.0f;
 
     cruise_economy_cooldown_updates_ = 0;
