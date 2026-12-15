@@ -238,9 +238,9 @@ namespace ecodrive
             gearbox_mode_toggle_pending_.store(false, std::memory_order_release);
         if (!preserve_gear_drive)
             gear_drive_pending_.store(false, std::memory_order_release);
-        // Temporary inactivity keeps a queued transemi press aligned with the
-        // coasting controller's preserved mode state. A true lifecycle reset
-        // explicitly opts out and drops an unsent old-session toggle.
+        // Temporary inactivity keeps queued transemi/geardrive presses
+        // aligned with the coasting controller's preserved handoff state. A
+        // true lifecycle reset explicitly opts out and drops unsent inputs.
         set_clutch_hold(false);
     }
 
@@ -270,10 +270,11 @@ namespace ecodrive
         if (!is_active)
         {
             // A device can become inactive after a command was queued or a
-            // button was pressed. Clear commands and desired clutch state, but
-            // preserve release_pending_/clutch_applied_: if SCS activates the
-            // device again, the next poll must still release any button that
-            // had already been delivered as pressed.
+            // button was pressed. Clear ordinary commands and desired clutch
+            // state, but preserve mode/Drive handoff requests plus
+            // release_pending_/clutch_applied_: if SCS activates the device
+            // again, it can finish the same transaction and release any
+            // button that had already been delivered as pressed.
             cancel_pending_commands();
             log_message("EcoDrive: SCS semantic input device INACTIVE; pending commands cancelled.");
             return;
