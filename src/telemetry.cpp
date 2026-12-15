@@ -159,12 +159,13 @@ Telemetry::Telemetry(InputDevice& input_device, std::string config_path)
 
 void Telemetry::reset_runtime_state()
 {
-    input_device_.cancel_pending_commands(false);
+    // Telemetry can be restarted while the SCS semantic input device and the
+    // game's gearbox mode remain alive. Preserve an in-flight Automatic
+    // handoff as one transaction rather than forgetting the mode but leaving
+    // ETS2 in Automatic. A fresh process starts with an empty controller.
+    input_device_.cancel_pending_commands();
     shifter_.reset();
-    // A real telemetry lifecycle boundary ends this plugin-owned mode
-    // transaction. Temporary input inactivity and engine-stop paths use the
-    // default reset() and preserve an in-flight Automatic handoff.
-    coasting_.reset(false);
+    coasting_.reset();
     adaptive_learner_.cancel_observation();
 
     powertrain_context_ = {};
