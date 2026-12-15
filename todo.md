@@ -160,7 +160,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - Issue one `geardown` step at a time and wait for the corresponding gear telemetry acknowledgement before sending the next step. Stop exactly at the configured takeoff gear. Preserve existing shift, clutch, stale-telemetry, reverse/neutral, Sequential/Automatic-handoff and protected-restore interlocks. Re-arm for a later stop after the vehicle has moved away from standstill.
   - **Automated proof required:** starting stopped in gears above the takeoff setting steps down one gear per acknowledgement until the configured gear; no correction occurs above the standstill threshold, in Neutral or Reverse, during a pending shift, or during protected/Automatic recovery; movement away from and back to standstill allows a new correction.
   - **In-game proof required:** start in 4th/5th, brake to a complete stop, and verify a paced return to the configured takeoff gear without gear hunting or commands while still rolling. Also confirm ordinary low-speed braking does not trigger an early standstill correction.
-  - **Status:** behaviour approved by the user; implementation and tests remain open.
+  - **Status:** implemented in Sequential control with a six-update-equivalent stable-stop debounce. It issues one gear-down command and waits for telemetry acknowledgement before each next step, stops at the configured gear, yields to Automatic handoff/protected restore, ignores Neutral/Reverse/pending shifts and the clutch interlock, and re-arms after moving away. Automated regression coverage added; in-game stop-and-launch validation remains open.
 
 ## Priority 1 — persistent truck knowledge base
 

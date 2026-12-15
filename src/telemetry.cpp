@@ -1344,7 +1344,7 @@ void Telemetry::on_frame_end()
     }
     else
     {
-        shifter_.update_automatic_shifter(input_device_, current_gear, rpm, speed_abs, speed_delta_, sim_throttle, clutch, cruise_active(), cruise, throttle_active_, min_gear, minimum_gear_locked_.load(std::memory_order_relaxed), max_gear, config_, coasting_, adaptive_learner_, logger, context);
+        shifter_.update_automatic_shifter(input_device_, current_gear, rpm, speed_abs, speed_delta_, sim_throttle, clutch, cruise_active(), cruise, throttle_active_, min_gear, minimum_gear_locked_.load(std::memory_order_relaxed), max_gear, config_, coasting_, adaptive_learner_, logger, context, elapsed_updates);
     }
 
     // Drain after both shift-confirmation and automatic-shift processing so

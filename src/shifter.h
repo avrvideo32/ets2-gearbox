@@ -59,7 +59,8 @@ public:
         CoastingController& coasting,
         AdaptiveLearner& learner,
         const std::function<void(const char*)>& logger,
-        const PowertrainContext& context = {});
+        const PowertrainContext& context = {},
+        float elapsed_updates = 1.0f);
 
     void on_gear_update(
         InputDevice& input,
@@ -142,6 +143,7 @@ private:
     int requested_gear_ = 0;
     ShiftPurpose shift_purpose_ = ShiftPurpose::none;
     float shift_wait_updates_ = 0.0f;
+    float standstill_stable_updates_ = 0.0f;
 
     std::chrono::steady_clock::time_point last_automatic_shift_time_{};
 
