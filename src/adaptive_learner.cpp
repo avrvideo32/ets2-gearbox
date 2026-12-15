@@ -404,7 +404,9 @@ std::size_t AdaptiveLearner::discard_observations_above_rpm(float maximum_rpm)
     std::size_t discarded = 0;
     for (ShiftLearning& learning : shift_learning_)
     {
-        if (learning.attempts > 0 && learning.average_rpm_after > maximum_rpm)
+        if (learning.attempts > 0 &&
+            (learning.average_rpm_after > maximum_rpm ||
+             learning.peak_rpm_after > maximum_rpm))
         {
             learning = {};
             ++discarded;

@@ -1152,7 +1152,7 @@ void Telemetry::on_frame_end()
         current_gear, speed_abs, rpm, clutch,
         shifter_.is_shift_in_progress(), gear_stable_for_learning);
     trip_tracker_.on_rpm_sample(rpm, speed_abs, current_gear, dt);
-    trip_tracker_.on_fuel_sample(fuel);
+    trip_tracker_.on_fuel_sample(fuel, now);
 
     coasting_.on_throttle_sample(
         sim_throttle, driver_throttle, current_gear,
@@ -1455,7 +1455,6 @@ void Telemetry::on_frame_end()
         char retarder_text[16];
         char fuel_amount_text[40];
         char fuel_delta_text[40];
-        char fuel_pending_text[40];
         char trip_fuel_text[40];
         unsigned long long fuel_samples = 0;
         if (driver_throttle_available)
@@ -1503,25 +1502,21 @@ void Telemetry::on_frame_end()
             std::snprintf(
                 fuel_delta_text, sizeof(fuel_delta_text), "%.4f L",
                 fuel_metrics.last_fuel_delta);
-            std::snprintf(
-                fuel_pending_text, sizeof(fuel_pending_text), "%.4f L",
-                fuel_metrics.pending_fuel_drop);
             fuel_samples = trip_tracker_.session_metrics().fuel_sample_count;
         }
         else
         {
             std::snprintf(fuel_amount_text, sizeof(fuel_amount_text), "N/A");
             std::snprintf(fuel_delta_text, sizeof(fuel_delta_text), "N/A");
-            std::snprintf(fuel_pending_text, sizeof(fuel_pending_text), "N/A");
             std::snprintf(trip_fuel_text, sizeof(trip_fuel_text), "N/A");
         }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelDelta %s | FuelPending %s | FuelSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
             mode, rpm, speed_abs, speed_delta_, sim_throttle,
             driver_throttle_text, brake, clutch, input_clutch_text, current_gear,
             cruise_target_text, context.grade_percent, motor_brake_text,
-            retarder_text, fuel_amount_text, fuel_delta_text, fuel_pending_text,
+            retarder_text, fuel_amount_text, fuel_delta_text,
             fuel_samples, trip_fuel_text,
             context.cargo_mass_kg / 1000.0f,
             context.speed_limit_mps * 3.6f);

@@ -26,7 +26,6 @@ namespace ecodrive
             float initial_fuel = -1.0f;
             float current_fuel = -1.0f;
             float fuel_consumed = 0.0f;
-            float pending_fuel_drop = 0.0f;
             float last_fuel_delta = 0.0f;
             unsigned long long fuel_sample_count = 0;
         };
@@ -34,7 +33,10 @@ namespace ecodrive
         TripTracker() = default;
 
         void on_rpm_sample(float rpm, float speed, int gear, float dt);
-        void on_fuel_sample(float fuel_amount);
+        void on_fuel_sample(
+            float fuel_amount,
+            std::chrono::steady_clock::time_point sample_time =
+                std::chrono::steady_clock::now());
         void reset_fuel_baseline();
         void on_shift_confirmed(ShiftPurpose purpose, int previous_gear, int current_gear);
 
@@ -48,8 +50,23 @@ namespace ecodrive
         const Metrics& session_metrics() const { return session_metrics_; }
 
     private:
+        struct FuelAccountingState
+        {
+            bool initialized = false;
+            float baseline = -1.0f;
+            std::chrono::steady_clock::time_point last_accounted_time{};
+        };
+
+        static void update_fuel_accounting(
+            Metrics& metrics,
+            FuelAccountingState& state,
+            float fuel_amount,
+            std::chrono::steady_clock::time_point sample_time);
+
         Metrics metrics_{};
         Metrics session_metrics_{};
         std::chrono::steady_clock::time_point last_periodic_summary_time_{};
+        FuelAccountingState job_fuel_state_{};
+        FuelAccountingState session_fuel_state_{};
     };
 }
