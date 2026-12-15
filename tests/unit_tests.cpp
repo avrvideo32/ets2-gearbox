@@ -4542,14 +4542,17 @@ TEST_CASE(shifter_restore_retries_are_bounded_and_manual_gear_change_takes_over)
 
     // Selecting a different gear is the explicit manual takeover path.
     const PowertrainContext safe_context = standard_powertrain();
+    // Gear 6 is the exact precomputed restore target, so it is correctly
+    // treated as a game-selected restore acknowledgement. Use adjacent
+    // ratio-verified gear 5 to model an explicit manual takeover.
     shifter.on_gear_update(
-        input, 6, 0, 6, config, coasting, learner, tracker, quiet_log,
+        input, 5, 0, 6, config, coasting, learner, tracker, quiet_log,
         1.0f, 18.14f, safe_context);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!coasting.is_restore_retry_exhausted());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
-    CHECK_EQ(coasting.remembered_gear(), 6);
+    CHECK_EQ(coasting.remembered_gear(), 5);
 }
 
 TEST_CASE(shifter_neutral_selection_aborts_exhausted_restore_and_releases_clutch)
@@ -4647,17 +4650,17 @@ TEST_CASE(shifter_restore_rejects_unsafe_manual_takeover_until_safe_gear_is_sele
 
     // A later ratio-verified gear with a safe predicted RPM is an allowed
     // manual takeover and is the only path that releases the clutch hold.
-    const float safe_landing_rpm = context.calculate_engine_rpm(6, 18.14f);
+    const float safe_landing_rpm = context.calculate_engine_rpm(5, 18.14f);
     CHECK(safe_landing_rpm > 0.0f);
     CHECK(safe_landing_rpm < context.rpm_limit - 150.0f);
     shifter.on_gear_update(
-        input, 6, 2, 6, config, coasting, learner, tracker, quiet_log,
+        input, 5, 2, 6, config, coasting, learner, tracker, quiet_log,
         1.0f, 18.14f, context);
 
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!coasting.is_restore_retry_exhausted());
     CHECK(!input.is_clutch_held());
-    CHECK_EQ(coasting.remembered_gear(), 6);
+    CHECK_EQ(coasting.remembered_gear(), 5);
     CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
 }
 
@@ -6006,6 +6009,7 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
 {
     Config config;
     config.adaptive_learning_enabled = false;
+    config.load_downshift_rpm = 1000.0f;
     Shifter shifter;
     InputDevice input;
     AdaptiveLearner learner;
@@ -6017,7 +6021,7 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
     {
         speed -= 0.01f;
         shifter.on_speed_sample(
-            speed, -0.01f, 0.80f, 0.0f, 6, 850.0f,
+            speed, -0.01f, 0.80f, 0.0f, 6, 950.0f,
             config, learner, quiet_log);
     }
 
@@ -6028,7 +6032,7 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
     {
         speed += 0.01f;
         shifter.on_speed_sample(
-            speed, 0.01f, 0.80f, 0.0f, 6, 850.0f,
+            speed, 0.01f, 0.80f, 0.0f, 6, 950.0f,
             config, learner, quiet_log);
     }
 
@@ -6038,12 +6042,12 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
     {
         speed -= 0.01f;
         shifter.on_speed_sample(
-            speed, -0.01f, 0.80f, 0.0f, 6, 850.0f,
+            speed, -0.01f, 0.80f, 0.0f, 6, 950.0f,
             config, learner, quiet_log);
     }
 
     shifter.update_automatic_shifter(
-        input, 6, 850.0f, speed, -0.01f, 0.80f, 0.0f,
+        input, 6, 950.0f, speed, -0.01f, 0.80f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
     CHECK(!shifter.is_shift_in_progress());
