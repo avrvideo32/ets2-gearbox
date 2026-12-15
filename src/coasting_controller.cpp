@@ -611,6 +611,8 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
         automatic_gearbox_wait_updates_ = 0.0f;
         automatic_gearbox_wait_logged_ = false;
         automatic_gearbox_rejected_gear_ = 0;
+        automatic_gear_drive_requested_ = false;
+        automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
         const bool queued =
             input.request_command(InputDevice::Command::gearbox_mode_toggle);
         if (config.shift_logging && logger)
@@ -691,6 +693,44 @@ void CoastingController::update_restore_logic(
             automatic_gearbox_wait_logged_ = true;
             return;
         }
+
+        // transemi selects the gearbox mode, but ETS2 also needs a distinct
+        // geardrive command to leave Neutral and select an Automatic forward
+        // gear. Request Drive only after recovery starts, never at Neutral
+        // entry, and do not start the timeout until SCS emits this input.
+        if (!automatic_gear_drive_requested_)
+        {
+            automatic_gear_drive_press_sequence_ =
+                input.gear_drive_press_count();
+            if (input.request_command(InputDevice::Command::gear_drive))
+            {
+                automatic_gear_drive_requested_ = true;
+                automatic_gearbox_wait_logged_ = false;
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: queued geardrive -> Drive for Automatic neutral recovery; waiting for SCS to emit it.");
+            }
+            else if (!automatic_gearbox_wait_logged_ &&
+                     config.shift_logging && logger)
+            {
+                logger("EcoDrive: geardrive -> Drive waits for the semantic input device to become active.");
+                automatic_gearbox_wait_logged_ = true;
+            }
+            return;
+        }
+
+        if (input.gear_drive_press_count() <=
+            automatic_gear_drive_press_sequence_)
+        {
+            if (!automatic_gearbox_wait_logged_ &&
+                config.shift_logging && logger)
+                logger("EcoDrive: waiting for the geardrive -> Drive keypress to be emitted.");
+            automatic_gearbox_wait_logged_ = true;
+            return;
+        }
+
+        if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
+            logger("EcoDrive: geardrive -> Drive emitted; waiting for ETS2 Automatic to select a safe forward gear.");
+        automatic_gearbox_wait_logged_ = true;
 
         automatic_gearbox_wait_updates_ += std::max(0.0f, elapsed_updates);
         if (automatic_gearbox_wait_updates_ >=
@@ -960,6 +1000,8 @@ void CoastingController::update_automatic_gearbox_mode(
         automatic_gearbox_wait_logged_ = false;
         automatic_gearbox_rejected_gear_ = 0;
         automatic_gearbox_wait_updates_ = 0.0f;
+        automatic_gear_drive_requested_ = false;
+        automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
 
         if (automatic_gearbox_fallback_restore_pending_)
         {
@@ -1062,8 +1104,14 @@ bool CoastingController::accept_automatic_gear_selection(
         return false;
     }
 
-    const bool resume_cruise =
-        restore_in_progress_ && resume_cruise_after_restore_;
+    // ETS2 may select Drive and a forward gear before the saved-speed
+    // threshold is reached. Preserve the cruise session in that early path;
+    // a cruise signal observed during sailing followed by its disappearance
+    // is still treated as an explicit cancellation.
+    const bool resume_cruise = restore_in_progress_
+        ? resume_cruise_after_restore_
+        : remembered_cruise_speed_ > 0.10f &&
+          !cruise_active_seen_during_sailing_;
 
     input.cancel_gear_command();
     input.set_clutch_hold(false);
@@ -1090,6 +1138,8 @@ bool CoastingController::accept_automatic_gear_selection(
     automatic_gearbox_wait_logged_ = false;
     automatic_gearbox_rejected_gear_ = 0;
     automatic_gearbox_wait_updates_ = 0.0f;
+    automatic_gear_drive_requested_ = false;
+    automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
     automatic_gearbox_return_pending_ = true;
     automatic_gearbox_fallback_restore_pending_ = false;
     automatic_gearbox_return_toggle_sequence_ =
@@ -1203,6 +1253,9 @@ void CoastingController::on_shift_confirmed(
                 automatic_gearbox_wait_updates_ = 0.0f;
                 automatic_gearbox_wait_logged_ = false;
                 automatic_gearbox_rejected_gear_ = 0;
+                automatic_gear_drive_requested_ = false;
+                automatic_gear_drive_press_sequence_ =
+                    input.gear_drive_press_count();
                 const bool queued =
                     input.request_command(InputDevice::Command::gearbox_mode_toggle);
                 if (config.shift_logging && logger)
@@ -1359,6 +1412,9 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const bool saved_post_neutral_recovery = post_neutral_recovery_;
     const bool saved_return_pending = automatic_gearbox_return_pending_;
     const bool saved_fallback_restore = automatic_gearbox_fallback_restore_pending_;
+    const bool saved_drive_requested = automatic_gear_drive_requested_;
+    const std::uint64_t saved_drive_press_sequence =
+        automatic_gear_drive_press_sequence_;
     const std::uint64_t saved_toggle_sequence =
         automatic_gearbox_toggle_sequence_;
     const std::uint64_t saved_return_toggle_sequence =
@@ -1402,6 +1458,10 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         preserve_handoff && saved_return_pending;
     automatic_gearbox_fallback_restore_pending_ =
         preserve_handoff && saved_fallback_restore;
+    automatic_gear_drive_requested_ =
+        preserve_handoff && saved_drive_requested;
+    automatic_gear_drive_press_sequence_ =
+        preserve_handoff ? saved_drive_press_sequence : 0;
     automatic_gearbox_return_toggle_sequence_ =
         preserve_handoff ? saved_return_toggle_sequence : 0;
     if (preserve_handoff)
