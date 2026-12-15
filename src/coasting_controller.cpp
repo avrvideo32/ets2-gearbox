@@ -676,9 +676,14 @@ void CoastingController::update_restore_logic(
 
     if (automatic_gearbox_handoff_)
     {
-        // The keypress may be delayed while SCS marks the semantic device
-        // inactive (pause/menu). Retry until it has actually been delivered;
-        // the input device deduplicates an already queued transemi press.
+        // Once the return toggle has been scheduled, only the mode updater
+        // below the telemetry gear callback may complete this phase. Keep
+        // suppressing sequential commands until SCS emits the actual press.
+        if (automatic_gearbox_return_pending_)
+            return;
+
+        // The initial keypress may be delayed while SCS marks the semantic
+        // device inactive (pause/menu). Retry until it is actually delivered.
         if (input.gearbox_mode_toggle_press_count() <=
             automatic_gearbox_toggle_sequence_)
         {
@@ -693,24 +698,21 @@ void CoastingController::update_restore_logic(
         if (automatic_gearbox_wait_updates_ >=
             AUTOMATIC_GEARBOX_SELECTION_TIMEOUT_UPDATES)
         {
-            // The game stayed in neutral. Toggle back to Sequential and use
-            // the proven acknowledgement-paced recovery path instead of
-            // waiting forever with no gear command.
-            if (input.request_command(InputDevice::Command::gearbox_mode_toggle))
-            {
-                automatic_gearbox_handoff_ = false;
-                automatic_gearbox_wait_logged_ = false;
-                automatic_gearbox_rejected_gear_ = 0;
-                automatic_gearbox_wait_updates_ = 0.0f;
-                input.set_clutch_hold(true);
-                restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
-                restore_clutch_wait_logged_ = false;
-                restore_wait_updates_ = 0.0f;
-                if (config.shift_logging && logger)
-                    logger("EcoDrive: Automatic gearbox stayed in neutral for 3 seconds; queued transemi -> Sequential and falling back to protected sequential restore.");
-            }
-            else if (config.shift_logging && logger)
-                logger("EcoDrive: Automatic recovery timed out, but Sequential return toggle could not be queued yet; retrying.");
+            // The game stayed in neutral. Schedule the return toggle, but do
+            // not release the mode guard or apply the clutch until that key
+            // has actually been emitted by SCS.
+            automatic_gearbox_return_pending_ = true;
+            automatic_gearbox_fallback_restore_pending_ = true;
+            automatic_gearbox_return_toggle_sequence_ =
+                input.gearbox_mode_toggle_press_count();
+            automatic_gearbox_wait_updates_ = 0.0f;
+            automatic_gearbox_wait_logged_ = false;
+            const bool queued =
+                input.request_command(InputDevice::Command::gearbox_mode_toggle);
+            if (config.shift_logging && logger)
+                logger(queued
+                    ? "EcoDrive: Automatic stayed in Neutral for 3 seconds; return-to-Sequential keypress queued before protected sequential fallback."
+                    : "EcoDrive: Automatic stayed in Neutral for 3 seconds; waiting to queue return-to-Sequential before sequential fallback.");
             return;
         }
 
@@ -910,6 +912,69 @@ bool CoastingController::accept_late_restore_step_acknowledgement(
     return true;
 }
 
+void CoastingController::update_automatic_gearbox_mode(
+    InputDevice& input,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (automatic_gearbox_handoff_ && automatic_gearbox_return_pending_)
+    {
+        if (input.gearbox_mode_toggle_press_count() <=
+            automatic_gearbox_return_toggle_sequence_)
+        {
+            const bool queued =
+                input.request_command(InputDevice::Command::gearbox_mode_toggle);
+            if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
+                logger(queued
+                    ? "EcoDrive: return-to-Sequential keypress queued; waiting for SCS to emit it."
+                    : "EcoDrive: return-to-Sequential keypress is waiting for the semantic input device to become active.");
+            automatic_gearbox_wait_logged_ = true;
+            return;
+        }
+
+        // The return press has actually been emitted. It is now safe to allow
+        // Sequential commands; the input callback will release the key on its
+        // next frame before delivering any queued gear input.
+        automatic_gearbox_handoff_ = false;
+        automatic_gearbox_return_pending_ = false;
+        automatic_gearbox_wait_logged_ = false;
+        automatic_gearbox_rejected_gear_ = 0;
+        automatic_gearbox_wait_updates_ = 0.0f;
+
+        if (automatic_gearbox_fallback_restore_pending_)
+        {
+            automatic_gearbox_fallback_restore_pending_ = false;
+            input.set_clutch_hold(true);
+            restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
+            restore_clutch_wait_logged_ = false;
+            restore_wait_updates_ = 0.0f;
+            if (config.shift_logging && logger)
+                logger("EcoDrive: return-to-Sequential keypress emitted; protected sequential neutral recovery is now active.");
+        }
+        else if (config.shift_logging && logger)
+            logger("EcoDrive: return-to-Sequential keypress emitted; Sequential mode guard released.");
+    }
+
+    // In the successful Automatic-selection path, cruise resume is delayed
+    // until the return-to-Sequential keypress has been emitted. Retry if the
+    // semantic device was temporarily inactive when cruise resume was queued.
+    if (!automatic_gearbox_handoff_ &&
+        !automatic_gearbox_return_pending_ &&
+        !restore_in_progress_ &&
+        post_neutral_recovery_ &&
+        resume_cruise_after_restore_)
+    {
+        if (input.request_command(InputDevice::Command::cruise_resume))
+        {
+            resume_cruise_after_restore_ = false;
+            if (config.shift_logging && logger)
+                logger("EcoDrive: Sequential mode restored; cruise resume queued.");
+        }
+        else if (config.shift_logging && logger)
+            logger("EcoDrive: cruise resume waits for the semantic input device to become active.");
+    }
+}
+
 bool CoastingController::accept_automatic_gear_selection(
     InputDevice& input,
     int confirmed_gear,
@@ -992,17 +1057,23 @@ bool CoastingController::accept_automatic_gear_selection(
     restore_failure_count_ = 0;
     restore_last_clutch_sample_sequence_ = 0;
     restore_clutch_wait_logged_ = false;
-    resume_cruise_after_restore_ = false;
+    // Keep the Automatic handoff guard active until SCS has emitted the
+    // return keypress. Do not start sequential shifting or cruise-resume while
+    // the mode is only queued and the input device may still be inactive.
+    resume_cruise_after_restore_ = resume_cruise;
     cruise_sailing_pending_ = false;
     cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     remembered_cruise_speed_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
-    automatic_gearbox_handoff_ = false;
     automatic_gearbox_wait_logged_ = false;
     automatic_gearbox_rejected_gear_ = 0;
     automatic_gearbox_wait_updates_ = 0.0f;
+    automatic_gearbox_return_pending_ = true;
+    automatic_gearbox_fallback_restore_pending_ = false;
+    automatic_gearbox_return_toggle_sequence_ =
+        input.gearbox_mode_toggle_press_count();
     post_neutral_recovery_ = true;
 
     const bool sequential_toggle_queued =
@@ -1012,20 +1083,10 @@ bool CoastingController::accept_automatic_gear_selection(
         char message[260];
         std::snprintf(
             message, sizeof(message),
-            "EcoDrive: Automatic selected safe gear %d | predicted RPM %.0f / %.0f | transemi -> Sequential %s.",
+            "EcoDrive: Automatic selected safe gear %d | predicted RPM %.0f / %.0f | return-to-Sequential keypress %s; mode guard retained until SCS emits it.",
             confirmed_gear, landing_rpm, safe_rpm_limit,
-            sequential_toggle_queued ? "queued" : "could not be queued");
+            sequential_toggle_queued ? "queued" : "waiting to queue");
         logger(message);
-    }
-
-    if (resume_cruise)
-    {
-        const bool resume_queued =
-            input.request_command(InputDevice::Command::cruise_resume);
-        if (config.shift_logging && logger)
-            logger(resume_queued
-                ? "EcoDrive: safe Automatic gear selected and Sequential return queued -> cruise resume queued."
-                : "EcoDrive: safe Automatic gear selected, but cruise resume could not be queued.");
     }
     return true;
 }
@@ -1256,8 +1317,12 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
     const bool saved_cruise_sailing_active = cruise_sailing_active_;
     const bool saved_resume_cruise = resume_cruise_after_restore_;
+    const bool saved_return_pending = automatic_gearbox_return_pending_;
+    const bool saved_fallback_restore = automatic_gearbox_fallback_restore_pending_;
     const std::uint64_t saved_toggle_sequence =
         automatic_gearbox_toggle_sequence_;
+    const std::uint64_t saved_return_toggle_sequence =
+        automatic_gearbox_return_toggle_sequence_;
 
     remembered_gear_ = 0;
     remembered_cruise_speed_ = 0.0f;
@@ -1293,6 +1358,12 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         ? saved_toggle_sequence
         : 0;
     automatic_gearbox_wait_updates_ = 0.0f;
+    automatic_gearbox_return_pending_ =
+        preserve_handoff && saved_return_pending;
+    automatic_gearbox_fallback_restore_pending_ =
+        preserve_handoff && saved_fallback_restore;
+    automatic_gearbox_return_toggle_sequence_ =
+        preserve_handoff ? saved_return_toggle_sequence : 0;
     if (preserve_handoff)
     {
         remembered_gear_ = saved_remembered_gear;
