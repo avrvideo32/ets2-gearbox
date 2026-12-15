@@ -1132,6 +1132,9 @@ void Telemetry::on_frame_end()
         adaptive_learner_,
         trip_tracker_,
         logger, elapsed_updates, speed_abs, context);
+    // Keep Sequential gear commands blocked until SCS has actually emitted
+    // the return-to-Sequential transemi press, not merely queued it.
+    coasting_.update_automatic_gearbox_mode(input_device_, config_, logger);
     previous_gear_ = current_gear;
     coasting_.observe_cruise_state(cruise_active());
     if (cruise_active())
