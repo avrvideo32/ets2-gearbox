@@ -719,9 +719,8 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
             CHECK(snapshot->find("MotorBrake OFF") != std::string::npos);
             CHECK(snapshot->find("Retarder 0") != std::string::npos);
             CHECK(snapshot->find("FuelAmount 1000.00 L") != std::string::npos);
-            CHECK(snapshot->find("FuelSamples 60") != std::string::npos);
-            CHECK(snapshot->find("FuelDelta 0.0000 L") != std::string::npos);
-            CHECK(snapshot->find("FuelPending 0.0000 L") != std::string::npos);
+            CHECK(snapshot->find("FuelMinuteSamples 1") != std::string::npos);
+            CHECK(snapshot->find("FuelMinuteDelta 0.0000 L") != std::string::npos);
             CHECK(snapshot->find("TripFuel 0.000 L") != std::string::npos);
         }
     }

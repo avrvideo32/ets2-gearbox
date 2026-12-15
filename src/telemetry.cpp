@@ -1512,7 +1512,7 @@ void Telemetry::on_frame_end()
         }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
             mode, rpm, speed_abs, speed_delta_, sim_throttle,
             driver_throttle_text, brake, clutch, input_clutch_text, current_gear,
             cruise_target_text, context.grade_percent, motor_brake_text,
