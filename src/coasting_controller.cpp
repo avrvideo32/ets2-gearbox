@@ -1114,6 +1114,7 @@ bool CoastingController::accept_automatic_gear_selection(
           !cruise_active_seen_during_sailing_;
 
     input.cancel_gear_command();
+    input.cancel_gear_drive_command();
     input.set_clutch_hold(false);
     remembered_gear_ = confirmed_gear;
     restore_in_progress_ = false;
@@ -1383,7 +1384,10 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
     restore_pending_gear_ = 0;
     restore_retry_delay_updates_ = 0.0f;
     input.cancel_gear_command();
+    input.cancel_gear_drive_command();
     input.set_clutch_hold(false);
+    automatic_gear_drive_requested_ = false;
+    automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
 
     if (confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
     {
