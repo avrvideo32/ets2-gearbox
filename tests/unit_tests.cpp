@@ -3184,21 +3184,24 @@ TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_g
 
     CHECK(coasting.start_cruise_sailing(
         input, 6, 24.0f, 1300.0f, 22.0f, config, logger));
-    coasting.on_shift_confirmed(
-        input, ShiftPurpose::neutralize, 0, 6, config, logger);
-    CHECK(coasting.is_automatic_gearbox_handoff());
-    CHECK(!input.is_clutch_held());
 
     scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(event.value_bool.value, 1);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 2u);
     CHECK_EQ(event.value_bool.value, 0);
+
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, logger);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!input.is_clutch_held());
+
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
