@@ -236,7 +236,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 
 1. **Fix cruise-economy upshift behavior on climbs.** Add a speed-trend/load gate and stronger failed-ratio hysteresis, then run the synthetic hill-hunting regression tests before the next in-game drive.
 2. **Make neutral takeover safe and diagnose the 0 -> 1 command.** Preserve PR #11's protected timeout/retry behavior; do not release clutch on an unsafe gear-2 takeover. Reproduce the first-step input issue on the New Actros, then compare the user's sequential/manual setup with a second transmission configuration.
-3. **Do not force a standstill gear correction in the current setup.** A nonzero gear may be a deliberate sequential/manual selection; revisit only if a reliable gear-selection signal becomes available.
+3. **Enforce the configured takeoff gear after a confirmed stop.** PR #32 implements a 100 ms stable-stop check and one acknowledgement-paced downshift at a time; the in-game stop-and-launch validation remains open.
 4. **Validate early multi-upshifts.** The 45% throttle gate and gear-7 default are implemented with ratio/RPM checks; the next log should show ratio coverage and whether a multi-step decision is now emitted.
 5. **Run M13 in ETS2.** The entry window is behaving correctly in the new log; verify the neutral duration, saved-speed/overspeed exits, gear acknowledgement, cruise resume and explicit cancellation behavior.
 6. **Repeat M11 on a second transmission type.** Compare clutch readback, semantic input behavior, selected gear, speed and RPM.
