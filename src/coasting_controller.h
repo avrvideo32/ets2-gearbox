@@ -265,7 +265,10 @@ public:
         int effective_max_gear,
         const PowertrainContext& context = {}) const;
 
-    void reset();
+    // Runtime resets (input inactivity / engine stop) preserve an in-flight
+    // Automatic handoff so the mode cannot become desynchronized. A true
+    // telemetry lifecycle reset passes false and starts from Sequential.
+    void reset(bool preserve_automatic_gearbox_handoff = true);
 
 private:
     bool in_gear_coasting_ = false;
@@ -278,6 +281,7 @@ private:
     bool automatic_gearbox_wait_logged_ = false;
     int automatic_gearbox_rejected_gear_ = 0;
     std::uint64_t automatic_gearbox_toggle_sequence_ = 0;
+    float automatic_gearbox_wait_updates_ = 0.0f;
     bool post_neutral_recovery_ = false;
     bool restore_clutch_wait_logged_ = false;
     bool restore_retry_exhausted_ = false;
