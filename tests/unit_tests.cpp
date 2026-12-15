@@ -193,16 +193,18 @@ void complete_restore_with_fresh_clutch_readback(
         CHECK(coasting.accept_automatic_gear_selection(
             input, confirmed_gear, effective_max_gear, 0.0f,
             standard_powertrain(), config, logger));
-        CHECK(!coasting.is_automatic_gearbox_handoff());
+        CHECK(coasting.is_automatic_gearbox_handoff());
         CHECK(!input.is_clutch_held());
 
-        // Safe selection schedules the return toggle; it is emitted before any
-        // optional cruise-resume action.
+        // Safe selection schedules the return toggle, but Sequential gear
+        // commands stay blocked until SCS actually emits its press.
         CHECK_EQ(
             poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
             SCS_RESULT_ok);
         CHECK_EQ(event.input_index, 5u);
         CHECK(event.value_bool.value != 0);
+        coasting.update_automatic_gearbox_mode(input, config, logger);
+        CHECK(!coasting.is_automatic_gearbox_handoff());
         CHECK_EQ(
             poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
             SCS_RESULT_ok);
@@ -3337,7 +3339,7 @@ TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_g
     // to Sequential.
     CHECK(coasting.accept_automatic_gear_selection(
         input, 6, 6, 18.14f, context, config, logger));
-    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK_EQ(coasting.remembered_gear(), 6);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -3346,6 +3348,8 @@ TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_g
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 5u);
     CHECK(event.value_bool.value != 0);
+    coasting.update_automatic_gearbox_mode(input, config, logger);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -3404,27 +3408,30 @@ TEST_CASE(coasting_automatic_handoff_times_out_to_sequential_restore)
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates,
         180.0f);
-    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(coasting.is_restore_in_progress());
-    CHECK(input.is_clutch_held());
+    CHECK(!input.is_clutch_held());
 
-    // The protected fallback first applies the virtual clutch, then sends
-    // transemi to return to Sequential. No gear command may overtake it.
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u);
-    CHECK_EQ(event.value_bool.value, 1);
+    // The return keypress is emitted first. Only then does the controller
+    // clear the Automatic guard and apply the virtual clutch for fallback.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 5u);
     CHECK_EQ(event.value_bool.value, 1);
+    coasting.update_automatic_gearbox_mode(input, config, quiet_log);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(input.is_clutch_held());
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 5u);
     CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
 
     coasting.observe_effective_clutch(1.0f, 1);
     coasting.update_restore_logic(
@@ -6787,7 +6794,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     shifter.on_gear_update(
         input, 6, 0, 6, config, coasting, learner, tracker, quiet_log,
         1.0f, 22.0f, context);
-    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK_EQ(coasting.remembered_gear(), 6);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -6796,6 +6803,8 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 5u);
     CHECK(event.value_bool.value != 0);
+    coasting.update_automatic_gearbox_mode(input, config, quiet_log);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
