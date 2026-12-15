@@ -39,6 +39,10 @@ public:
 
     scs_result_t initialize(const scs_telemetry_init_params_v100_t& params);
     void shutdown();
+    // The SCS Input API has its own lifecycle. If it shuts down while this
+    // telemetry object remains alive, the gearbox mode can no longer be
+    // preserved as an in-flight handoff.
+    void on_input_device_shutdown();
 
     // Read-only diagnostic snapshot used by telemetry integration tests and logging.
     float estimated_grade_percent() const
