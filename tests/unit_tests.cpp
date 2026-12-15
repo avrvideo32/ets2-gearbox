@@ -3070,7 +3070,14 @@ TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
 
     coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
     CHECK(coasting.is_cruise_sailing());
+    CHECK(!coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
+
+    // Entering neutral alone must not switch gearbox mode or let the game's
+    // Automatic transmission end cruise sailing early.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(cruise_sailing_waits_until_near_saved_target_and_honors_safety_exits)
@@ -3199,6 +3206,14 @@ TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_g
 
     coasting.on_shift_confirmed(
         input, ShiftPurpose::neutralize, 0, 6, config, logger);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(!input.is_clutch_held());
+
+    // Only switch to Automatic when a restore/drive request actually occurs.
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, false, false, false,
+        1, 6, config, logger, context);
+    CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
 
@@ -6347,7 +6362,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
         input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
     coasting.observe_cruise_state(true);
     CHECK(coasting.is_cruise_sailing());
-    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!coasting.is_automatic_gearbox_handoff());
 
     // Neutral cruise recovery now delegates clutch and ratio selection to
     // ETS2 Automatic. EcoDrive does not queue sequential gear-up pulses.
@@ -6355,6 +6370,7 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
         input, 0, 22.0f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
+    CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
 
     bool shift_in_progress = false;
@@ -6384,11 +6400,13 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     input.cancel_pending_commands();
     shifter.reset();
     coasting.reset();
-    CHECK(!coasting.is_cruise_sailing());
-    CHECK(!coasting.is_restore_in_progress());
+    // Temporary telemetry/input reset preserves the whole in-flight mode
+    // handoff, not just the Auto flag.
+    CHECK(coasting.is_cruise_sailing());
+    CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
-    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+    CHECK_NEAR(coasting.remembered_cruise_speed(), 22.0f, 0.001f);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
