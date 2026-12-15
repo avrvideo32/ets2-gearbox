@@ -716,6 +716,7 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
             CHECK(snapshot->find("Clutch 0.00") != std::string::npos);
             CHECK(snapshot->find("InputClutch 0.75") != std::string::npos);
             CHECK(snapshot->find("CruiseTarget 18.00 m/s") != std::string::npos);
+            CHECK(snapshot->find("CruiseSaved N/A") != std::string::npos);
             CHECK(snapshot->find("MotorBrake OFF") != std::string::npos);
             CHECK(snapshot->find("Retarder 0") != std::string::npos);
             CHECK(snapshot->find("FuelAmount 1000.00 L") != std::string::npos);
@@ -3527,6 +3528,8 @@ TEST_CASE(coasting_early_automatic_gear_selection_preserves_or_cancels_cruise_re
     // still resume the saved cruise target after Sequential is restored.
     CHECK(coasting.accept_automatic_gear_selection(
         input, 6, 6, 18.14f, context, config, quiet_log));
+    CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+    CHECK_NEAR(coasting.cruise_target_for_diagnostics(), 22.0f, 0.001f);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK_EQ(
@@ -3739,6 +3742,7 @@ TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cr
 
     CHECK(coasting.start_cruise_sailing(
         input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log));
+    CHECK_NEAR(coasting.cruise_target_for_diagnostics(), 22.0f, 0.001f);
     // Neutral key down/up.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
@@ -3795,6 +3799,7 @@ TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cr
     input.cancel_pending_commands();
     coasting.reset();
     CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK_NEAR(coasting.cruise_target_for_diagnostics(), 22.0f, 0.001f);
 
     // The pending return keypress is delivered, then the controller queues
     // cruise resume only after the mode toggle has actually been sent.
@@ -3832,6 +3837,7 @@ TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
 
     CHECK(coasting.start_cruise_sailing(
         input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_NEAR(coasting.cruise_target_for_diagnostics(), 20.0f, 0.001f);
     coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
 
     CHECK(coasting.should_restore_from_cruise_sailing(

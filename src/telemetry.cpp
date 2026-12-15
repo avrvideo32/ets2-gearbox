@@ -1451,6 +1451,7 @@ void Telemetry::on_frame_end()
         char driver_throttle_text[40];
         char input_clutch_text[40];
         char cruise_target_text[40];
+        char cruise_saved_text[40];
         char motor_brake_text[16];
         char retarder_text[16];
         char fuel_amount_text[40];
@@ -1479,6 +1480,14 @@ void Telemetry::on_frame_end()
         else
             std::snprintf(
                 cruise_target_text, sizeof(cruise_target_text), "N/A");
+        const float saved_cruise_target =
+            coasting_.cruise_target_for_diagnostics();
+        if (std::isfinite(saved_cruise_target) && saved_cruise_target > 0.1f)
+            std::snprintf(
+                cruise_saved_text, sizeof(cruise_saved_text), "%.2f m/s",
+                saved_cruise_target);
+        else
+            std::snprintf(cruise_saved_text, sizeof(cruise_saved_text), "N/A");
         if (motor_brake_channel_available_.load(std::memory_order_acquire))
             std::snprintf(
                 motor_brake_text, sizeof(motor_brake_text), "%s",
@@ -1512,10 +1521,10 @@ void Telemetry::on_frame_end()
         }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | CruiseSaved %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
             mode, rpm, speed_abs, speed_delta_, sim_throttle,
             driver_throttle_text, brake, clutch, input_clutch_text, current_gear,
-            cruise_target_text, context.grade_percent, motor_brake_text,
+            cruise_target_text, cruise_saved_text, context.grade_percent, motor_brake_text,
             retarder_text, fuel_amount_text, fuel_delta_text,
             fuel_samples, trip_fuel_text,
             context.cargo_mass_kg / 1000.0f,

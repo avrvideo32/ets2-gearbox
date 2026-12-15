@@ -430,6 +430,7 @@ bool CoastingController::start_cruise_sailing(
 
     remembered_gear_ = current_gear;
     remembered_cruise_speed_ = cruise_target_speed;
+    diagnostic_cruise_target_ = cruise_target_speed;
     neutral_entry_speed_ = std::fabs(current_speed);
     neutral_entry_rpm_ = current_rpm;
     cruise_sailing_pending_ = true;
@@ -1448,6 +1449,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const int saved_restore_target = restore_target_gear_;
     const int saved_restore_minimum = restore_minimum_gear_;
     const float saved_cruise_speed = remembered_cruise_speed_;
+    const float saved_diagnostic_cruise_target = diagnostic_cruise_target_;
     const float saved_neutral_entry_speed = neutral_entry_speed_;
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
     const bool saved_cruise_sailing_active = cruise_sailing_active_;
@@ -1464,6 +1466,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
 
     remembered_gear_ = 0;
     remembered_cruise_speed_ = 0.0f;
+    diagnostic_cruise_target_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
     cruise_sailing_pending_ = false;
@@ -1508,6 +1511,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     {
         remembered_gear_ = saved_remembered_gear;
         remembered_cruise_speed_ = saved_cruise_speed;
+        diagnostic_cruise_target_ = saved_diagnostic_cruise_target;
         neutral_entry_speed_ = saved_neutral_entry_speed;
         neutral_entry_rpm_ = saved_neutral_entry_rpm;
         cruise_sailing_active_ = saved_cruise_sailing_active;
