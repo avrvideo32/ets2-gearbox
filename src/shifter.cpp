@@ -41,6 +41,7 @@ constexpr float CRUISE_SPEED_LOSS_TO_REJECT = 0.15f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_DELTA = 0.003f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED = 12.0f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED = 18.0f;
+constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_GAIN_MPS = 0.15f;
 constexpr float NEUTRAL_RECOVERY_UPSHIFT_RPM = 1800.0f;
 constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
 constexpr float LOAD_DOWNSHIFT_THROTTLE_THRESHOLD = 0.35f;
@@ -322,12 +323,14 @@ void Shifter::on_speed_sample(
     {
         cruise_speed_loss_updates_ = 0.0f;
         cruise_speed_recovery_updates_ = 0.0f;
+        cruise_speed_recovery_gain_mps_ = 0.0f;
         cruise_speed_loss_hold_ = false;
     }
     else if (delta <= -CRUISE_ECONOMY_SPEED_LOSS_DELTA)
     {
         cruise_speed_loss_updates_ += elapsed;
         cruise_speed_recovery_updates_ = 0.0f;
+        cruise_speed_recovery_gain_mps_ = 0.0f;
         if (!cruise_speed_loss_hold_ &&
             cruise_speed_loss_updates_ >=
                 CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED)
@@ -342,19 +345,38 @@ void Shifter::on_speed_sample(
         cruise_speed_loss_updates_ = 0.0f;
         if (cruise_speed_loss_hold_)
         {
-            cruise_speed_recovery_updates_ += elapsed;
-            if (cruise_speed_recovery_updates_ >=
-                CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED)
+            // Merely stabilizing is not recovery. Require at least 0.15 m/s
+            // of actual net road-speed gain, plus 18 update-equivalents of
+            // positive speed trend, before reopening cruise-economy upshifts.
+            if (std::isfinite(delta) && delta > 0.0f)
+            {
+                cruise_speed_recovery_gain_mps_ += delta * elapsed;
+                cruise_speed_recovery_updates_ += elapsed;
+            }
+            else
+            {
+                if (std::isfinite(delta) && delta < 0.0f)
+                    cruise_speed_recovery_gain_mps_ = std::max(
+                        0.0f, cruise_speed_recovery_gain_mps_ + delta * elapsed);
+                cruise_speed_recovery_updates_ = 0.0f;
+            }
+
+            if (cruise_speed_recovery_gain_mps_ >=
+                    CRUISE_ECONOMY_SPEED_RECOVERY_GAIN_MPS &&
+                cruise_speed_recovery_updates_ >=
+                    CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED)
             {
                 cruise_speed_loss_hold_ = false;
                 cruise_speed_recovery_updates_ = 0.0f;
+                cruise_speed_recovery_gain_mps_ = 0.0f;
                 if (config.shift_logging && logger)
-                    logger("EcoDrive: cruise-economy upshift hold cleared after sustained speed recovery.");
+                    logger("EcoDrive: cruise-economy upshift hold cleared after at least 0.15 m/s of sustained speed recovery.");
             }
         }
         else
         {
             cruise_speed_recovery_updates_ = 0.0f;
+            cruise_speed_recovery_gain_mps_ = 0.0f;
         }
     }
 
@@ -538,6 +560,7 @@ void Shifter::clear_cruise_economy_rejection_state()
     cruise_shift_from_gear_ = 0;
     cruise_speed_loss_updates_ = 0.0f;
     cruise_speed_recovery_updates_ = 0.0f;
+    cruise_speed_recovery_gain_mps_ = 0.0f;
     cruise_speed_loss_hold_ = false;
     uphill_bad_upshift_cooldown_updates_ = 0.0f;
 }
@@ -578,7 +601,7 @@ void Shifter::on_cruise_changed(
     }
 }
 
-void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates)
+void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates, float driver_clutch_input)
 {
     if (coasting.is_automatic_gearbox_handoff())
     {
@@ -639,7 +662,15 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         const int safe_maximum_gear = std::max(1, effective_max_gear);
         const int takeoff_gear =
             std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
-        if (clutch > 0.10f ||
+        // Effective clutch can be released automatically by the game at a
+        // stop. Use the physical player-pedal channel for this one interlock;
+        // if it is unavailable/stale, fall back conservatively to effective clutch.
+        const float stop_clutch_input =
+            std::isfinite(driver_clutch_input) &&
+            driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
+                ? driver_clutch_input
+                : clutch;
+        if (stop_clutch_input > 0.10f ||
             standstill_stable_updates_ <
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
             return;
@@ -1518,6 +1549,7 @@ void Shifter::reset()
     post_neutral_hold_logged_ = false;
     cruise_speed_loss_updates_ = 0.0f;
     cruise_speed_recovery_updates_ = 0.0f;
+    cruise_speed_recovery_gain_mps_ = 0.0f;
     cruise_speed_loss_hold_ = false;
     uphill_bad_upshift_cooldown_updates_ = 0.0f;
 

@@ -60,7 +60,8 @@ public:
         AdaptiveLearner& learner,
         const std::function<void(const char*)>& logger,
         const PowertrainContext& context = {},
-        float elapsed_updates = 1.0f);
+        float elapsed_updates = 1.0f,
+        float driver_clutch_input = -1.0f);
 
     void on_gear_update(
         InputDevice& input,
@@ -178,9 +179,11 @@ private:
     float cruise_shift_start_throttle_ = 0.0f;
 
     // Block cruise-economy upshifts while road speed is persistently falling.
-    // Clear only after a sustained stable/recovering speed trend.
+    // Flat speed is not recovery: require a sustained positive trend and
+    // material net speed gain before clearing the hold.
     float cruise_speed_loss_updates_ = 0.0f;
     float cruise_speed_recovery_updates_ = 0.0f;
+    float cruise_speed_recovery_gain_mps_ = 0.0f;
     bool cruise_speed_loss_hold_ = false;
     float uphill_bad_upshift_cooldown_updates_ = 0.0f;
 

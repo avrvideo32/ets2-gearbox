@@ -1,16 +1,25 @@
 # EcoDrive TODO — latest log audit
 
-Audit date: 2026-12-14  
-Branch reviewed: `main` (PR #11 and PR #14 are merged)  
-Log reviewed: `ecodrive4.log` (1,835 lines; 539,056 characters; one runtime session)  
-Main commit reviewed: `39f36f9cdcf405eac91de72c76c8043b335b8faa`; PR #14 merge commit `5ccbf6a035eba6b2c6e055d16401f0fb5134cdd2`.  
+Audit date: 2026-12-15  
+Branch reviewed: `main` (PR #11, #14, #31, #32 and #33 are merged)  
+Latest log reviewed: `ecodrive6.log` (1,067 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo)  
+Main commit reviewed: `a933e5c90431ca94abe1238a042bd38587a2a576`.  
 Validation baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
 
 
 
-## Latest block review: `ecodrive4.log`
+## Latest block review: `ecodrive6.log`
+
+The new run confirms two remaining control defects after PRs #31–#33 were merged.
+
+- **Standstill takeoff correction — lines 419–431 and 767–774:** the truck reaches gear 0 at or near zero speed, then ETS2 selects/returns to gear 4 or 5 while still stopped or barely rolling. The standstill correction does not run because it tests `truck.effective.clutch`; the log shows `Clutch 0.97–1.00` while `InputClutch 0.00`. This is the game's automatic clutch state, not the driver's clutch pedal. Use the fresh player-input clutch channel for this one stop correction; if the channel is absent/stale, keep the current conservative effective-clutch fallback. Do not relax ordinary shifting's effective-clutch interlock.
+- **Loaded cruise 11→12→11 hunting — lines 654–680 and 981–1005:** after 12→11 protective load downshifts, the code reports that the cruise upshift hold cleared although speed is flat or still declining; it then retries 11→12 and the same ratio loses speed again. The current recovery timer counts any sample above the falling-speed threshold, including zero/near-zero speed change, as recovery. Clear the hold only after at least 0.15 m/s of actual net road-speed gain plus the existing 18 update-equivalents of positive trend. Protective load downshifts remain enabled.
+- **Automated regression:** verify that unavailable player-clutch telemetry falls back safely, real pedal input blocks a standstill correction, and game-managed effective-clutch disengagement does not. Verify flat and slight-negative cruise speed samples cannot clear the upshift hold, while real positive speed recovery does.
+- **In-game verification remains open:** repeat a 4th/5th-gear stop-and-launch and a loaded uphill cruise run after installing the fix. Confirm the takeoff-gear step sequence and that the transmission remains in the lower sustainable ratio until road speed genuinely recovers.
+
+## Historical block review: `ecodrive4.log`
 
 The new run contains 1,835 lines and 1,297 telemetry snapshots. It uses the Mercedes-Benz New Actros with 12 forward gears and 20,991 kg cargo. PR #14 is now merged, so this run exercises the corrected cruise-rejection hysteresis, fuel accumulator, and clutch-input diagnostics.
 
@@ -132,7 +141,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
   - **Automated proof added:** integration coverage exercises incomplete truck config → job config → complete truck refresh, verifies the 30-tonne load survives and still drives the heavy-cargo takeoff floor, and checks an empty job clears it. PR #11 run #351 passed Debug and Release CTest and Release DLL artifact upload.
   - [x] **In-game proof — cargo retention:** the active job mass of 20,991 kg is logged at line 3675 and remains visible as 21.0 t in all 2,021 telemetry frames in session 2. Loaded takeoff behavior remains to be validated.
 
-- [x] **P1 — Stop cruise-economy upshifts from fighting protective load downshifts on climbs.** The current shifter inhibits cruise-economy upshifts on a falling-speed sample, latches a hold after 12 update-equivalents of sustained speed loss, and clears it only after 18 update-equivalents of stable/recovering speed. Protective hill/load downshifts remain enabled. A LOAD downshift also blocks immediate cruise upshifts and latches the recently rejected cruise ratio for the longer retry interval when the same cruise target is active.
+- [x] **P1 — Stop cruise-economy upshifts from fighting protective load downshifts on climbs.** The shifter inhibits cruise-economy upshifts on a falling-speed sample and latches a hold after 12 update-equivalents of sustained loss. After ecodrive6 exposed that flat/near-flat speed was incorrectly clearing this hold, the recovery requirement was tightened to at least 0.15 m/s of real net speed gain plus 18 update-equivalents of positive trend. Protective hill/load downshifts remain enabled. A LOAD downshift also blocks immediate cruise upshifts and latches the recently rejected cruise ratio for the longer retry interval when the same cruise target is active.
   - **Automated proof:** `shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_until_recovery` verifies that the hold blocks an upshift and later clears after recovery; `shifter_blocks_cruise_gear_after_delayed_sustained_load_downshift` verifies a failed ratio remains blocked beyond the ordinary load holdoff; `shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires` verifies the load holdoff and eventual safe retry. The load tracker also has regression coverage for cumulative speed loss with small rebounds.
   - **In-game validation remains open:** repeat the heavy-cargo hill route with cruise active and verify the gearbox settles on a ratio it can sustain instead of repeating an upshift/downshift cycle. Compare the observed speed trend, selected gears, cargo, grade and shift reasons against the logs.
   - **Status:** automated implementation and regression coverage are already present on `main`; only real-game hill validation remains.
@@ -154,13 +163,13 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 
 
 
-- [ ] **P1 — Enforce the configured takeoff gear after a confirmed full stop in Sequential mode.** The second session records gear 0 at standstill and then starts moving in gear 10 (line 4105), gear 6 (line 4287) and gear 2 (line 4743). The first session also shows gear 4 appearing at 0.00 m/s around line 739. Similar behaviour is now confirmed by the user during ordinary braking: the truck can come to a halt while still showing 4th or 5th gear.
+- [ ] **P1 — Enforce the configured takeoff gear after a confirmed full stop in Sequential mode.** PR #32 added acknowledged one-step correction, but ecodrive6 confirms the in-game check still fails: the game reports gear 4/5 at 0–0.5 m/s while `Clutch` is near 1.00 and `InputClutch` is 0.00. The correction's clutch gate must distinguish the physical player pedal from the game's effective clutch state.
   - **Approved behaviour:** when the truck is genuinely stopped, EcoDrive should downshift to the configured `takeoff_gear` even if a higher forward gear was deliberately left selected. This is an explicit exception to normal Sequential-mode respect for manual gear choice, limited to a stop-and-launch condition.
   - Detect a stable standstill using finite speed telemetry and the existing standstill threshold (currently 0.50 m/s); do not apply the correction while the truck is still rolling. Use the configured takeoff gear as the target rather than calculating a wheel-speed-derived minimum RPM, because that calculation tends to zero at standstill in every gear.
   - Issue one `geardown` step at a time and wait for the corresponding gear telemetry acknowledgement before sending the next step. Stop exactly at the configured takeoff gear. Preserve existing shift, clutch, stale-telemetry, reverse/neutral, Sequential/Automatic-handoff and protected-restore interlocks. Re-arm for a later stop after the vehicle has moved away from standstill.
   - **Automated proof required:** starting stopped in gears above the takeoff setting steps down one gear per acknowledgement until the configured gear; no correction occurs above the standstill threshold, in Neutral or Reverse, during a pending shift, or during protected/Automatic recovery; movement away from and back to standstill allows a new correction.
   - **In-game proof required:** start in 4th/5th, brake to a complete stop, and verify a paced return to the configured takeoff gear without gear hunting or commands while still rolling. Also confirm ordinary low-speed braking does not trigger an early standstill correction.
-  - **Status:** implemented in Sequential control with a six-update-equivalent stable-stop debounce. It issues one gear-down command and waits for telemetry acknowledgement before each next step, stops at the configured gear, yields to Automatic handoff/protected restore, ignores Neutral/Reverse/pending shifts and the clutch interlock, and re-arms after moving away. Automated regression coverage added; in-game stop-and-launch validation remains open.
+  - **Status:** acknowledged step sequencing, stop debounce, and handoff/restore interlocks remain implemented. ecodrive6 identified that the standstill clutch interlock used effective rather than player-input clutch. The targeted correction now uses fresh player clutch input, falling back conservatively to effective clutch when unavailable. Automated coverage added; in-game stop-and-launch validation remains open.
 
 ## Priority 1 — persistent truck knowledge base
 

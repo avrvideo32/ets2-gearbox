@@ -1063,6 +1063,12 @@ void Telemetry::on_frame_end()
     const std::uint64_t clutch_sample_sequence =
         clutch_sample_sequence_.load(std::memory_order_acquire);
     const float clutch = clutch_.load(std::memory_order_relaxed);
+    const bool player_clutch_input_fresh =
+        input_clutch_channel_available_.load(std::memory_order_acquire) &&
+        fresh(last_input_clutch_update_ns_);
+    const float player_clutch_input = player_clutch_input_fresh
+        ? input_clutch_.load(std::memory_order_relaxed)
+        : -1.0f;
     coasting_.observe_effective_clutch(clutch, clutch_sample_sequence);
     const float cruise = cruise_control_.load(std::memory_order_relaxed);
     const float fuel = fuel_.load(std::memory_order_relaxed);
@@ -1344,7 +1350,12 @@ void Telemetry::on_frame_end()
     }
     else
     {
-        shifter_.update_automatic_shifter(input_device_, current_gear, rpm, speed_abs, speed_delta_, sim_throttle, clutch, cruise_active(), cruise, throttle_active_, min_gear, minimum_gear_locked_.load(std::memory_order_relaxed), max_gear, config_, coasting_, adaptive_learner_, logger, context, elapsed_updates);
+        shifter_.update_automatic_shifter(
+            input_device_, current_gear, rpm, speed_abs, speed_delta_,
+            sim_throttle, clutch, cruise_active(), cruise, throttle_active_,
+            min_gear, minimum_gear_locked_.load(std::memory_order_relaxed),
+            max_gear, config_, coasting_, adaptive_learner_, logger,
+            context, elapsed_updates, player_clutch_input);
     }
 
     // Drain after both shift-confirmation and automatic-shift processing so
