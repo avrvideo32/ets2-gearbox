@@ -377,8 +377,11 @@ void Shifter::on_speed_sample(
         {
             load_downshift_stable_updates_ += elapsed;
         }
-        else if (delta > LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS)
+        else if (new_speed - load_downshift_reference_speed_ >=
+                 LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS)
         {
+            // Compare accumulated road-speed recovery in m/s, not a
+            // per-update delta (which is m/s per 1/60-second equivalent).
             load_downshift_stable_updates_ = 0.0f;
             load_downshift_reference_speed_ = new_speed;
         }
@@ -514,6 +517,7 @@ void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config
         cruise_speed_loss_updates_ = 0.0f;
         cruise_speed_recovery_updates_ = 0.0f;
         cruise_speed_loss_hold_ = false;
+        uphill_bad_upshift_cooldown_updates_ = 0.0f;
 
         if (config.shift_logging && logger)
             logger(now_active
@@ -532,6 +536,7 @@ void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config
         cruise_speed_loss_updates_ = 0.0f;
         cruise_speed_recovery_updates_ = 0.0f;
         cruise_speed_loss_hold_ = false;
+        uphill_bad_upshift_cooldown_updates_ = 0.0f;
 
         if (config.shift_logging && logger)
             logger("EcoDrive: cruise economy block cleared after cruise target change.");
@@ -540,6 +545,11 @@ void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config
 
 void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context)
 {
+    // Never send sequential gear pulses while ETS2 owns the gearbox in
+    // Automatic mode for a neutral recovery handoff.
+    if (coasting.is_automatic_gearbox_handoff())
+        return;
+
     const bool effective_power_request = t > THROTTLE_RELEASE_THRESHOLD;
     const bool manual_brake_active = is_brake_active();
     if (g == 0 && effective_power_request) { if (!shift_in_progress_ && !coasting.is_restore_in_progress()) coasting.start_restore_if_needed(input, g, s, t, cruise, true, shift_in_progress_, minimum_gear, effective_max_gear, config, logger, context); return; }
@@ -961,17 +971,38 @@ void Shifter::on_gear_update(
         }
     };
 
-    if (coasting.is_automatic_gearbox_handoff() && g > 0)
+    if (g == 0 && previous_gear > 0 &&
+        coasting.is_restore_in_progress() &&
+        !coasting.is_automatic_gearbox_handoff())
     {
-        if (coasting.accept_automatic_gear_selection(
+        // Neutral is a safe, explicit driver takeover after a failed
+        // sequential restore. Do not retain dclutch indefinitely.
+        input.cancel_gear_command();
+        shift_in_progress_ = false;
+        requested_gear_ = 0;
+        shift_purpose_ = ShiftPurpose::none;
+        shift_wait_updates_ = 0.0f;
+        set_multi_shift_active(false, 0);
+        coasting.on_manual_override(
+            input, 0, effective_max_gear, config, logger);
+        learner.cancel_observation();
+        if (config.shift_logging && logger)
+            logger("EcoDrive: driver selected Neutral during protected restore; aborting recovery and releasing virtual clutch.");
+        return;
+    }
+
+    if (coasting.is_automatic_gearbox_handoff())
+    {
+        if (coasting.is_restore_in_progress() && g > 0 &&
+            coasting.accept_automatic_gear_selection(
                 input, g, effective_max_gear, current_speed,
                 context, config, logger))
         {
-            tracker.on_shift_confirmed(ShiftPurpose::restore, previous_gear, g);
+            tracker.on_shift_confirmed(ShiftPurpose::restore, g - 1, g);
             post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
         }
-        // Keep waiting on invalid/unconfirmed readbacks. Do not send a
-        // sequential corrective pulse while the gearbox-mode state is unknown.
+        // Do not accept spontaneous gear changes before recovery is requested,
+        // and never send sequential corrections while ETS2 is in Automatic.
         return;
     }
 
@@ -1132,6 +1163,7 @@ void Shifter::on_gear_update(
         const int shift_origin =
             multi_shift_active_ ? multi_shift_start_gear_ : previous_gear;
 
+        const float acknowledged_wait_updates = shift_wait_updates_;
         shift_in_progress_ = false;
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
@@ -1151,7 +1183,7 @@ void Shifter::on_gear_update(
         post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
         tracker.on_shift_confirmed(purpose, shift_origin, g);
         if (purpose == ShiftPurpose::cruise_economy)
-            learner.mark_shift_acknowledged(shift_wait_updates_);
+            learner.mark_shift_acknowledged(acknowledged_wait_updates);
 
         if (purpose == ShiftPurpose::cruise_economy)
             cruise_economy_cooldown_updates_ = CRUISE_ECONOMY_COOLDOWN_UPDATES;
@@ -1231,11 +1263,26 @@ void Shifter::on_gear_update(
             if (!coasting.accept_late_restore_step_acknowledgement(
                     g, effective_max_gear, config, logger))
             {
-                if (config.shift_logging && logger)
-                    logger("EcoDrive: gear readback differs from the timed-out restore step; validating manual takeover safety.");
-                coasting.on_manual_override_during_restore(
-                    input, g, effective_max_gear, current_speed,
-                    context, config, logger);
+                // A game-selected final target may arrive after the first
+                // sequential restore pulse has already timed out. Treat the
+                // exact safe target the same as an on-time target readback.
+                if (coasting.accept_game_selected_restore_target(
+                        input, g, effective_max_gear, current_speed,
+                        context, config, logger))
+                {
+                    tracker.on_shift_confirmed(
+                        ShiftPurpose::restore, g - 1, g);
+                    post_shift_drive_grace_updates_ =
+                        POST_SHIFT_DRIVE_GRACE_UPDATES;
+                }
+                else
+                {
+                    if (config.shift_logging && logger)
+                        logger("EcoDrive: gear readback differs from the timed-out restore step; validating manual takeover safety.");
+                    coasting.on_manual_override_during_restore(
+                        input, g, effective_max_gear, current_speed,
+                        context, config, logger);
+                }
             }
         }
         else if (coasting.is_in_gear_coasting())
