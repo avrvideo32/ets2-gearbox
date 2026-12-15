@@ -24,7 +24,6 @@ constexpr float ADAPTIVE_OBSERVATION_UPDATES = 120.0f;
 constexpr float ADAPTIVE_ACCEPTABLE_SPEED_LOSS = 0.15f;
 constexpr float ADAPTIVE_SPEED_LOSS_MARGIN = 0.05f;
 constexpr float ADAPTIVE_RPM_STEP = 100.0f;
-constexpr float CRUISE_ECONOMY_RECOVERY_RPM = 1300.0f;
 constexpr float ECONOMY_FLOOR_MIN_RPM = 950.0f;
 constexpr float ECONOMY_FLOOR_MAX_RPM = 1200.0f;
 constexpr float LEARNING_LOAD_1 = 0.10f;

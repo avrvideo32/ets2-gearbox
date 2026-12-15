@@ -20,7 +20,8 @@ namespace ecodrive
             gear_down,
             neutral,
             cruise_resume,
-            gearbox_mode_toggle
+            gearbox_mode_toggle,
+            gear_drive
         };
 
         InputDevice();
@@ -31,7 +32,10 @@ namespace ecodrive
         bool request_command(Command command);
         bool request_priority_gear_step(Command command);
         void cancel_gear_command();
-        void cancel_pending_commands(bool preserve_gearbox_mode_toggle = true);
+        void cancel_gear_drive_command();
+        void cancel_pending_commands(
+            bool preserve_gearbox_mode_toggle = true,
+            bool preserve_gear_drive = true);
         void notify_cruise_active();
         void shutdown();
         bool is_inactive() const;
@@ -42,6 +46,10 @@ namespace ecodrive
         std::uint64_t gearbox_mode_toggle_press_count() const
         {
             return gearbox_mode_toggle_press_count_.load(std::memory_order_acquire);
+        }
+        std::uint64_t gear_drive_press_count() const
+        {
+            return gear_drive_press_count_.load(std::memory_order_acquire);
         }
 
         scs_result_t handle_event(
@@ -68,7 +76,8 @@ namespace ecodrive
         static constexpr unsigned INPUT_CRUISE_RESUME = 3;
         static constexpr unsigned INPUT_CLUTCH = 4;
         static constexpr unsigned INPUT_GEARBOX_MODE_TOGGLE = 5;
-        static constexpr unsigned INPUT_COUNT = 6;
+        static constexpr unsigned INPUT_GEAR_DRIVE = 6;
+        static constexpr unsigned INPUT_COUNT = 7;
 
         scs_input_device_input_t inputs_[INPUT_COUNT]{};
         scs_input_device_t device_{};
@@ -83,6 +92,8 @@ namespace ecodrive
         std::atomic<bool> cruise_resume_pending_{false};
         std::atomic<bool> gearbox_mode_toggle_pending_{false};
         std::atomic<std::uint64_t> gearbox_mode_toggle_press_count_{0};
+        std::atomic<bool> gear_drive_pending_{false};
+        std::atomic<std::uint64_t> gear_drive_press_count_{0};
 
         std::atomic<bool> clutch_hold_{false};
         bool clutch_applied_ = false;

@@ -109,9 +109,20 @@ struct PowertrainContext
     }
 
     // FIX: use absolute speed for wheel-radius calibration.
-    void calibrate_wheel_radius(int gear, float speed_mps, float current_rpm)
+    void calibrate_wheel_radius(
+        int gear,
+        float speed_mps,
+        float current_rpm,
+        float effective_clutch = 0.0f,
+        bool shift_in_progress = false,
+        bool gear_stable = true)
     {
+        // Only learn from a steady, engaged drivetrain. During a shift or
+        // clutch disengagement, engine and wheel speeds are decoupled and the
+        // inferred wheel radius can be badly wrong.
         if (!std::isfinite(speed_mps) || !std::isfinite(current_rpm) ||
+            !std::isfinite(effective_clutch) || effective_clutch > 0.10f ||
+            shift_in_progress || !gear_stable ||
             !std::isfinite(wheel_radius) || !has_ratio_for_gear(gear))
         {
             return;
