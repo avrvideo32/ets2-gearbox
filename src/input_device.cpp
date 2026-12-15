@@ -40,6 +40,10 @@ namespace ecodrive
         inputs_[INPUT_CLUTCH].display_name = "EcoDrive Clutch";
         inputs_[INPUT_CLUTCH].value_type = SCS_VALUE_TYPE_bool;
 
+        inputs_[INPUT_GEARBOX_MODE_TOGGLE].name = "transemi";
+        inputs_[INPUT_GEARBOX_MODE_TOGGLE].display_name = "EcoDrive Gearbox Mode";
+        inputs_[INPUT_GEARBOX_MODE_TOGGLE].value_type = SCS_VALUE_TYPE_bool;
+
         device_.name = "ecodrive";
         device_.display_name = "EcoDrive";
         device_.type = SCS_INPUT_DEVICE_TYPE_semantical;
@@ -83,6 +87,15 @@ namespace ecodrive
              !active_.load(std::memory_order_acquire)))
         {
             return false;
+        }
+
+        // The gearbox mode mix is a toggle, not a set-to-mode command. Keep it
+        // in a dedicated slot so it cannot collide with gear/cruise commands.
+        if (command == Command::gearbox_mode_toggle)
+        {
+            bool expected = false;
+            return gearbox_mode_toggle_pending_.compare_exchange_strong(
+                expected, true, std::memory_order_acq_rel);
         }
 
         // During cruise re-engagement, normal gearbox commands remain blocked
@@ -199,6 +212,8 @@ namespace ecodrive
         cruise_resume_pending_.store(false, std::memory_order_release);
         cruise_resume_attempts_left_.store(0, std::memory_order_release);
         cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
+        // Keep a queued transemi press across temporary input inactivity. The
+        // coasting controller is already tracking the intended mode handoff.
         set_clutch_hold(false);
     }
 
@@ -257,6 +272,7 @@ namespace ecodrive
             cruise_resume_pending_.store(false, std::memory_order_release);
             cruise_resume_attempts_left_.store(0, std::memory_order_release);
             cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
+            gearbox_mode_toggle_pending_.store(false, std::memory_order_release);
             clutch_hold_.store(false, std::memory_order_release);
 
             // The SDK removes the device before scs_input_shutdown. There is
@@ -291,6 +307,7 @@ namespace ecodrive
         case INPUT_GEAR_DOWN: name = "geardown"; break;
         case INPUT_NEUTRAL: name = "gear0"; break;
         case INPUT_CLUTCH: name = "dclutch"; break;
+        case INPUT_GEARBOX_MODE_TOGGLE: name = "transemi"; break;
         default: return;
         }
 
@@ -362,6 +379,17 @@ namespace ecodrive
 
         // Post-neutral cruise recovery can send one priority gear step. The
         // shifter will not schedule another until telemetry confirms this one.
+        if (gearbox_mode_toggle_pending_.exchange(false, std::memory_order_acq_rel))
+        {
+            event_info->input_index = static_cast<scs_u32_t>(INPUT_GEARBOX_MODE_TOGGLE);
+            event_info->value_bool.value = 1;
+            release_input_index_ = INPUT_GEARBOX_MODE_TOGGLE;
+            release_pending_ = true;
+            gearbox_mode_toggle_press_count_.fetch_add(1, std::memory_order_acq_rel);
+            log_input_event(INPUT_GEARBOX_MODE_TOGGLE, true);
+            return SCS_RESULT_ok;
+        }
+
         const int priority_command = priority_gear_command_.exchange(
             static_cast<int>(Command::none), std::memory_order_acq_rel);
         if (priority_command == static_cast<int>(Command::gear_up) ||
@@ -451,6 +479,10 @@ namespace ecodrive
         case Command::neutral:
             input_index = INPUT_NEUTRAL;
             break;
+
+        case Command::gearbox_mode_toggle:
+            // Handled through its dedicated priority slot above.
+            return SCS_RESULT_not_found;
 
         case Command::cruise_resume:
             event_info->input_index = static_cast<scs_u32_t>(INPUT_CRUISE_RESUME);

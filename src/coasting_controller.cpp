@@ -600,7 +600,10 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     post_neutral_recovery_ = false;
     // Keep the drivetrain disconnected while moving through intermediate
     // gears. The clutch is released only after the RPM-safe target is selected.
-    input.set_clutch_hold(true);
+    if (automatic_gearbox_handoff_)
+        input.set_clutch_hold(false); // ETS2 Automatic owns clutch/gear selection.
+    else
+        input.set_clutch_hold(true);
     restore_in_progress_ = true;
     restore_wait_updates_ = 0;
     restore_throttle_updates_ = 0;
@@ -650,6 +653,14 @@ void CoastingController::update_restore_logic(
 {
     if (!restore_in_progress_ || shift_in_progress || restore_retry_exhausted_)
         return;
+
+    if (automatic_gearbox_handoff_)
+    {
+        if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
+            logger("EcoDrive: waiting for ETS2 Automatic gearbox to select a recovery gear; no sequential gear pulses or plugin clutch hold will be sent.");
+        automatic_gearbox_wait_logged_ = true;
+        return;
+    }
 
     (void)driver_wants_drive;
 
@@ -841,6 +852,125 @@ bool CoastingController::accept_late_restore_step_acknowledgement(
     return true;
 }
 
+bool CoastingController::accept_automatic_gear_selection(
+    InputDevice& input,
+    int confirmed_gear,
+    int effective_max_gear,
+    float current_speed,
+    const PowertrainContext& context,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (!automatic_gearbox_handoff_)
+        return false;
+
+    // Do not mistake a gear selected before the mode key was actually sent
+    // for an Automatic gearbox response. on_gear_update retries this check
+    // while the handoff remains active.
+    if (input.gearbox_mode_toggle_press_count() <=
+        automatic_gearbox_toggle_sequence_)
+        return false;
+
+    if (confirmed_gear < 1 ||
+        confirmed_gear > effective_max_gear ||
+        !std::isfinite(current_speed) ||
+        !context.has_ratio_for_gear(confirmed_gear))
+    {
+        if (confirmed_gear != automatic_gearbox_rejected_gear_ &&
+            config.shift_logging && logger)
+        {
+            char message[200];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: Automatic gearbox selected gear %d, but it is outside the valid range or has no verified ratio; staying in Automatic and waiting.",
+                confirmed_gear);
+            logger(message);
+        }
+        automatic_gearbox_rejected_gear_ = confirmed_gear;
+        return false;
+    }
+
+    const float speed = std::fabs(current_speed);
+    const float rpm_limit =
+        std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+            ? context.rpm_limit
+            : 2300.0f;
+    const float safe_rpm_limit = std::max(0.0f, rpm_limit - 150.0f);
+    const float landing_rpm =
+        context.calculate_engine_rpm(confirmed_gear, speed);
+    const bool safe_landing =
+        speed <= 0.05f ||
+        (std::isfinite(landing_rpm) &&
+         landing_rpm > 0.0f &&
+         landing_rpm <= safe_rpm_limit);
+    if (!safe_landing)
+    {
+        if (confirmed_gear != automatic_gearbox_rejected_gear_ &&
+            config.shift_logging && logger)
+        {
+            char message[220];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: Automatic gearbox gear %d rejected | speed %.2f m/s | predicted RPM %.0f | safe ceiling %.0f; remaining in Automatic and waiting for a safe selection.",
+                confirmed_gear, speed, landing_rpm, safe_rpm_limit);
+            logger(message);
+        }
+        automatic_gearbox_rejected_gear_ = confirmed_gear;
+        return false;
+    }
+
+    const bool resume_cruise =
+        restore_in_progress_ && resume_cruise_after_restore_;
+
+    input.cancel_gear_command();
+    input.set_clutch_hold(false);
+    remembered_gear_ = confirmed_gear;
+    restore_in_progress_ = false;
+    restore_target_gear_ = 0;
+    restore_wait_updates_ = 0.0f;
+    restore_pending_gear_ = 0;
+    restore_retry_delay_updates_ = 0.0f;
+    restore_retry_exhausted_ = false;
+    restore_failure_count_ = 0;
+    restore_last_clutch_sample_sequence_ = 0;
+    restore_clutch_wait_logged_ = false;
+    resume_cruise_after_restore_ = false;
+    cruise_sailing_pending_ = false;
+    cruise_sailing_active_ = false;
+    cruise_active_seen_during_sailing_ = false;
+    remembered_cruise_speed_ = 0.0f;
+    neutral_entry_speed_ = 0.0f;
+    neutral_entry_rpm_ = 0.0f;
+    automatic_gearbox_handoff_ = false;
+    automatic_gearbox_wait_logged_ = false;
+    automatic_gearbox_rejected_gear_ = 0;
+    post_neutral_recovery_ = true;
+
+    const bool sequential_toggle_queued =
+        input.request_command(InputDevice::Command::gearbox_mode_toggle);
+    if (config.shift_logging && logger)
+    {
+        char message[260];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: Automatic selected safe gear %d | predicted RPM %.0f / %.0f | transemi -> Sequential %s.",
+            confirmed_gear, landing_rpm, safe_rpm_limit,
+            sequential_toggle_queued ? "queued" : "could not be queued");
+        logger(message);
+    }
+
+    if (resume_cruise)
+    {
+        const bool resume_queued =
+            input.request_command(InputDevice::Command::cruise_resume);
+        if (config.shift_logging && logger)
+            logger(resume_queued
+                ? "EcoDrive: safe Automatic gear selected and Sequential return queued -> cruise resume queued."
+                : "EcoDrive: safe Automatic gear selected, but cruise resume could not be queued.");
+    }
+    return true;
+}
+
 bool CoastingController::accept_game_selected_restore_target(
     InputDevice& input,
     int confirmed_gear,
@@ -921,6 +1051,22 @@ void CoastingController::on_shift_confirmed(
             cruise_active_seen_during_sailing_ = false;
             if (config.shift_logging && logger)
                 logger("EcoDrive: cruise sailing confirmed in neutral; waiting for saved set speed or a safety exit.");
+
+            if (!automatic_gearbox_handoff_)
+            {
+                automatic_gearbox_toggle_sequence_ =
+                    input.gearbox_mode_toggle_press_count();
+                if (input.request_command(InputDevice::Command::gearbox_mode_toggle))
+                {
+                    automatic_gearbox_handoff_ = true;
+                    automatic_gearbox_wait_logged_ = false;
+                    automatic_gearbox_rejected_gear_ = 0;
+                    if (config.shift_logging && logger)
+                        logger("EcoDrive: queued transemi -> Automatic (assuming the starting mode is Sequential) for neutral cruise recovery; Sequential will be restored after a safe game-selected gear.");
+                }
+                else if (config.shift_logging && logger)
+                    logger("EcoDrive: gearbox mode toggle could not be queued after neutral confirmation; retaining sequential restore fallback.");
+            }
         }
     }
     else if (purpose == ShiftPurpose::coast_downshift &&

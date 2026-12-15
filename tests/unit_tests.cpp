@@ -166,8 +166,53 @@ void complete_restore_with_fresh_clutch_readback(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    // Model the effective-clutch channel confirming the hold after the gear
-    // acknowledgement. The sequence must advance after each state transition.
+    if (coasting.is_automatic_gearbox_handoff())
+    {
+        scs_input_event_t event{};
+        bool mode_press_seen = input.gearbox_mode_toggle_press_count() > 0;
+        for (int attempt = 0; attempt < 6 && !mode_press_seen; ++attempt)
+        {
+            const scs_result_t result =
+                poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame);
+            CHECK_EQ(result, SCS_RESULT_ok);
+            if (result == SCS_RESULT_ok &&
+                event.input_index == 5u &&
+                event.value_bool.value != 0)
+                mode_press_seen = true;
+        }
+        CHECK(mode_press_seen);
+        if (mode_press_seen)
+        {
+            CHECK_EQ(
+                poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+                SCS_RESULT_ok);
+            CHECK_EQ(event.input_index, 5u);
+            CHECK_EQ(event.value_bool.value, 0);
+        }
+
+        CHECK(coasting.accept_automatic_gear_selection(
+            input, confirmed_gear, effective_max_gear, 0.0f,
+            standard_powertrain(), config, logger));
+        CHECK(!coasting.is_automatic_gearbox_handoff());
+        CHECK(!input.is_clutch_held());
+
+        // Safe selection schedules the return toggle; it is emitted before any
+        // optional cruise-resume action.
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 5u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 5u);
+        CHECK_EQ(event.value_bool.value, 0);
+        return;
+    }
+
+    // Sequential recovery remains in use for externally selected neutral
+    // and neutral restoration that did not originate from cruise sailing.
     coasting.observe_effective_clutch(1.0f, 100);
     coasting.on_shift_confirmed(
         input, ShiftPurpose::restore, confirmed_gear,
@@ -3083,7 +3128,7 @@ TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_inp
         1, 16, config, quiet_log, context, true, false);
 
     CHECK(coasting.is_restore_in_progress());
-    CHECK(input.is_clutch_held());
+    CHECK(!input.is_clutch_held());
     const int target = coasting.restore_target_gear();
     CHECK(target > 1);
     CHECK(context.calculate_engine_rpm(target, 22.0f) <= 1700.0f);
@@ -3122,6 +3167,84 @@ TEST_CASE(cruise_sailing_reuses_only_the_measured_gear_when_ratios_are_unavailab
         20.0f, 1, 16, PowertrainContext{}), 0);
 }
 
+
+TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_gear)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    context.rpm_limit = 1500.0f;
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, logger));
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, logger);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!input.is_clutch_held());
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Gear 2 is ratio-backed but its predicted landing RPM exceeds the safe
+    // ceiling. The controller stays in Automatic and does not apply clutch.
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 2, 6, 18.14f, context, config, logger));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!input.is_clutch_held());
+    CHECK(std::any_of(messages.begin(), messages.end(),
+        [](const std::string& value)
+        {
+            return value.find("Automatic gearbox gear 2 rejected") != std::string::npos;
+        }));
+
+    // Sixth is safe at the same road speed, so accept it and queue the return
+    // to Sequential.
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, context, config, logger));
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK_EQ(coasting.remembered_gear(), 6);
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
 TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
 {
     Config config;
@@ -3139,7 +3262,7 @@ TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
         input, 0, 20.9f, 0.0f, false, false, false,
         1, 16, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
-    CHECK(input.is_clutch_held());
+    CHECK(!input.is_clutch_held());
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
     CHECK(target != 1);
@@ -4739,6 +4862,28 @@ TEST_CASE(input_device_clutch_hold_emits_state_changes)
     CHECK_EQ(event.value_bool.value, 0);
 }
 
+TEST_CASE(input_device_gearbox_mode_toggle_emits_transemi_press_and_release)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
+    CHECK(!input.request_command(InputDevice::Command::gearbox_mode_toggle));
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 1u);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
 TEST_CASE(input_device_stops_cruise_resume_retries_when_cruise_is_confirmed)
 {
     InputDevice input;
@@ -4903,7 +5048,7 @@ void simulate_failed_cruise_economy_upshift(
     const float target_rpm = context.calculate_engine_rpm(5, 19.8f);
     shifter.on_speed_sample(
         19.8f, -0.2f, loaded_throttle, initial_speed, 5, target_rpm,
-        config, learner, quiet_log);
+        config, learner, quiet_log, 1.0f, context.rpm_limit, context);
 }
 
 TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_cruise_is_disabled)
@@ -5236,6 +5381,89 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
         CHECK(diagnostic->find("cruise target 20.00 -> 20.00 m/s") != std::string::npos);
         CHECK(diagnostic->find("retry block 240") != std::string::npos);
     }
+}
+
+
+TEST_CASE(shifter_holds_upshifts_for_five_seconds_after_a_bad_upshift_on_a_hill)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 4.0f;
+
+    simulate_failed_cruise_economy_upshift(
+        shifter, input, config, learner, context);
+
+    const float speed = 19.8f;
+    const float sixth_gear_rpm = context.calculate_engine_rpm(6, speed);
+    CHECK(sixth_gear_rpm > config.cruise_economy_min_rpm);
+
+    // 299/300 update-equivalents is still inside the five-second hill hold.
+    shifter.on_rpm_tick(299.0f);
+    shifter.update_automatic_shifter(
+        input, 5, sixth_gear_rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // The final update expires the hold, allowing the next safe ratio attempt.
+    shifter.on_rpm_tick(1.0f);
+    shifter.update_automatic_shifter(
+        input, 5, sixth_gear_rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+}
+
+TEST_CASE(shifter_hill_upshift_cooldown_does_not_block_protective_downshifts)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
+
+    simulate_failed_cruise_economy_upshift(
+        shifter, input, config, learner, context);
+
+    const float speed = 19.8f;
+    const float low_rpm = 850.0f;
+    for (int i = 0; i < 5; ++i)
+        shifter.on_speed_sample(
+            speed, 0.0f, 0.20f, 0.0f, 6, low_rpm,
+            config, learner, quiet_log, 1.0f, context.rpm_limit, context);
+
+    shifter.update_automatic_shifter(
+        input, 6, low_rpm, speed, 0.0f, 0.20f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK(shifter.requested_gear() < 6);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::automatic);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
 }
 
 TEST_CASE(shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_until_recovery)
@@ -6119,15 +6347,15 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
         input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
     coasting.observe_cruise_state(true);
     CHECK(coasting.is_cruise_sailing());
+    CHECK(coasting.is_automatic_gearbox_handoff());
 
-    // Reaching the saved cruise speed starts restoration and queues the first
-    // gear-up step while the clutch remains held.
+    // Neutral cruise recovery now delegates clutch and ratio selection to
+    // ETS2 Automatic. EcoDrive does not queue sequential gear-up pulses.
     coasting.start_restore_if_needed(
         input, 0, 22.0f, 0.0f, true, true, false,
         1, 6, config, quiet_log, context);
-    coasting.observe_effective_clutch(1.0f, 1);
     CHECK(coasting.is_restore_in_progress());
-    CHECK(input.is_clutch_held());
+    CHECK(!input.is_clutch_held());
 
     bool shift_in_progress = false;
     int requested_gear = 0;
@@ -6136,112 +6364,56 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
-    CHECK(shift_in_progress);
-    CHECK_EQ(requested_gear, 1);
-    CHECK_EQ(purpose, ShiftPurpose::restore);
+    CHECK(!shift_in_progress);
+    CHECK_EQ(requested_gear, 0);
+    CHECK_EQ(purpose, ShiftPurpose::none);
 
-    // The input callback prioritizes the held-clutch state before delivering
-    // the queued gear command. Consume both the clutch press and gear pulse.
+    // The mode press is sent once. A fresh telemetry reset must not forget
+    // that the game is now assumed to be in Automatic mode.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.input_index, 5u);
     CHECK(event.value_bool.value != 0);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
-    CHECK(event.value_bool.value != 0);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.input_index, 5u);
     CHECK_EQ(event.value_bool.value, 0);
 
-    // Model the telemetry-stale safety path: cancel every queued input and
-    // clear both controllers. The old restore must not survive the pause.
     input.cancel_pending_commands();
     shifter.reset();
     coasting.reset();
     CHECK(!coasting.is_cruise_sailing());
     CHECK(!coasting.is_restore_in_progress());
+    CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u);
-    CHECK_EQ(event.value_bool.value, 0);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 
-    // Fresh telemetry still says neutral with cruise requesting drive. A new
-    // restore may start, but repeated evaluation of the same frame/state must
-    // not restart it or enqueue duplicate gear-up presses.
-    coasting.start_restore_if_needed(
-        input, 0, 22.0f, 0.0f, true, true, false,
-        1, 6, config, quiet_log, context);
-    coasting.observe_effective_clutch(1.0f, 1);
-    CHECK(coasting.is_restore_in_progress());
-    const int new_target = coasting.restore_target_gear();
-    CHECK(new_target >= 1);
-    CHECK(input.is_clutch_held());
-
-    coasting.start_restore_if_needed(
-        input, 0, 22.0f, 0.0f, true, true, false,
-        1, 6, config, quiet_log, context);
-    CHECK_EQ(coasting.restore_target_gear(), new_target);
-
-    shift_in_progress = false;
-    requested_gear = 0;
-    purpose = ShiftPurpose::none;
-    shift_wait_updates = 0.0f;
-    coasting.update_restore_logic(
-        input, 0, true, 6, config, quiet_log,
-        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
-    CHECK(shift_in_progress);
-    CHECK_EQ(requested_gear, 1);
-    CHECK_EQ(purpose, ShiftPurpose::restore);
-
-    // Re-entering restore changes the held-clutch state again. The input
-    // callback emits that state transition before the queued gear-up pulse.
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u);
-    CHECK(event.value_bool.value != 0);
-
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
-    CHECK(event.value_bool.value != 0);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
-    CHECK_EQ(event.value_bool.value, 0);
-
-    // While that step is awaiting gear telemetry, another controller update
-    // must not queue a second press.
-    coasting.update_restore_logic(
-        input, 0, true, 6, config, quiet_log,
-        shift_in_progress, requested_gear, purpose, shift_wait_updates, 2.0f);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_not_found);
-
-    shifter.set_shift_in_progress(shift_in_progress);
-    shifter.set_requested_gear(requested_gear);
-    shifter.set_shift_purpose(purpose);
-    shifter.set_shift_wait_updates(shift_wait_updates);
+    // The first game-selected gear after telemetry resumes is validated and
+    // causes exactly one return toggle to Sequential.
     shifter.on_gear_update(
-        input, 1, 0, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK(coasting.is_restore_in_progress());
-    CHECK(!shifter.is_shift_in_progress());
-    CHECK(input.is_clutch_held());
+        input, 6, 0, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 22.0f, context);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK_EQ(coasting.remembered_gear(), 6);
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
 }
+
 
 TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
 {
@@ -6259,7 +6431,7 @@ TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
         input, 0, 20.9f, 0.0f, false, false, false,
         1, 16, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
-    CHECK(input.is_clutch_held());
+    CHECK(!input.is_clutch_held());
 
     const int target = coasting.restore_target_gear();
     CHECK(target > 1);

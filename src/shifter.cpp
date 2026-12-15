@@ -48,6 +48,8 @@ constexpr float LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS = 0.06f;
 constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_SPEED_LOSS_MPS = 0.18f;
 constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED = 6.0f;
 constexpr float CRUISE_FAILED_GEAR_BLOCK_UPDATES = 240.0f;
+constexpr float UPHILL_BAD_UPSHIFT_COOLDOWN_UPDATES = 300.0f; // 5 seconds at 60 update-equivalents/second.
+constexpr float UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD = 1.5f;
 constexpr float ADAPTIVE_RETRY_SPEED_GAIN = 0.10f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
 
@@ -275,6 +277,7 @@ void Shifter::on_rpm_tick(float elapsed_updates)
     decay(load_downshift_upshift_block_updates_);
     decay(retarder_downshift_cooldown_updates_);
     decay(cruise_economy_cooldown_updates_);
+    decay(uphill_bad_upshift_cooldown_updates_);
     decay(post_neutral_hold_log_updates_);
 
 
@@ -300,7 +303,8 @@ void Shifter::on_speed_sample(
     AdaptiveLearner& learner,
     const std::function<void(const char*)>& logger,
     float elapsed_updates,
-    float engine_rpm_limit)
+    float engine_rpm_limit,
+    const PowertrainContext& context)
 {
     const float elapsed = std::max(0.0f, elapsed_updates);
 
@@ -398,6 +402,22 @@ void Shifter::on_speed_sample(
         cruise_blocked_upshift_gear_ = cruise_shift_from_gear_ + 1;
         cruise_blocked_target_speed_ = current_cruise;
         cruise_block_updates_ = CRUISE_FAILED_GEAR_BLOCK_UPDATES;
+
+        if (std::isfinite(context.grade_percent) &&
+            context.grade_percent >= UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD)
+        {
+            uphill_bad_upshift_cooldown_updates_ =
+                UPHILL_BAD_UPSHIFT_COOLDOWN_UPDATES;
+            if (config.shift_logging && logger)
+            {
+                char message[220];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: bad cruise upshift rejected on %.1f%% uphill grade; all automatic upshifts held for 5 seconds.",
+                    context.grade_percent);
+                logger(message);
+            }
+        }
 
         if (config.adaptive_learning_enabled &&
             learner.is_observation_pending() &&
@@ -805,7 +825,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         context.calculate_engine_rpm(g + 1, s) >= 850.0f;
     const auto now = std::chrono::steady_clock::now();
     const auto elapsed_shift_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_automatic_shift_time_).count();
-    const bool normal_upshift_allowed = (!cruise || !config.cruise_economy_enabled) && !is_coasting;
+    const bool normal_upshift_allowed =
+        (!cruise || !config.cruise_economy_enabled) &&
+        !is_coasting &&
+        uphill_bad_upshift_cooldown_updates_ <= 0.0f;
     if (normal_upshift_allowed &&
         g < effective_max_gear &&
         load_downshift_upshift_block_updates_ == 0 &&
@@ -871,6 +894,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !engine_brake_active &&
         !speed_limit_hold &&
         !cruise_speed_loss_hold_ &&
+        uphill_bad_upshift_cooldown_updates_ <= 0.0f &&
         speed_delta > -CRUISE_ECONOMY_SPEED_LOSS_DELTA &&
         load_downshift_upshift_block_updates_ == 0 &&
         exact_landing_ok &&
@@ -936,6 +960,20 @@ void Shifter::on_gear_update(
                 logger("EcoDrive: cruise economy block cleared after external gear selection into/above the rejected gear.");
         }
     };
+
+    if (coasting.is_automatic_gearbox_handoff() && g > 0)
+    {
+        if (coasting.accept_automatic_gear_selection(
+                input, g, effective_max_gear, current_speed,
+                context, config, logger))
+        {
+            tracker.on_shift_confirmed(ShiftPurpose::restore, previous_gear, g);
+            post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
+        }
+        // Keep waiting on invalid/unconfirmed readbacks. Do not send a
+        // sequential corrective pulse while the gearbox-mode state is unknown.
+        return;
+    }
 
     const bool plugin_shift = shift_in_progress_;
     const ShiftPurpose cancelled_purpose = shift_purpose_;
@@ -1246,6 +1284,7 @@ void Shifter::reset()
     cruise_speed_loss_updates_ = 0.0f;
     cruise_speed_recovery_updates_ = 0.0f;
     cruise_speed_loss_hold_ = false;
+    uphill_bad_upshift_cooldown_updates_ = 0.0f;
 
     post_shift_drive_grace_updates_ = 0;
 }
