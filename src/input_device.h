@@ -32,6 +32,7 @@ namespace ecodrive
         bool request_command(Command command);
         bool request_priority_gear_step(Command command);
         void cancel_gear_command();
+        void cancel_gear_drive_command();
         void cancel_pending_commands(
             bool preserve_gearbox_mode_toggle = true,
             bool preserve_gear_drive = true);
