@@ -210,6 +210,13 @@ public:
         return automatic_gearbox_handoff_;
     }
 
+    // Completes a queued return-to-Sequential only after SCS has actually
+    // emitted the transemi press; also retries a blocked cruise-resume action.
+    void update_automatic_gearbox_mode(
+        InputDevice& input,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
     bool accept_automatic_gear_selection(
         InputDevice& input,
         int confirmed_gear,
@@ -282,6 +289,9 @@ private:
     int automatic_gearbox_rejected_gear_ = 0;
     std::uint64_t automatic_gearbox_toggle_sequence_ = 0;
     float automatic_gearbox_wait_updates_ = 0.0f;
+    bool automatic_gearbox_return_pending_ = false;
+    bool automatic_gearbox_fallback_restore_pending_ = false;
+    std::uint64_t automatic_gearbox_return_toggle_sequence_ = 0;
     bool post_neutral_recovery_ = false;
     bool restore_clutch_wait_logged_ = false;
     bool restore_retry_exhausted_ = false;
