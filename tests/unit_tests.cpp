@@ -3161,8 +3161,13 @@ TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
     CHECK(!coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
 
-    // Entering neutral alone must not switch gearbox mode or let the game's
-    // Automatic transmission end cruise sailing early.
+    // Release the already-delivered neutral key. There must be no mode toggle
+    // queued merely because the truck entered cruise-sailing Neutral.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
