@@ -288,9 +288,7 @@ private:
     bool automatic_gearbox_wait_logged_ = false;
     int automatic_gearbox_rejected_gear_ = 0;
     std::uint64_t automatic_gearbox_toggle_sequence_ = 0;
-    float automatic_gearbox_wait_updates_ = 0.0f;
     bool automatic_gearbox_return_pending_ = false;
-    bool automatic_gearbox_fallback_restore_pending_ = false;
     std::uint64_t automatic_gearbox_return_toggle_sequence_ = 0;
     bool automatic_gear_drive_requested_ = false;
     std::uint64_t automatic_gear_drive_press_sequence_ = 0;

@@ -3505,7 +3505,7 @@ TEST_CASE(coasting_early_automatic_gear_selection_preserves_or_cancels_cruise_re
         SCS_RESULT_not_found);
 }
 
-TEST_CASE(coasting_automatic_handoff_times_out_to_sequential_restore)
+TEST_CASE(coasting_automatic_handoff_waits_for_exact_calculated_cruise_gear)
 {
     Config config;
     InputDevice input;
@@ -3547,6 +3547,7 @@ TEST_CASE(coasting_automatic_handoff_times_out_to_sequential_restore)
         1, 6, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK_EQ(coasting.restore_target_gear(), 6);
 
     bool shift_in_progress = false;
     int requested_gear = 0;
@@ -3555,12 +3556,9 @@ TEST_CASE(coasting_automatic_handoff_times_out_to_sequential_restore)
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates,
-        180.0f);
-    CHECK(coasting.is_automatic_gearbox_handoff());
-    CHECK(coasting.is_restore_in_progress());
+        1.0f);
 
-    // Drive is a separate SCS mix from transemi. The timeout must not begin
-    // until the geardrive press has actually been emitted.
+    // Drive is a separate SCS mix from transemi. Wait for Drive to be emitted.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -3572,43 +3570,55 @@ TEST_CASE(coasting_automatic_handoff_times_out_to_sequential_restore)
     CHECK_EQ(event.input_index, 6u);
     CHECK_EQ(event.value_bool.value, 0);
 
-    coasting.update_restore_logic(
-        input, 0, true, 6, config, quiet_log,
-        shift_in_progress, requested_gear, purpose, shift_wait_updates,
-        180.0f);
+    // Even after many minutes of simulated update time in Neutral, stay in
+    // Automatic. There is no timer-driven return toggle, clutch hold or
+    // sequential gear-up fallback.
+    for (int attempt = 0; attempt < 5; ++attempt)
+    {
+        coasting.update_restore_logic(
+            input, 0, true, 6, config, quiet_log,
+            shift_in_progress, requested_gear, purpose, shift_wait_updates,
+            3600.0f);
+        CHECK(coasting.is_automatic_gearbox_handoff());
+        CHECK(coasting.is_restore_in_progress());
+        CHECK(!input.is_clutch_held());
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_not_found);
+    }
+
+    // Gear 5 is ratio-backed and below the absolute safety ceiling at this
+    // speed, but it is not the calculated cruise gear. It cannot end handoff.
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 5, 6, 22.0f, context, config, quiet_log));
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 
-    // The return keypress is emitted first. Only then does the controller
-    // clear the Automatic guard and apply the virtual clutch for fallback.
+    // Gear 6 is the calculated speed-matched cruise gear. Only now may
+    // EcoDrive queue the return to Sequential.
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, 6, 6, 22.0f, context, config, quiet_log));
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!input.is_clutch_held());
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 5u);
-    CHECK_EQ(event.value_bool.value, 1);
+    CHECK(event.value_bool.value != 0);
+
     coasting.update_automatic_gearbox_mode(input, config, quiet_log);
     CHECK(!coasting.is_automatic_gearbox_handoff());
-    CHECK(input.is_clutch_held());
+    CHECK(!input.is_clutch_held());
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 5u);
     CHECK_EQ(event.value_bool.value, 0);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u);
-    CHECK_EQ(event.value_bool.value, 1);
-
-    coasting.observe_effective_clutch(1.0f, 1);
-    coasting.update_restore_logic(
-        input, 0, true, 6, config, quiet_log,
-        shift_in_progress, requested_gear, purpose, shift_wait_updates,
-        2.0f);
-    CHECK(shift_in_progress);
-    CHECK_EQ(requested_gear, 1);
-    CHECK_EQ(purpose, ShiftPurpose::restore);
 }
 
 
