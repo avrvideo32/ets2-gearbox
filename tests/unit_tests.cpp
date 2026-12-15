@@ -6100,8 +6100,8 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
     {
         speed -= 0.01f;
         shifter.on_speed_sample(
-            speed, -0.01f, 0.80f, 0.0f, 6, 950.0f,
-            config, learner, quiet_log);
+            speed, -0.005f, 0.80f, 0.0f, 6, 950.0f,
+            config, learner, quiet_log, 2.0f);
     }
 
     // The truck recovers only 0.01 m/s per update-equivalent. Six such
@@ -6111,8 +6111,8 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
     {
         speed += 0.01f;
         shifter.on_speed_sample(
-            speed, 0.01f, 0.80f, 0.0f, 6, 950.0f,
-            config, learner, quiet_log);
+            speed, 0.005f, 0.80f, 0.0f, 6, 950.0f,
+            config, learner, quiet_log, 2.0f);
     }
 
     // Five new falling-speed samples are not enough to trigger a fresh
@@ -6121,8 +6121,8 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
     {
         speed -= 0.01f;
         shifter.on_speed_sample(
-            speed, -0.01f, 0.80f, 0.0f, 6, 950.0f,
-            config, learner, quiet_log);
+            speed, -0.005f, 0.80f, 0.0f, 6, 950.0f,
+            config, learner, quiet_log, 2.0f);
     }
 
     shifter.update_automatic_shifter(
