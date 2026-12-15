@@ -6452,15 +6452,37 @@ TEST_CASE(shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_unti
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 
-    // A sustained stable/recovering trend clears the hold and restores normal
-    // RPM-safe cruise-economy behavior.
+    // Flat speed and a very small continued loss are not recovery. The hold
+    // must remain active even after substantially more than 18 update units.
     for (int i = 0; i < 20; ++i)
         shifter.on_speed_sample(
-            14.80f, 0.0f, 0.20f, cruise_target, 5, fifth_gear_rpm,
+            14.80f - 0.001f * static_cast<float>(i + 1), -0.001f,
+            0.20f, cruise_target, 5, fifth_gear_rpm,
             config, learner, quiet_log);
 
     shifter.update_automatic_shifter(
-        input, 5, fifth_gear_rpm, 14.80f, 0.0f, 0.20f, 0.0f,
+        input, 5, fifth_gear_rpm, 14.78f, -0.001f, 0.20f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Reopen only after sustained positive speed trend has accumulated at
+    // least 0.15 m/s of real road-speed gain.
+    float recovered_speed = 14.78f;
+    for (int i = 0; i < 20; ++i)
+    {
+        recovered_speed += 0.01f;
+        shifter.on_speed_sample(
+            recovered_speed, 0.01f, 0.20f, cruise_target, 5,
+            fifth_gear_rpm, config, learner, quiet_log);
+    }
+
+    shifter.update_automatic_shifter(
+        input, 5, fifth_gear_rpm, recovered_speed, 0.01f, 0.20f, 0.0f,
         true, cruise_target, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
     CHECK(shifter.is_shift_in_progress());
@@ -6898,15 +6920,25 @@ TEST_CASE(shifter_standstill_takeoff_respects_clutch_and_existing_shift_interloc
     Shifter shifter; InputDevice input; CoastingController coasting; AdaptiveLearner learner;
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
-    const auto update = [&](float clutch)
+    const auto update = [&](float effective_clutch, float driver_clutch_input = -1.0f)
     {
-        shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.8f, clutch,
-            false, 0.0f, true, 5, true, 6, config, coasting, learner, quiet_log, context, 6.0f);
+        shifter.update_automatic_shifter(
+            input, 5, 900.0f, 0.0f, 0.0f, 0.8f, effective_clutch,
+            false, 0.0f, true, 5, true, 6, config, coasting, learner,
+            quiet_log, context, 6.0f, driver_clutch_input);
     };
+    // If player-input telemetry is unavailable, the effective clutch remains
+    // the conservative fallback and suppresses correction.
     update(0.5f);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
-    update(0.0f);
+    // A pressed player pedal still blocks correction even when ETS2 reports
+    // that its effective clutch has been disengaged automatically.
+    update(1.0f, 0.5f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+    // Effective clutch 1.00 with player clutch input 0.00 is not a pedal press.
+    update(1.0f, 0.0f);
     CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 4);
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 1u);
