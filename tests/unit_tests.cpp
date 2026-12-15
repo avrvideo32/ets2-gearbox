@@ -5839,7 +5839,8 @@ TEST_CASE(shifter_cruise_economy_rejection_block_survives_return_downshift_but_c
     InputDevice input;
     AdaptiveLearner learner;
     CoastingController coasting;
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 4.0f;
 
     simulate_failed_cruise_economy_upshift(
         shifter, input, config, learner, context);

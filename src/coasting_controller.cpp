@@ -728,11 +728,12 @@ void CoastingController::update_restore_logic(
         }
 
         // There is deliberately no timeout here. Keep Automatic in control
-        // until telemetry confirms the calculated, ratio-verified cruise gear.
-        // Returning to Sequential while the game is still in Neutral (or in a
-        // merely RPM-safe but non-target gear) can cause an unsafe re-engagement.
+        // until telemetry confirms a ratio-verified gear that is safe at the
+        // current road speed and above the rolling recovery floor. Requiring
+        // the original target here would deadlock if speed changed while ETS2
+        // was entering Drive.
         if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
-            logger("EcoDrive: waiting in Automatic for ETS2 to select the calculated cruise gear; no sequential gear pulses or plugin clutch hold will be sent.");
+            logger("EcoDrive: waiting in Automatic for ETS2 to select a current-speed-safe cruise gear; no sequential gear pulses or plugin clutch hold will be sent.");
         automatic_gearbox_wait_logged_ = true;
         return;
     }
