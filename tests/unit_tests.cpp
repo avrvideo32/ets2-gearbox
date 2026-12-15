@@ -3386,6 +3386,116 @@ TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_g
     CHECK_EQ(event.value_bool.value, 0);
 }
 
+TEST_CASE(coasting_early_automatic_gear_selection_preserves_or_cancels_cruise_resume)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // ETS2 can return to Drive before the saved-speed threshold. This must
+    // still resume the saved cruise target after Sequential is restored.
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, context, config, quiet_log));
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    coasting.update_automatic_gearbox_mode(input, config, quiet_log);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    InputDevice cancelled_input;
+    CoastingController cancelled;
+    CHECK(cancelled.start_cruise_sailing(
+        cancelled_input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log));
+    CHECK_EQ(
+        poll_input(cancelled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(
+        poll_input(cancelled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    cancelled.on_shift_confirmed(
+        cancelled_input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    cancelled.observe_cruise_state(true);
+    CHECK_EQ(
+        poll_input(cancelled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(
+        poll_input(cancelled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK(cancelled.accept_automatic_gear_selection(
+        cancelled_input, 6, 6, 18.14f, context, config, quiet_log));
+    CHECK(cancelled.is_automatic_gearbox_handoff());
+    CHECK_EQ(
+        poll_input(cancelled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    cancelled.update_automatic_gearbox_mode(cancelled_input, config, quiet_log);
+    CHECK(!cancelled.is_automatic_gearbox_handoff());
+    CHECK_EQ(
+        poll_input(cancelled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(
+        poll_input(cancelled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(
+        poll_input(cancelled_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(coasting_automatic_handoff_times_out_to_sequential_restore)
 {
     Config config;
@@ -5553,6 +5663,29 @@ void simulate_failed_cruise_economy_upshift(
         config, learner, quiet_log, 1.0f, context.rpm_limit, context);
 }
 
+TEST_CASE(shifter_does_not_schedule_normal_shift_during_sequential_restore)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    coasting.set_restore_in_progress(true);
+    shifter.update_automatic_shifter(
+        input, 4, 1500.0f, 12.0f, 0.0f, 0.50f, 0.0f,
+        false, 0.0f, true, 5, true, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_cruise_is_disabled)
 {
     Config config;
@@ -6024,6 +6157,84 @@ TEST_CASE(shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_unti
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
+}
+
+TEST_CASE(shifter_blocks_cruise_gear_after_delayed_sustained_load_downshift)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    config.load_downshift_rpm = 1000.0f;
+    config.cruise_economy_min_rpm = 900.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    constexpr float cruise_speed = 15.0f;
+    const float fifth_rpm = context.calculate_engine_rpm(5, cruise_speed);
+    CHECK(fifth_rpm > config.cruise_economy_min_rpm);
+
+    // Begin with an ordinary successful 5 -> 6 cruise-economy upshift.
+    shifter.update_automatic_shifter(
+        input, 5, fifth_rpm, cruise_speed, 0.0f, 0.80f, 0.0f,
+        true, cruise_speed, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(shifter.requested_gear(), 6);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(
+        input, 6, 5, 6, config, coasting, learner, tracker, quiet_log);
+
+    // Let the 25-update post-shift cooldown expire. A later load downshift
+    // occurs at a small normalized delta but a meaningful cumulative loss.
+    shifter.on_rpm_tick(40.0f);
+    shifter.on_speed_sample(
+        14.94f, -0.001f, 0.80f, cruise_speed, 6, 900.0f,
+        config, learner, quiet_log, 60.0f, context.rpm_limit, context);
+    shifter.update_automatic_shifter(
+        input, 6, 900.0f, 14.94f, -0.001f, 0.80f, 0.0f,
+        true, cruise_speed, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
+
+    // The ordinary 90-update load hold expires, but the gear that was just
+    // rejected remains blocked for the longer failed-ratio retry interval.
+    shifter.on_rpm_tick(120.0f);
+    shifter.update_automatic_shifter(
+        input, 5, context.calculate_engine_rpm(5, cruise_speed),
+        14.94f, 0.0f, 0.80f, 0.0f,
+        true, cruise_speed, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
