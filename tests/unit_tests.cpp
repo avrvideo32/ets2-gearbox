@@ -190,6 +190,21 @@ void complete_restore_with_fresh_clutch_readback(
             CHECK_EQ(event.value_bool.value, 0);
         }
 
+        if (coasting.is_restore_in_progress())
+        {
+            CHECK(input.request_command(InputDevice::Command::gear_drive));
+            CHECK_EQ(
+                poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+                SCS_RESULT_ok);
+            CHECK_EQ(event.input_index, 6u);
+            CHECK(event.value_bool.value != 0);
+            CHECK_EQ(
+                poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+                SCS_RESULT_ok);
+            CHECK_EQ(event.input_index, 6u);
+            CHECK_EQ(event.value_bool.value, 0);
+        }
+
         CHECK(coasting.accept_automatic_gear_selection(
             input, confirmed_gear, effective_max_gear, 0.0f,
             standard_powertrain(), config, logger));
@@ -2150,6 +2165,10 @@ TEST_CASE(powertrain_wheel_radius_calibration_rejects_implausible_samples)
     context.calibrate_wheel_radius(2, 20.0f, 500.0f);
     context.calibrate_wheel_radius(
         2, std::numeric_limits<float>::quiet_NaN(), 1200.0f);
+    context.calibrate_wheel_radius(2, 20.0f, 1200.0f, 0.20f);
+    context.calibrate_wheel_radius(2, 20.0f, 1200.0f, 1.00f);
+    context.calibrate_wheel_radius(2, 20.0f, 1200.0f, 0.0f, true);
+    context.calibrate_wheel_radius(2, 20.0f, 1200.0f, 0.0f, false, false);
 
     CHECK(!context.wheel_radius_calibrated);
     CHECK_NEAR(context.wheel_radius, 0.51f, 0.0001f);
@@ -3414,6 +3433,26 @@ TEST_CASE(coasting_automatic_handoff_times_out_to_sequential_restore)
     int requested_gear = 0;
     ShiftPurpose purpose = ShiftPurpose::none;
     float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates,
+        180.0f);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.is_restore_in_progress());
+
+    // Drive is a separate SCS mix from transemi. The timeout must not begin
+    // until the geardrive press has actually been emitted.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK_EQ(event.value_bool.value, 0);
+
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates,
@@ -5288,7 +5327,28 @@ TEST_CASE(input_device_gearbox_mode_toggle_emits_transemi_press_and_release)
     CHECK_EQ(event.value_bool.value, 0);
 }
 
-TEST_CASE(input_device_temporary_cancel_preserves_but_lifecycle_cancel_drops_queued_mode_toggle)
+TEST_CASE(input_device_gear_drive_emits_geardrive_press_and_release)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+    CHECK(!input.request_command(InputDevice::Command::gear_drive));
+    CHECK_EQ(input.gear_drive_press_count(), 0u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(input.gear_drive_press_count(), 1u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+TEST_CASE(input_device_temporary_cancel_preserves_but_lifecycle_cancel_drops_mode_and_drive_inputs)
 {
     InputDevice input;
     scs_input_event_t event{};
@@ -5306,8 +5366,22 @@ TEST_CASE(input_device_temporary_cancel_preserves_but_lifecycle_cancel_drops_que
     CHECK_EQ(event.input_index, 5u);
     CHECK_EQ(event.value_bool.value, 0);
 
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+    input.cancel_pending_commands();
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK_EQ(event.value_bool.value, 0);
+
     CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
-    input.cancel_pending_commands(false); // New telemetry lifecycle/session.
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+    input.cancel_pending_commands(false, false); // Input API/new telemetry lifecycle.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
@@ -6869,11 +6943,25 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     CHECK_EQ(event.input_index, 5u);
     CHECK_EQ(event.value_bool.value, 0);
 
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK_EQ(event.value_bool.value, 0);
+
     input.cancel_pending_commands();
     shifter.reset();
     coasting.reset();
     // Temporary telemetry/input reset preserves the whole in-flight mode
-    // handoff, not just the Auto flag.
+    // and Drive selection transaction, not just the Auto flag.
     CHECK(coasting.is_cruise_sailing());
     CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
@@ -6906,6 +6994,31 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     CHECK_EQ(event.value_bool.value, 0);
 }
 
+
+TEST_CASE(coasting_input_api_lifecycle_reset_drops_automatic_mode_assumption)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log));
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    // Match scs_input_shutdown(): discard queued semantic inputs, then reset
+    // the controller with preserve=false because the device is being removed.
+    input.cancel_pending_commands(false, false);
+    coasting.reset(false);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(!coasting.is_cruise_sailing());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
 
 TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
 {
