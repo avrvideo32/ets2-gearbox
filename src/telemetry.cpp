@@ -161,7 +161,10 @@ void Telemetry::reset_runtime_state()
 {
     input_device_.cancel_pending_commands();
     shifter_.reset();
-    coasting_.reset();
+    // A real telemetry lifecycle boundary ends this plugin-owned mode
+    // transaction. Temporary input inactivity and engine-stop paths use the
+    // default reset() and preserve an in-flight Automatic handoff.
+    coasting_.reset(false);
     adaptive_learner_.cancel_observation();
 
     powertrain_context_ = {};
