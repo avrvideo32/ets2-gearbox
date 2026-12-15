@@ -75,6 +75,9 @@ extern "C"
 
     SCSAPI_VOID scs_input_shutdown()
     {
+        // Input and telemetry have independent SCS lifecycles. Clear the
+        // controller's mode assumption before shutdown drops queued toggles.
+        g_telemetry.on_input_device_shutdown();
         g_input_device.shutdown();
         g_input_api_active = false;
         log_message(g_input_log,
