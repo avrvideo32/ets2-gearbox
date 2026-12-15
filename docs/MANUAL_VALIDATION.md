@@ -89,3 +89,12 @@ For each run, record the scenario ID, date, game version, truck / transmission, 
 | | | | |
 | | | | |
 | | | | |
+
+
+### M22 — Dynamic Automatic neutral-recovery handoff
+
+1. Enable shift logging and cruise sailing, then enter Neutral through the normal cruise-sailing path.
+2. Confirm the plugin emits the `transemi` Automatic-mode press on Neutral confirmation. When recovery starts, confirm the separate `geardrive` press is emitted before any forward gear readback can complete the handoff.
+3. Allow the truck speed to change materially while ETS2 is entering Drive (for example, brake from highway speed toward 50 km/h). Verify the selected gear is evaluated against the current rolling minimum and predicted RPM, not the originally calculated target gear.
+4. Verify an unknown-ratio gear, a gear below the rolling minimum, or a predicted RPM outside 500–1,700 RPM / the configured limit margin is rejected while Automatic remains active. A valid gear in the safe range should trigger the return-to-Sequential keypress.
+5. Confirm there are no plugin clutch or sequential gear pulses during the Automatic handoff, and that cruise resumes only after the return-to-Sequential keypress is emitted.
