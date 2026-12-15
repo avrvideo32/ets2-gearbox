@@ -256,6 +256,13 @@ public:
         return remembered_cruise_speed_;
     }
 
+    // Retained for telemetry diagnostics after Automatic recovery clears the
+    // operational remembered target.
+    float cruise_target_for_diagnostics() const
+    {
+        return diagnostic_cruise_target_;
+    }
+
     void set_remembered_cruise_speed(float s)
     {
         remembered_cruise_speed_ = s;
@@ -310,6 +317,7 @@ private:
     int restore_minimum_gear_ = 0;
 
     float remembered_cruise_speed_ = 0.0f;
+    float diagnostic_cruise_target_ = 0.0f;
     float neutral_entry_speed_ = 0.0f;
     float neutral_entry_rpm_ = 0.0f;
 
