@@ -380,12 +380,13 @@ void Shifter::on_speed_sample(
         }
         else
         {
-            // delta is m/s per 60 Hz update-equivalent, not m/s. Accumulate
-            // positive changes so small, realistic truck acceleration clears
-            // the history after 0.06 m/s of total recovery.
-            load_downshift_recovery_speed_gain_ += delta;
+            // delta is m/s per 60 Hz update-equivalent. Multiply by elapsed
+            // update-equivalents to recover physical m/s, independent of
+            // frame rate, and tolerate float accumulation at the boundary.
+            load_downshift_recovery_speed_gain_ +=
+                delta * elapsed;
             if (load_downshift_recovery_speed_gain_ >=
-                LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS)
+                LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS - 0.0001f)
             {
                 load_downshift_stable_updates_ = 0.0f;
                 load_downshift_reference_speed_ = new_speed;
