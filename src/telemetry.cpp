@@ -159,6 +159,10 @@ Telemetry::Telemetry(InputDevice& input_device, std::string config_path)
 
 void Telemetry::reset_runtime_state()
 {
+    // Telemetry can be restarted while the SCS semantic input device and the
+    // game's gearbox mode remain alive. Preserve an in-flight Automatic
+    // handoff as one transaction rather than forgetting the mode but leaving
+    // ETS2 in Automatic. A fresh process starts with an empty controller.
     input_device_.cancel_pending_commands();
     shifter_.reset();
     coasting_.reset();
@@ -1128,6 +1132,9 @@ void Telemetry::on_frame_end()
         adaptive_learner_,
         trip_tracker_,
         logger, elapsed_updates, speed_abs, context);
+    // Keep Sequential gear commands blocked until SCS has actually emitted
+    // the return-to-Sequential transemi press, not merely queued it.
+    coasting_.update_automatic_gearbox_mode(input_device_, config_, logger);
     previous_gear_ = current_gear;
     coasting_.observe_cruise_state(cruise_active());
     if (cruise_active())

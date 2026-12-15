@@ -171,6 +171,7 @@ private:
     bool learning_shift_acknowledged_ = false;
     float learning_shift_ack_updates_ = 0.0f;
     float learning_last_observed_speed_ = 0.0f;
+    float learning_last_observed_rpm_ = 0.0f;
     float learning_post_speed_delta_sum_ = 0.0f;
     unsigned learning_post_speed_delta_samples_ = 0;
     float learning_minimum_rpm_after_ = 0.0f;

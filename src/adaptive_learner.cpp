@@ -95,6 +95,7 @@ void AdaptiveLearner::start_observation(
     learning_shift_acknowledged_ = false;
     learning_shift_ack_updates_ = 0.0f;
     learning_last_observed_speed_ = speed;
+    learning_last_observed_rpm_ = 0.0f;
     learning_post_speed_delta_sum_ = 0.0f;
     learning_post_speed_delta_samples_ = 0;
     learning_minimum_rpm_after_ = std::numeric_limits<float>::max();
@@ -166,6 +167,7 @@ void AdaptiveLearner::cancel_observation()
     learning_shift_acknowledged_ = false;
     learning_shift_ack_updates_ = 0.0f;
     learning_last_observed_speed_ = 0.0f;
+    learning_last_observed_rpm_ = 0.0f;
     learning_post_speed_delta_sum_ = 0.0f;
     learning_post_speed_delta_samples_ = 0;
     learning_minimum_rpm_after_ = 0.0f;
@@ -204,27 +206,60 @@ void AdaptiveLearner::on_speed_update(
         return;
     }
 
-    if (current_gear == learning_shift_to_gear_)
+    if (current_gear != learning_shift_to_gear_)
+    {
+        // Before the requested gear is acknowledged, telemetry naturally
+        // remains in the source gear. Once acknowledged, leaving the target
+        // gear ends this observation; never let it resume minutes later if
+        // the truck happens to revisit the same gear.
+        if (learning_shift_acknowledged_)
+        {
+            if (current_gear == 0 ||
+                learning_observation_updates_ <= 0.0f ||
+                !std::isfinite(learning_last_observed_rpm_) ||
+                learning_last_observed_rpm_ <= 0.0f)
+            {
+                cancel_observation();
+            }
+            else
+            {
+                finish_observation(
+                    learning_last_observed_speed_,
+                    learning_last_observed_rpm_,
+                    true, logging_enabled, logger, maximum_rpm);
+            }
+        }
+        return;
+    }
+
+    // speed_delta from telemetry is normalized to 60 Hz update-equivalents.
+    // A zero/near-zero elapsed interval is not a valid speed-rate sample; it
+    // must not be divided by 0.001 and persisted as a huge derivative.
+    if (elapsed_updates > 0.001f)
     {
         const float delta = new_speed - learning_last_observed_speed_;
         if (std::isfinite(delta))
         {
-            learning_post_speed_delta_sum_ +=
-            delta / std::max(elapsed_updates, 0.001f);
+            const float per_update_delta =
+                std::clamp(delta / elapsed_updates, -0.5f, 0.5f);
+            learning_post_speed_delta_sum_ += per_update_delta;
             ++learning_post_speed_delta_samples_;
         }
-        learning_last_observed_speed_ = new_speed;
-        learning_minimum_rpm_after_ =
-            std::min(learning_minimum_rpm_after_, current_rpm);
-        learning_peak_rpm_after_ =
-            std::max(learning_peak_rpm_after_, current_rpm);
-        learning_observation_updates_ += std::max(0.0f, elapsed_updates);
-        if (learning_observation_updates_ >= ADAPTIVE_OBSERVATION_UPDATES)
-        {
-            finish_observation(
-                new_speed, current_rpm, false, logging_enabled, logger,
-                maximum_rpm);
-        }
+    }
+    // Even when elapsed time is too small to form a valid rate sample, this
+    // telemetry value becomes the new baseline for the next valid interval.
+    learning_last_observed_speed_ = new_speed;
+    learning_last_observed_rpm_ = current_rpm;
+    learning_minimum_rpm_after_ =
+        std::min(learning_minimum_rpm_after_, current_rpm);
+    learning_peak_rpm_after_ =
+        std::max(learning_peak_rpm_after_, current_rpm);
+    learning_observation_updates_ += std::max(0.0f, elapsed_updates);
+    if (learning_observation_updates_ >= ADAPTIVE_OBSERVATION_UPDATES)
+    {
+        finish_observation(
+            new_speed, current_rpm, false, logging_enabled, logger,
+            maximum_rpm);
     }
 }
 
@@ -411,7 +446,9 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
         {
             const float success_rate = static_cast<float>(learning.successful) / static_cast<float>(learning.attempts);
             if (success_rate < 0.34f || learning.average_speed_loss > ADAPTIVE_ACCEPTABLE_SPEED_LOSS + ADAPTIVE_SPEED_LOSS_MARGIN)
-                floor = std::max(floor, std::min(CRUISE_ECONOMY_RECOVERY_RPM, floor + ADAPTIVE_RPM_STEP));
+                floor = std::max(
+                    floor,
+                    std::min(ECONOMY_FLOOR_MAX_RPM, floor + ADAPTIVE_RPM_STEP));
         }
     }
 

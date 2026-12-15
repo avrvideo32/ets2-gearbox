@@ -157,6 +157,7 @@ private:
     // Shared history for the ordinary and early sustained-load downshift.
     float load_downshift_stable_updates_ = 0.0f;
     float load_downshift_reference_speed_ = 0.0f;
+    float load_downshift_recovery_speed_gain_ = 0.0f;
     float normal_downshift_stable_updates_ = 0.0f;
 
     float cruise_economy_cooldown_updates_ = 0.0f;
