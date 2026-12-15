@@ -1336,7 +1336,6 @@ bool CoastingController::on_manual_override_during_restore(
     const float landing_rpm = ratio_verified
         ? context.calculate_engine_rpm(confirmed_gear, current_speed)
         : 0.0f;
-    constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
     constexpr float MIN_SAFE_ROLLING_RPM = 500.0f;
     constexpr float MAX_SAFE_ROLLING_RPM = 1700.0f;
     const float safe_rpm_limit = std::max(

@@ -12,7 +12,7 @@ namespace
 
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 
-// FIX: reject fuel noise and impossible single-sample fuel drops.
+// Avoid integrating stale speed over long telemetry/rendering stalls.
 constexpr float MAX_METRIC_SAMPLE_SECONDS = 0.25f;
 
 }

@@ -2988,10 +2988,17 @@ TEST_CASE(trip_tracker_reset_clears_metrics_and_report_timer)
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
     CHECK_EQ(tracker.metrics().total_shifts, 0u);
     CHECK(!tracker.check_periodic_report(start + std::chrono::minutes(10), 1));
+
+    // A full reset also restarts fuel accounting's minute timer.
+    const auto new_trip_start = start + std::chrono::minutes(11);
+    tracker.on_fuel_sample(40.0f, new_trip_start);
+    tracker.on_fuel_sample(39.8f, new_trip_start + std::chrono::seconds(59));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+    tracker.on_fuel_sample(39.7f, new_trip_start + std::chrono::seconds(60));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.3f, 0.001f);
 }
 
 // -----------------------------------------------------------------------------
-// Coasting debounce, safety gates and recovery gear selection.// -----------------------------------------------------------------------------
 // Coasting debounce, safety gates and recovery gear selection.
 // -----------------------------------------------------------------------------
 
