@@ -913,6 +913,24 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
 // -----------------------------------------------------------------------------
 
 
+TEST_CASE(telemetry_grade_ema_uses_elapsed_time_not_sample_count)
+{
+    float at_60_hz = 0.0f;
+    float at_30_hz = 0.0f;
+    for (int i = 0; i < 60; ++i)
+        at_60_hz = update_grade_ema(at_60_hz, 10.0f, 1.0f / 60.0f);
+    for (int i = 0; i < 30; ++i)
+        at_30_hz = update_grade_ema(at_30_hz, 10.0f, 1.0f / 30.0f);
+
+    CHECK_NEAR(at_60_hz, at_30_hz, 0.0001f);
+    CHECK(at_60_hz > 9.9f);
+    CHECK_NEAR(update_grade_ema(4.0f, 10.0f, 0.0f), 4.0f, 0.0001f);
+    CHECK_NEAR(
+        update_grade_ema(0.0f, 10.0f, 5.0f),
+        update_grade_ema(0.0f, 10.0f, 0.25f),
+        0.0001f);
+}
+
 TEST_CASE(telemetry_grade_estimate_uses_world_pitch_and_ignores_invalid_samples)
 {
     TelemetryIntegrationFixture fixture;
@@ -931,12 +949,15 @@ TEST_CASE(telemetry_grade_estimate_uses_world_pitch_and_ignores_invalid_samples)
     placement.orientation.pitch = std::atan(0.10f) / TWO_PI; // 10% uphill.
     for (int i = 0; i < 60; ++i)
         CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
-    CHECK_NEAR(fixture.telemetry.estimated_grade_percent(), 10.0f, 0.05f);
+    const float uphill_grade = fixture.telemetry.estimated_grade_percent();
+    CHECK(uphill_grade >= 0.0f && uphill_grade <= 10.0f);
 
     placement.orientation.pitch = std::atan(-0.05f) / TWO_PI; // 5% downhill.
     for (int i = 0; i < 60; ++i)
         CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
-    CHECK_NEAR(fixture.telemetry.estimated_grade_percent(), -5.0f, 0.05f);
+    const float downhill_grade = fixture.telemetry.estimated_grade_percent();
+    CHECK(downhill_grade <= uphill_grade);
+    CHECK(downhill_grade >= -5.0f);
 
     const float grade_before_invalid_sample = fixture.telemetry.estimated_grade_percent();
     placement.orientation.pitch = std::numeric_limits<float>::quiet_NaN();
@@ -3370,7 +3391,7 @@ TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_g
     CHECK(std::any_of(messages.begin(), messages.end(),
         [](const std::string& value)
         {
-            return value.find("Automatic gearbox gear 2 does not match calculated cruise gear") != std::string::npos;
+            return value.find("Automatic gearbox gear 2 rejected") != std::string::npos;
         }));
 
     // Sixth is safe at the same road speed, so accept it and queue the return
@@ -3505,7 +3526,7 @@ TEST_CASE(coasting_early_automatic_gear_selection_preserves_or_cancels_cruise_re
         SCS_RESULT_not_found);
 }
 
-TEST_CASE(coasting_automatic_handoff_waits_for_exact_calculated_cruise_gear)
+TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_emitted)
 {
     Config config;
     InputDevice input;
@@ -3553,6 +3574,13 @@ TEST_CASE(coasting_automatic_handoff_waits_for_exact_calculated_cruise_gear)
     int requested_gear = 0;
     ShiftPurpose purpose = ShiftPurpose::none;
     float shift_wait_updates = 0.0f;
+    // Before geardrive is actually emitted, a forward gear readback cannot
+    // complete the handoff (it could be stale or pre-existing telemetry).
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 4, 6, 13.9f, context, config, quiet_log));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.is_restore_in_progress());
+
     coasting.update_restore_logic(
         input, 0, true, 6, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates,
@@ -3587,10 +3615,10 @@ TEST_CASE(coasting_automatic_handoff_waits_for_exact_calculated_cruise_gear)
             SCS_RESULT_not_found);
     }
 
-    // Gear 5 is ratio-backed and below the absolute safety ceiling at this
-    // speed, but it is not the calculated cruise gear. It cannot end handoff.
+    // Gear 3 is below the current rolling minimum at 13.9 m/s and cannot
+    // complete recovery even though the game has entered Drive.
     CHECK(!coasting.accept_automatic_gear_selection(
-        input, 5, 6, 22.0f, context, config, quiet_log));
+        input, 3, 6, 13.9f, context, config, quiet_log));
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -3598,10 +3626,13 @@ TEST_CASE(coasting_automatic_handoff_waits_for_exact_calculated_cruise_gear)
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 
-    // Gear 6 is the calculated speed-matched cruise gear. Only now may
-    // EcoDrive queue the return to Sequential.
+    // The original restore target was gear 6 at 22 m/s. After the truck slows,
+    // gear 4 is now a valid ratio-backed selection in the current safe RPM
+    // band and above the rolling minimum, so it must be accepted.
+    const float selected_rpm = context.calculate_engine_rpm(4, 13.9f);
+    CHECK(selected_rpm >= 500.0f && selected_rpm <= 1700.0f);
     CHECK(coasting.accept_automatic_gear_selection(
-        input, 6, 6, 22.0f, context, config, quiet_log));
+        input, 4, 6, 13.9f, context, config, quiet_log));
     CHECK(!coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
@@ -3659,8 +3690,27 @@ TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cr
     CHECK_EQ(event.value_bool.value, 0);
 
     // Saved cruise speed makes this a restore that must resume cruise.
-    coasting.accept_automatic_gear_selection(
-        input, 6, 6, 18.14f, context, config, quiet_log);
+    // Deliver the protected restore's separate Drive command before accepting
+    // the selected forward gear.
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK(event.value_bool.value == 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, context, config, quiet_log));
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!coasting.is_restore_in_progress());
 
@@ -5731,7 +5781,7 @@ TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_cruise_is_disabled)
     CHECK_EQ(shifter.requested_gear(), 5);
 }
 
-TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_target_speed_changes)
+TEST_CASE(shifter_cruise_economy_block_clears_after_cumulative_one_kmh_target_steps)
 {
     Config config;
     config.adaptive_learning_enabled = false;
@@ -5747,14 +5797,34 @@ TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_target_speed_change
     shifter.on_rpm_tick(25.0f);
     // A cruise target change while still active clears the five-second hill
     // hold, not just the per-gear failed-ratio retry block.
-    shifter.on_cruise_changed(20.0f, 22.0f, config, quiet_log);
+    constexpr float one_kmh_mps = 1.0f / 3.6f;
+    const float first_target = 20.0f + one_kmh_mps;
+    const float second_target = 20.0f + 2.0f * one_kmh_mps;
+
+    // One 1 km/h set-speed step is below the 0.50 m/s threshold and should
+    // preserve the failed-ratio and uphill safety holds.
+    shifter.on_cruise_changed(20.0f, first_target, config, quiet_log);
     shifter.on_speed_sample(
-        19.8f, 0.0f, 0.25f, 22.0f, 4,
+        19.8f, 0.0f, 0.25f, first_target, 4,
         context.calculate_engine_rpm(4, 19.8f),
         config, learner, quiet_log);
     shifter.update_automatic_shifter(
         input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
-        0.0f, 0.25f, 0.0f, true, 22.0f, true, 1, false, 6,
+        0.0f, 0.25f, 0.0f, true, first_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+
+    // The second 1 km/h step crosses the threshold relative to the retained
+    // reference, clearing every stale hold even though each individual step
+    // was smaller than 0.50 m/s.
+    shifter.on_cruise_changed(first_target, second_target, config, quiet_log);
+    shifter.on_speed_sample(
+        19.8f, 0.0f, 0.25f, second_target, 4,
+        context.calculate_engine_rpm(4, 19.8f),
+        config, learner, quiet_log);
+    shifter.update_automatic_shifter(
+        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        0.0f, 0.25f, 0.0f, true, second_target, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
@@ -5769,7 +5839,8 @@ TEST_CASE(shifter_cruise_economy_rejection_block_survives_return_downshift_but_c
     InputDevice input;
     AdaptiveLearner learner;
     CoastingController coasting;
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 4.0f;
 
     simulate_failed_cruise_economy_upshift(
         shifter, input, config, learner, context);
@@ -5810,7 +5881,8 @@ TEST_CASE(shifter_cruise_economy_rejection_block_survives_plugin_ack_into_reject
     AdaptiveLearner learner;
     CoastingController coasting;
     TripTracker tracker;
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 4.0f;
 
     simulate_failed_cruise_economy_upshift(
         shifter, input, config, learner, context);

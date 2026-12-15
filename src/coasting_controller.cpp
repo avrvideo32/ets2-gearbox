@@ -597,6 +597,7 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
 
     restore_target_gear_ =
         std::clamp(restore_target_gear_, recovery_minimum, safe_max);
+    restore_minimum_gear_ = recovery_minimum;
     post_neutral_recovery_ = false;
 
     // Cruise sailing normally enters Automatic as soon as Neutral is
@@ -727,11 +728,12 @@ void CoastingController::update_restore_logic(
         }
 
         // There is deliberately no timeout here. Keep Automatic in control
-        // until telemetry confirms the calculated, ratio-verified cruise gear.
-        // Returning to Sequential while the game is still in Neutral (or in a
-        // merely RPM-safe but non-target gear) can cause an unsafe re-engagement.
+        // until telemetry confirms a ratio-verified gear that is safe at the
+        // current road speed and above the rolling recovery floor. Requiring
+        // the original target here would deadlock if speed changed while ETS2
+        // was entering Drive.
         if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
-            logger("EcoDrive: waiting in Automatic for ETS2 to select the calculated cruise gear; no sequential gear pulses or plugin clutch hold will be sent.");
+            logger("EcoDrive: waiting in Automatic for ETS2 to select a current-speed-safe cruise gear; no sequential gear pulses or plugin clutch hold will be sent.");
         automatic_gearbox_wait_logged_ = true;
         return;
     }
@@ -1043,20 +1045,42 @@ bool CoastingController::accept_automatic_gear_selection(
         return false;
     }
 
+    // A gear readback cannot complete the handoff merely because it arrived
+    // after transemi. ETS2 must also have received the separate geardrive
+    // command, otherwise a pre-existing/manual gear could be mistaken for the
+    // Automatic transmission's recovery selection.
+    // When the plugin has started a protected restore, require proof that
+    // its separate Drive request was delivered before treating a readback as
+    // the game's recovery selection. An earlier game-selected Drive/gear
+    // transition is still valid when no protected restore has started.
+    if (restore_in_progress_ &&
+        (!automatic_gear_drive_requested_ ||
+         input.gear_drive_press_count() <=
+             automatic_gear_drive_press_sequence_))
+    {
+        return false;
+    }
+
     const float speed = std::fabs(current_speed);
-    // If recovery has already started, use the speed-matched target selected
-    // for that recovery (including the configured minimum-gear floor). If
-    // ETS2 selects a gear earlier, calculate the cruise gear from current
-    // speed instead. A merely RPM-safe gear is not enough to end the handoff.
-    const int calculated_cruise_gear =
-        restore_in_progress_ &&
-        restore_target_gear_ >= 1 &&
-        restore_target_gear_ <= effective_max_gear
-            ? restore_target_gear_
-            : calculate_speed_matched_gear(
-                  speed, config.takeoff_gear, effective_max_gear, context);
-    if (calculated_cruise_gear < 1 ||
-        confirmed_gear != calculated_cruise_gear)
+    const int safe_maximum_gear = std::clamp(effective_max_gear, 1, 32);
+    const int safe_takeoff_gear =
+        std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
+    const int rolling_minimum =
+        rolling_recovery_min_gear(
+            speed, safe_takeoff_gear, safe_maximum_gear);
+    const int configured_minimum =
+        restore_in_progress_ && restore_minimum_gear_ >= 1
+            ? restore_minimum_gear_
+            : safe_takeoff_gear;
+    const int required_minimum =
+        std::clamp(
+            std::max(configured_minimum, rolling_minimum),
+            1, safe_maximum_gear);
+
+    // Keep the original target for diagnostics, not as a frozen acceptance
+    // condition. Validate the game's actual gear against current speed.
+    if (confirmed_gear < required_minimum ||
+        confirmed_gear > safe_maximum_gear)
     {
         if (confirmed_gear != automatic_gearbox_rejected_gear_ &&
             config.shift_logging && logger)
@@ -1064,8 +1088,8 @@ bool CoastingController::accept_automatic_gear_selection(
             char message[240];
             std::snprintf(
                 message, sizeof(message),
-                "EcoDrive: Automatic gearbox gear %d does not match calculated cruise gear %d at %.2f m/s; staying in Automatic.",
-                confirmed_gear, calculated_cruise_gear, speed);
+                "EcoDrive: Automatic gearbox gear %d rejected | current speed %.2f m/s | minimum safe gear %d; staying in Automatic.",
+                confirmed_gear, speed, required_minimum);
             logger(message);
         }
         automatic_gearbox_rejected_gear_ = confirmed_gear;
@@ -1076,24 +1100,29 @@ bool CoastingController::accept_automatic_gear_selection(
         std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
             ? context.rpm_limit
             : 2300.0f;
-    const float safe_rpm_limit = std::max(0.0f, rpm_limit - 150.0f);
+    constexpr float MIN_REENGAGE_RPM = 500.0f;
+    constexpr float MAX_REENGAGE_RPM = 1700.0f;
+    const float safe_rpm_limit =
+        std::max(0.0f, std::min(MAX_REENGAGE_RPM, rpm_limit - 150.0f));
     const float landing_rpm =
         context.calculate_engine_rpm(confirmed_gear, speed);
+    const bool at_standstill = speed <= 0.05f;
     const bool safe_landing =
-        speed <= 0.05f ||
+        at_standstill ||
         (std::isfinite(landing_rpm) &&
-         landing_rpm > 0.0f &&
+         landing_rpm >= MIN_REENGAGE_RPM &&
          landing_rpm <= safe_rpm_limit);
     if (!safe_landing)
     {
         if (confirmed_gear != automatic_gearbox_rejected_gear_ &&
             config.shift_logging && logger)
         {
-            char message[220];
+            char message[240];
             std::snprintf(
                 message, sizeof(message),
-                "EcoDrive: Automatic gearbox gear %d rejected | speed %.2f m/s | predicted RPM %.0f | safe ceiling %.0f; remaining in Automatic and waiting for a safe selection.",
-                confirmed_gear, speed, landing_rpm, safe_rpm_limit);
+                "EcoDrive: Automatic gearbox gear %d rejected | speed %.2f m/s | predicted RPM %.0f | safe range %.0f-%.0f; staying in Automatic.",
+                confirmed_gear, speed, landing_rpm,
+                MIN_REENGAGE_RPM, safe_rpm_limit);
             logger(message);
         }
         automatic_gearbox_rejected_gear_ = confirmed_gear;
@@ -1115,6 +1144,7 @@ bool CoastingController::accept_automatic_gear_selection(
     remembered_gear_ = confirmed_gear;
     restore_in_progress_ = false;
     restore_target_gear_ = 0;
+    restore_minimum_gear_ = 0;
     restore_wait_updates_ = 0.0f;
     restore_pending_gear_ = 0;
     restore_retry_delay_updates_ = 0.0f;
@@ -1400,6 +1430,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const bool preserve_restore = preserve_handoff && restore_in_progress_;
     const int saved_remembered_gear = remembered_gear_;
     const int saved_restore_target = restore_target_gear_;
+    const int saved_restore_minimum = restore_minimum_gear_;
     const float saved_cruise_speed = remembered_cruise_speed_;
     const float saved_neutral_entry_speed = neutral_entry_speed_;
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
@@ -1426,6 +1457,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     stop_gear_coasting();
     restore_in_progress_ = false;
     restore_target_gear_ = 0;
+    restore_minimum_gear_ = 0;
     restore_wait_updates_ = 0;
     restore_throttle_updates_ = 0;
     effective_throttle_zero_updates_ = 0;
@@ -1467,6 +1499,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         post_neutral_recovery_ = saved_post_neutral_recovery;
         restore_in_progress_ = preserve_restore;
         restore_target_gear_ = preserve_restore ? saved_restore_target : 0;
+        restore_minimum_gear_ = preserve_restore ? saved_restore_minimum : 0;
         restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
     }
 }

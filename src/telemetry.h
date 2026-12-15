@@ -18,6 +18,9 @@
 namespace ecodrive
 {
 
+// Time-based grade smoothing with a stable response across SCS callback rates.
+float update_grade_ema(float current_grade, float target_grade, float elapsed_seconds);
+
 class InputDevice;
 
 class Telemetry
@@ -173,6 +176,7 @@ private:
     std::uint64_t pending_catalog_observations_ = 0;
     double catalog_driving_seconds_remainder_ = 0.0;
     float last_catalog_wheel_radius_ = 0.0f;
+    std::int64_t last_world_placement_update_ns_ = 0;
     std::chrono::steady_clock::time_point last_catalog_save_time_{};
 
     std::atomic<float> rpm_{0.0f};

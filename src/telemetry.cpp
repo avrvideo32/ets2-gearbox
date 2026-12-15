@@ -44,6 +44,8 @@ constexpr unsigned FILE_LOG_FLUSH_INTERVAL = 1;
 constexpr unsigned TELEMETRY_SNAPSHOT_LOG_INTERVAL = 60;
 constexpr float MAX_SPEED_DELTA_PER_FRAME = 0.5f;
 constexpr float MAX_ELAPSED_TIMER_SECONDS = 0.25f;
+// Matches the former 0.10-per-sample EMA at 60 Hz (~0.158 s time constant).
+constexpr float GRADE_EMA_TIME_CONSTANT_SECONDS = 0.1582f;
 constexpr std::int64_t REQUIRED_TELEMETRY_STALE_NS = 2000000000LL;
 
 std::int64_t monotonic_time_ns()
@@ -151,6 +153,25 @@ Telemetry::Telemetry(InputDevice& input_device)
 {
 }
 
+float update_grade_ema(
+    float current_grade,
+    float target_grade,
+    float elapsed_seconds)
+{
+    if (!std::isfinite(target_grade))
+        return std::isfinite(current_grade) ? current_grade : 0.0f;
+    if (!std::isfinite(current_grade))
+        return target_grade;
+    if (!std::isfinite(elapsed_seconds) || elapsed_seconds <= 0.0f)
+        return current_grade;
+
+    const float elapsed =
+        std::clamp(elapsed_seconds, 0.0f, MAX_ELAPSED_TIMER_SECONDS);
+    const float alpha =
+        1.0f - std::exp(-elapsed / GRADE_EMA_TIME_CONSTANT_SECONDS);
+    return current_grade + alpha * (target_grade - current_grade);
+}
+
 Telemetry::Telemetry(InputDevice& input_device, std::string config_path)
     : input_device_(input_device),
       config_path_(std::move(config_path))
@@ -216,6 +237,7 @@ void Telemetry::reset_runtime_state()
     last_gear_update_ns_.store(0, std::memory_order_relaxed);
     last_clutch_update_ns_.store(0, std::memory_order_relaxed);
     last_fuel_update_ns_.store(0, std::memory_order_relaxed);
+    last_world_placement_update_ns_ = 0;
     telemetry_stale_warning_active_ = false;
     driver_throttle_warning_active_ = false;
     input_inactive_warning_active_ = false;
@@ -513,8 +535,20 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
             if (std::isfinite(grade))
             {
                 std::lock_guard<std::mutex> lock(state_mutex_);
-                powertrain_context_.grade_percent =
-                    powertrain_context_.grade_percent * 0.90f + grade * 0.10f;
+                const float elapsed_seconds =
+                    last_world_placement_update_ns_ > 0 &&
+                    stamp > last_world_placement_update_ns_
+                        ? std::clamp(
+                              static_cast<float>(
+                                  stamp - last_world_placement_update_ns_) /
+                                  1000000000.0f,
+                              0.0f, MAX_ELAPSED_TIMER_SECONDS)
+                        : 1.0f / 60.0f;
+                last_world_placement_update_ns_ = stamp;
+                powertrain_context_.grade_percent = update_grade_ema(
+                    powertrain_context_.grade_percent,
+                    grade,
+                    elapsed_seconds);
             }
         }
     }
@@ -744,6 +778,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
 
     if (truck_configuration)
     {
+        bool restored_catalog_wheel_radius = false;
         // Fuel values belong to the selected vehicle. Wait for a fresh channel
         // sample instead of comparing the new tank against the previous truck.
         trip_tracker_.reset_fuel_baseline();
@@ -780,6 +815,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                     powertrain_context_.wheel_radius_calibrated = true;
                     last_catalog_wheel_radius_ =
                         card.calibrated_wheel_radius;
+                    restored_catalog_wheel_radius = true;
                     log("EcoDrive: restored calibrated wheel radius from the exact truck card.");
                 }
             }
@@ -813,7 +849,10 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             pending_catalog_observations_ = 0;
             if (!same_learning_profile)
                 catalog_driving_seconds_remainder_ = 0.0;
-            last_catalog_wheel_radius_ = 0.0f;
+            // Keep an exact-card calibration as the de-duplication baseline.
+            // Reset only when this profile has no saved radius to restore.
+            if (!restored_catalog_wheel_radius)
+                last_catalog_wheel_radius_ = 0.0f;
             save_truck_knowledge_catalog();
         }
         else

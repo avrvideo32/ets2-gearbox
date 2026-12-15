@@ -307,6 +307,13 @@ void Shifter::on_speed_sample(
 {
     const float elapsed = std::max(0.0f, elapsed_updates);
 
+    if (update_cruise_target_reference(current_cruise))
+    {
+        clear_cruise_economy_rejection_state();
+        if (config.shift_logging && logger)
+            logger("EcoDrive: cruise economy holds cleared after cumulative cruise target movement.");
+    }
+
     if (current_cruise <= CRUISE_ACTIVE_SPEED_THRESHOLD)
     {
         cruise_speed_loss_updates_ = 0.0f;
@@ -476,22 +483,6 @@ void Shifter::on_speed_sample(
             elapsed, engine_rpm_limit);
     }
 
-    if (cruise_blocked_upshift_gear_ > 0 &&
-        current_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD &&
-        cruise_blocked_target_speed_ > CRUISE_ACTIVE_SPEED_THRESHOLD &&
-        std::fabs(current_cruise - cruise_blocked_target_speed_) > 0.50f)
-    {
-        cruise_blocked_upshift_gear_ = 0;
-        cruise_blocked_target_speed_ = 0.0f;
-        cruise_block_updates_ = 0;
-        cruise_shift_start_speed_ = 0.0f;
-        cruise_shift_start_target_speed_ = 0.0f;
-        cruise_shift_start_throttle_ = 0.0f;
-        cruise_shift_from_gear_ = 0;
-
-        if (config.shift_logging && logger)
-            logger("EcoDrive: cruise economy block cleared after cruise target change.");
-    }
 }
 
 void Shifter::on_brake_sample(float brake, const Config& config, float elapsed_updates)
@@ -505,49 +496,81 @@ void Shifter::on_brake_sample(float brake, const Config& config, float elapsed_u
     }
 }
 
-void Shifter::on_cruise_changed(float old_cruise, float new_cruise, const Config& config, const std::function<void(const char*)>& logger)
+bool Shifter::update_cruise_target_reference(float cruise_target)
+{
+    if (!std::isfinite(cruise_target) ||
+        cruise_target <= CRUISE_ACTIVE_SPEED_THRESHOLD)
+    {
+        const bool was_active =
+            cruise_reference_target_speed_ > CRUISE_ACTIVE_SPEED_THRESHOLD;
+        cruise_reference_target_speed_ = 0.0f;
+        return was_active;
+    }
+
+    if (cruise_reference_target_speed_ <= CRUISE_ACTIVE_SPEED_THRESHOLD)
+    {
+        cruise_reference_target_speed_ = cruise_target;
+        return false;
+    }
+
+    // Compare with the last meaningful target, not the immediately previous
+    // telemetry value. Several 1 km/h set-speed clicks therefore accumulate.
+    if (std::fabs(cruise_target - cruise_reference_target_speed_) <= 0.50f)
+        return false;
+
+    cruise_reference_target_speed_ = cruise_target;
+    return true;
+}
+
+void Shifter::clear_cruise_economy_rejection_state()
+{
+    cruise_economy_cooldown_updates_ = 0.0f;
+    cruise_blocked_upshift_gear_ = 0;
+    cruise_blocked_target_speed_ = 0.0f;
+    cruise_block_updates_ = 0.0f;
+    cruise_shift_start_speed_ = 0.0f;
+    cruise_shift_start_target_speed_ = 0.0f;
+    cruise_shift_start_throttle_ = 0.0f;
+    cruise_shift_from_gear_ = 0;
+    cruise_speed_loss_updates_ = 0.0f;
+    cruise_speed_recovery_updates_ = 0.0f;
+    cruise_speed_loss_hold_ = false;
+    uphill_bad_upshift_cooldown_updates_ = 0.0f;
+}
+
+void Shifter::on_cruise_changed(
+    float old_cruise,
+    float new_cruise,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
 {
     const bool was_active = old_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD;
     const bool now_active = new_cruise > CRUISE_ACTIVE_SPEED_THRESHOLD;
-    const bool target_changed =
-        was_active && now_active && std::fabs(new_cruise - old_cruise) > 0.50f;
 
     if (was_active != now_active)
     {
-        cruise_economy_cooldown_updates_ = 0;
-        cruise_blocked_upshift_gear_ = 0;
-        cruise_blocked_target_speed_ = 0.0f;
-        cruise_block_updates_ = 0.0f;
-        cruise_shift_start_speed_ = 0.0f;
-        cruise_shift_start_target_speed_ = 0.0f;
-        cruise_shift_start_throttle_ = 0.0f;
-        cruise_shift_from_gear_ = 0;
-        cruise_speed_loss_updates_ = 0.0f;
-        cruise_speed_recovery_updates_ = 0.0f;
-        cruise_speed_loss_hold_ = false;
-        uphill_bad_upshift_cooldown_updates_ = 0.0f;
-
+        cruise_reference_target_speed_ = now_active ? new_cruise : 0.0f;
+        clear_cruise_economy_rejection_state();
         if (config.shift_logging && logger)
             logger(now_active
                 ? "EcoDrive: cruise control active; stale cruise-economy rejection state cleared."
                 : "EcoDrive: cruise control disengaged; cruise-economy rejection state cleared.");
+        return;
     }
-    else if (target_changed)
-    {
-        cruise_blocked_upshift_gear_ = 0;
-        cruise_blocked_target_speed_ = 0.0f;
-        cruise_block_updates_ = 0.0f;
-        cruise_shift_start_speed_ = 0.0f;
-        cruise_shift_start_target_speed_ = 0.0f;
-        cruise_shift_start_throttle_ = 0.0f;
-        cruise_shift_from_gear_ = 0;
-        cruise_speed_loss_updates_ = 0.0f;
-        cruise_speed_recovery_updates_ = 0.0f;
-        cruise_speed_loss_hold_ = false;
-        uphill_bad_upshift_cooldown_updates_ = 0.0f;
 
-        if (config.shift_logging && logger)
-            logger("EcoDrive: cruise economy block cleared after cruise target change.");
+    if (was_active && now_active)
+    {
+        // Late telemetry attachment may first observe cruise already active.
+        // Seed from the previous value so later small steps still accumulate.
+        if (cruise_reference_target_speed_ <= CRUISE_ACTIVE_SPEED_THRESHOLD)
+            cruise_reference_target_speed_ = old_cruise;
+
+        if (update_cruise_target_reference(new_cruise))
+        {
+            clear_cruise_economy_rejection_state();
+            if (config.shift_logging && logger)
+                logger("EcoDrive: cruise economy holds cleared after cumulative cruise target movement.");
+        }
     }
 }
 
@@ -1022,8 +1045,11 @@ void Shifter::on_gear_update(
             cruise_blocked_upshift_gear_ = 0;
             cruise_blocked_target_speed_ = 0.0f;
             cruise_block_updates_ = 0.0f;
+            // A deliberate driver choice above the failed ratio supersedes
+            // the hill-specific rejection cooldown as well as the gear block.
+            uphill_bad_upshift_cooldown_updates_ = 0.0f;
             if (config.shift_logging && logger)
-                logger("EcoDrive: cruise economy block cleared after external gear selection into/above the rejected gear.");
+                logger("EcoDrive: cruise economy block and uphill cooldown cleared after external gear selection into/above the rejected gear.");
         }
     };
 
@@ -1389,6 +1415,7 @@ void Shifter::reset()
     normal_downshift_stable_updates_ = 0.0f;
 
     cruise_economy_cooldown_updates_ = 0;
+    cruise_reference_target_speed_ = 0.0f;
     cruise_blocked_upshift_gear_ = 0;
     cruise_blocked_target_speed_ = 0.0f;
     cruise_block_updates_ = 0;

@@ -132,6 +132,8 @@ public:
     void reset();
 
 private:
+    bool update_cruise_target_reference(float cruise_target);
+    void clear_cruise_economy_rejection_state();
 
     bool shift_in_progress_ = false;
     bool multi_shift_active_ = false;
@@ -163,6 +165,7 @@ private:
     float cruise_economy_cooldown_updates_ = 0.0f;
     float post_neutral_hold_log_updates_ = 0.0f;
     bool post_neutral_hold_logged_ = false;
+    float cruise_reference_target_speed_ = 0.0f;
     int cruise_blocked_upshift_gear_ = 0;
     float cruise_blocked_target_speed_ = 0.0f;
     float cruise_block_updates_ = 0.0f;

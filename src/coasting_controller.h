@@ -307,6 +307,7 @@ private:
     int remembered_gear_ = 0;
     int coast_target_gear_ = 0;
     int restore_target_gear_ = 0;
+    int restore_minimum_gear_ = 0;
 
     float remembered_cruise_speed_ = 0.0f;
     float neutral_entry_speed_ = 0.0f;
