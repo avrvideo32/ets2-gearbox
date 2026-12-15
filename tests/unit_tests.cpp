@@ -5428,11 +5428,15 @@ TEST_CASE(shifter_cruise_economy_rejection_block_clears_when_target_speed_change
     InputDevice input;
     AdaptiveLearner learner;
     CoastingController coasting;
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 4.0f;
 
     simulate_failed_cruise_economy_upshift(
         shifter, input, config, learner, context);
     shifter.on_rpm_tick(25.0f);
+    // A cruise target change while still active clears the five-second hill
+    // hold, not just the per-gear failed-ratio retry block.
+    shifter.on_cruise_changed(20.0f, 22.0f, config, quiet_log);
     shifter.on_speed_sample(
         19.8f, 0.0f, 0.25f, 22.0f, 4,
         context.calculate_engine_rpm(4, 19.8f),
