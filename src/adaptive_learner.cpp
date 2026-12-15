@@ -244,9 +244,11 @@ void AdaptiveLearner::on_speed_update(
                 std::clamp(delta / elapsed_updates, -0.5f, 0.5f);
             learning_post_speed_delta_sum_ += per_update_delta;
             ++learning_post_speed_delta_samples_;
-            learning_last_observed_speed_ = new_speed;
         }
     }
+    // Even when elapsed time is too small to form a valid rate sample, this
+    // telemetry value becomes the new baseline for the next valid interval.
+    learning_last_observed_speed_ = new_speed;
     learning_last_observed_rpm_ = current_rpm;
     learning_minimum_rpm_after_ =
         std::min(learning_minimum_rpm_after_, current_rpm);
