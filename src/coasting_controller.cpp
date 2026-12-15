@@ -1062,7 +1062,7 @@ void CoastingController::on_shift_confirmed(
                     automatic_gearbox_wait_logged_ = false;
                     automatic_gearbox_rejected_gear_ = 0;
                     if (config.shift_logging && logger)
-                        logger("EcoDrive: queued transemi -> Automatic for neutral cruise recovery; Sequential will be restored after a safe game-selected gear.");
+                        logger("EcoDrive: queued transemi -> Automatic (assuming the starting mode is Sequential) for neutral cruise recovery; Sequential will be restored after a safe game-selected gear.");
                 }
                 else if (config.shift_logging && logger)
                     logger("EcoDrive: gearbox mode toggle could not be queued after neutral confirmation; retaining sequential restore fallback.");
