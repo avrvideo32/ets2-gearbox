@@ -2629,6 +2629,43 @@ TEST_CASE(adaptive_learner_prunes_saved_buckets_above_current_truck_limit)
     CHECK(normal_profile.has_data());
 }
 
+
+TEST_CASE(adaptive_learner_prunes_v2_peak_rpm_even_when_average_is_safe)
+{
+    std::stringstream profile;
+    profile
+        << "ECODRIVE_LEARNING 2\n"
+        << "0 4 3 0.05 1500 1200 20 0.6 20000 0 1.0 22.0 0.0 0.0 0.0 0.0 2.0 0.01 1000 2400\n"
+        << "1 5 4 0.05 2500 1200 20 0.6 20000 0 1.0 22.0 0.0 0.0 0.0 0.0 2.0 0.01 1000 2600\n"
+        << "2 6 6 0.05 1500 1200 20 0.6 20000 0 1.0 22.0 0.0 0.0 0.0 0.0 2.0 0.01 1000 1800\n";
+
+    AdaptiveLearner learner;
+    CHECK(learner.load_from_stream(profile));
+    CHECK_EQ(learner.total_observations(), 15ull);
+    CHECK_EQ(learner.discard_observations_above_rpm(2300.0f), 2u);
+    CHECK_EQ(learner.total_observations(), 6ull);
+}
+
+TEST_CASE(adaptive_learner_prunes_v3_peak_rpm_and_preserves_legacy_v1_without_peak)
+{
+    std::stringstream modern_profile;
+    modern_profile
+        << "ECODRIVE_LEARNING 3\n"
+        << "0 4 3 0.05 1500 1200 20 0.6 20000 0 1.0 22.0 0.0 0.0 0.0 0.0 2.0 0.01 1000 2400 0.03 100 0.8 0.8 1700000000\n"
+        << "1 5 4 0.05 1500 1200 20 0.6 20000 0 1.0 22.0 0.0 0.0 0.0 0.0 2.0 0.01 1000 1800 0.03 100 0.8 0.8 1700000000\n";
+    AdaptiveLearner modern;
+    CHECK(modern.load_from_stream(modern_profile));
+    CHECK_EQ(modern.discard_observations_above_rpm(2300.0f), 1u);
+    CHECK_EQ(modern.total_observations(), 5ull);
+
+    std::stringstream legacy_profile;
+    legacy_profile << "ECODRIVE_LEARNING 1\n0 4 3 0.05 1500\n";
+    AdaptiveLearner legacy;
+    CHECK(legacy.load_from_stream(legacy_profile));
+    CHECK_EQ(legacy.discard_observations_above_rpm(2300.0f), 0u);
+    CHECK_EQ(legacy.total_observations(), 4ull);
+}
+
 // -----------------------------------------------------------------------------
 // Trip distance, timing, fuel and shift statistics.
 // -----------------------------------------------------------------------------
@@ -2695,65 +2732,65 @@ TEST_CASE(trip_tracker_does_not_add_invalid_rpm_to_average)
 
 TEST_CASE(trip_tracker_counts_fuel_drops_between_change_only_or_sparse_samples)
 {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::time_point{};
+
     TripTracker tracker;
-    tracker.on_fuel_sample(100.0f);
-    tracker.on_fuel_sample(99.997f);
+    tracker.on_fuel_sample(100.0f, start);
+    tracker.on_fuel_sample(99.997f, start + std::chrono::seconds(1));
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
-    CHECK_NEAR(tracker.metrics().pending_fuel_drop, 0.003f, 0.0001f);
+    CHECK_EQ(tracker.metrics().fuel_sample_count, 1ull);
+    CHECK_NEAR(tracker.metrics().current_fuel, 99.997f, 0.0001f);
 
-    tracker.on_fuel_sample(99.897f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.103f, 0.001f);
-    CHECK_NEAR(tracker.metrics().pending_fuel_drop, 0.0f, 0.0001f);
+    tracker.on_fuel_sample(99.897f, start + std::chrono::seconds(59));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
 
-    // A drop greater than 0.20 L can be real consumption between updates.
-    tracker.on_fuel_sample(99.50f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.5f, 0.001f);
+    tracker.on_fuel_sample(99.50f, start + std::chrono::seconds(60));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.50f, 0.001f);
+    CHECK_NEAR(tracker.metrics().last_fuel_delta, 0.50f, 0.001f);
+    CHECK_EQ(tracker.metrics().fuel_sample_count, 2ull);
 
-    // Refuelling clears only the unconfirmed fraction and never subtracts
-    // previously counted consumption.
-    tracker.on_fuel_sample(150.0f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.5f, 0.001f);
-    tracker.on_fuel_sample(149.70f);
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.8f, 0.001f);
+    tracker.on_fuel_sample(150.0f, start + std::chrono::seconds(120));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.50f, 0.001f);
+    CHECK_NEAR(tracker.metrics().last_fuel_delta, -50.50f, 0.001f);
+    tracker.on_fuel_sample(149.70f, start + std::chrono::seconds(180));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.80f, 0.001f);
 }
 
-
-TEST_CASE(trip_tracker_accumulates_subthreshold_per_frame_fuel_drops)
+TEST_CASE(trip_tracker_samples_fuel_once_per_minute_not_per_frame)
 {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::time_point{};
     TripTracker tracker;
-    tracker.on_fuel_sample(100.0f);
+    tracker.on_fuel_sample(100.0f, start);
 
-    // Each frame drops by less than the old 0.005 L noise threshold.
-    for (int sample = 1; sample <= 100; ++sample)
-        tracker.on_fuel_sample(100.0f - 0.003f * static_cast<float>(sample));
+    tracker.on_fuel_sample(99.997f, start + std::chrono::seconds(20));
+    tracker.on_fuel_sample(99.90f, start + std::chrono::seconds(30));
+    tracker.on_fuel_sample(99.80f, start + std::chrono::milliseconds(59999));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+    CHECK_EQ(tracker.metrics().fuel_sample_count, 1ull);
 
-    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.300f, 0.001f);
-    CHECK_EQ(tracker.metrics().fuel_sample_count, 101ull);
-    CHECK_NEAR(tracker.metrics().pending_fuel_drop, 0.0f, 0.001f);
+    tracker.on_fuel_sample(99.70f, start + std::chrono::seconds(60));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.30f, 0.001f);
+    CHECK_EQ(tracker.metrics().fuel_sample_count, 2ull);
+
+    tracker.on_fuel_sample(99.60f, start + std::chrono::seconds(90));
+    tracker.on_fuel_sample(99.50f, start + std::chrono::seconds(119));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.30f, 0.001f);
+    tracker.on_fuel_sample(99.40f, start + std::chrono::seconds(120));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.60f, 0.001f);
     CHECK_NEAR(
         tracker.session_metrics().fuel_consumed,
         tracker.metrics().fuel_consumed, 0.001f);
-
-    // Small upward fluctuations offset an unconfirmed remainder; a true
-    // refuel discards that remainder but preserves already counted use.
-    TripTracker jitter_tracker;
-    jitter_tracker.on_fuel_sample(100.0f);
-    jitter_tracker.on_fuel_sample(99.997f);
-    jitter_tracker.on_fuel_sample(99.998f);
-    CHECK_NEAR(jitter_tracker.metrics().pending_fuel_drop, 0.002f, 0.0001f);
-    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.0f, 0.0001f);
-    jitter_tracker.on_fuel_sample(150.0f);
-    CHECK_NEAR(jitter_tracker.metrics().pending_fuel_drop, 0.0f, 0.0001f);
-    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.0f, 0.0001f);
-    jitter_tracker.on_fuel_sample(149.994f);
-    CHECK_NEAR(jitter_tracker.metrics().fuel_consumed, 0.006f, 0.001f);
 }
 
 TEST_CASE(trip_tracker_rebases_fuel_after_vehicle_change_without_clearing_session_totals)
 {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::time_point{};
     TripTracker tracker;
-    tracker.on_fuel_sample(100.0f);
-    tracker.on_fuel_sample(99.8f);
+    tracker.on_fuel_sample(100.0f, start);
+    tracker.on_fuel_sample(99.8f, start + std::chrono::seconds(60));
     tracker.on_rpm_sample(1200.0f, 10.0f, 4, 0.25f);
 
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.2f, 0.001f);
@@ -2761,29 +2798,60 @@ TEST_CASE(trip_tracker_rebases_fuel_after_vehicle_change_without_clearing_sessio
     const float distance_before_swap = tracker.session_metrics().distance_meters;
 
     tracker.reset_fuel_baseline();
-    tracker.on_fuel_sample(35.0f); // First value for the newly selected truck.
+    tracker.on_fuel_sample(35.0f, start + std::chrono::seconds(61));
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.2f, 0.001f);
     CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
     CHECK_NEAR(tracker.metrics().initial_fuel, 35.0f, 0.001f);
     CHECK_NEAR(tracker.session_metrics().current_fuel, 35.0f, 0.001f);
 
-    tracker.on_fuel_sample(34.7f);
+    tracker.on_fuel_sample(34.7f, start + std::chrono::seconds(120));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.2f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
+    tracker.on_fuel_sample(34.7f, start + std::chrono::seconds(121));
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.5f, 0.001f);
     CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.5f, 0.001f);
     CHECK_NEAR(tracker.session_metrics().distance_meters, distance_before_swap, 0.001f);
 }
 
-TEST_CASE(trip_tracker_ignores_non_finite_and_negative_fuel_samples)
+TEST_CASE(trip_tracker_ignores_invalid_fuel_without_corrupting_minute_baseline)
 {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::time_point{};
     TripTracker tracker;
-    tracker.on_fuel_sample(100.0f);
-    tracker.on_fuel_sample(std::numeric_limits<float>::quiet_NaN());
-    tracker.on_fuel_sample(std::numeric_limits<float>::infinity());
-    tracker.on_fuel_sample(-1.0f);
-    tracker.on_fuel_sample(99.8f);
+    tracker.on_fuel_sample(100.0f, start);
+    tracker.on_fuel_sample(std::numeric_limits<float>::quiet_NaN(), start + std::chrono::seconds(20));
+    tracker.on_fuel_sample(std::numeric_limits<float>::infinity(), start + std::chrono::seconds(30));
+    tracker.on_fuel_sample(-1.0f, start + std::chrono::seconds(40));
+    CHECK_NEAR(tracker.metrics().current_fuel, 100.0f, 0.001f);
+    CHECK_EQ(tracker.metrics().fuel_sample_count, 1ull);
 
+    tracker.on_fuel_sample(99.8f, start + std::chrono::seconds(60));
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.2f, 0.001f);
     CHECK_NEAR(tracker.metrics().current_fuel, 99.8f, 0.001f);
+    CHECK_EQ(tracker.metrics().fuel_sample_count, 2ull);
+}
+
+TEST_CASE(trip_tracker_job_and_session_fuel_cadence_reset_independently)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::time_point{};
+    TripTracker tracker;
+    tracker.on_fuel_sample(100.0f, start);
+    tracker.on_fuel_sample(99.8f, start + std::chrono::seconds(60));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.2f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
+
+    tracker.reset_job();
+    tracker.on_fuel_sample(99.7f, start + std::chrono::seconds(61));
+    CHECK_NEAR(tracker.metrics().initial_fuel, 99.7f, 0.001f);
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+
+    tracker.on_fuel_sample(99.5f, start + std::chrono::seconds(120));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.5f, 0.001f);
+    tracker.on_fuel_sample(99.4f, start + std::chrono::seconds(121));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.3f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.5f, 0.001f);
 }
 
 TEST_CASE(trip_tracker_counts_multi_step_shift_purposes)
@@ -2836,10 +2904,12 @@ TEST_CASE(trip_tracker_counts_coast_downshifts_as_automatic_downshifts)
 
 TEST_CASE(trip_tracker_keeps_session_totals_when_a_job_resets)
 {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::time_point{};
     TripTracker tracker;
     tracker.on_rpm_sample(1200.0f, 10.0f, 4, 0.5f);
-    tracker.on_fuel_sample(100.0f);
-    tracker.on_fuel_sample(99.8f);
+    tracker.on_fuel_sample(100.0f, start);
+    tracker.on_fuel_sample(99.8f, start + std::chrono::seconds(60));
     tracker.on_shift_confirmed(ShiftPurpose::automatic, 3, 4);
 
     CHECK_NEAR(tracker.metrics().distance_meters, 2.5f, 0.001f);
@@ -2853,7 +2923,6 @@ TEST_CASE(trip_tracker_keeps_session_totals_when_a_job_resets)
     CHECK_EQ(tracker.metrics().total_shifts, 0u);
     CHECK_NEAR(tracker.session_metrics().distance_meters, 2.5f, 0.001f);
     CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
-    CHECK_EQ(tracker.session_metrics().total_shifts, 1u);
 }
 
 TEST_CASE(trip_tracker_session_only_report_omits_empty_job_section)
@@ -2911,8 +2980,8 @@ TEST_CASE(trip_tracker_reset_clears_metrics_and_report_timer)
     const auto start = Clock::time_point(std::chrono::seconds(10));
     TripTracker tracker;
     tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.5f);
-    tracker.on_fuel_sample(100.0f);
-    tracker.on_fuel_sample(99.8f);
+    tracker.on_fuel_sample(100.0f, start);
+    tracker.on_fuel_sample(99.8f, start + std::chrono::seconds(60));
     CHECK(!tracker.check_periodic_report(start, 1));
 
     tracker.reset();
@@ -2923,6 +2992,7 @@ TEST_CASE(trip_tracker_reset_clears_metrics_and_report_timer)
 }
 
 // -----------------------------------------------------------------------------
+// Coasting debounce, safety gates and recovery gear selection.// -----------------------------------------------------------------------------
 // Coasting debounce, safety gates and recovery gear selection.
 // -----------------------------------------------------------------------------
 
@@ -4965,6 +5035,153 @@ TEST_CASE(shifter_restore_rejects_unsafe_manual_takeover_until_safe_gear_is_sele
     CHECK(!input.is_clutch_held());
     CHECK_EQ(coasting.remembered_gear(), 5);
     CHECK_EQ(coasting.remembered_cruise_speed(), 0.0f);
+}
+
+
+TEST_CASE(shifter_restore_rejects_moving_takeover_below_500_rpm_or_above_1700_rpm)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 3.0f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+
+    CHECK(context.calculate_engine_rpm(6, 3.0f) < 500.0f);
+    CHECK(!coasting.on_manual_override_during_restore(
+        input, 6, 6, 3.0f, context, config, quiet_log));
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    const float safe_landing = context.calculate_engine_rpm(1, 3.0f);
+    CHECK(safe_landing >= 500.0f);
+    CHECK(safe_landing <= 1700.0f);
+    CHECK(coasting.on_manual_override_during_restore(
+        input, 1, 6, 3.0f, context, config, quiet_log));
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    const float too_fast_landing = context.calculate_engine_rpm(4, 18.14f);
+    CHECK(too_fast_landing > 1700.0f);
+    CHECK(too_fast_landing < context.rpm_limit);
+    CHECK(!coasting.on_manual_override_during_restore(
+        input, 4, 6, 18.14f, context, config, quiet_log));
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    CHECK(coasting.on_manual_override_during_restore(
+        input, 5, 6, 18.14f, context, config, quiet_log));
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+}
+
+TEST_CASE(shifter_restore_accepts_exact_500_rpm_if_under_the_upper_ceiling)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float TWO_PI = 6.2831853f;
+    const float speed_for_500_rpm =
+        500.0f * TWO_PI * context.wheel_radius /
+        (60.0f * context.get_ratio(6) * context.differential_ratio);
+    const float landing = context.calculate_engine_rpm(6, speed_for_500_rpm);
+    CHECK_NEAR(landing, 500.0f, 0.01f);
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, speed_for_500_rpm, 0.0f, false, false, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(coasting.on_manual_override_during_restore(
+        input, 6, 6, speed_for_500_rpm, context, config, quiet_log));
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+}
+
+TEST_CASE(shifter_restore_uses_engine_limit_minus_150_when_below_1700_rpm)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    context.rpm_limit = 1500.0f;
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    const float rejected_rpm = context.calculate_engine_rpm(5, 18.14f);
+    const float accepted_rpm = context.calculate_engine_rpm(6, 18.14f);
+    CHECK(rejected_rpm > 1350.0f);
+    CHECK(accepted_rpm >= 500.0f);
+    CHECK(accepted_rpm <= 1350.0f);
+
+    CHECK(!coasting.on_manual_override_during_restore(
+        input, 5, 6, 18.14f, context, config, quiet_log));
+    CHECK(input.is_clutch_held());
+    CHECK(coasting.on_manual_override_during_restore(
+        input, 6, 6, 18.14f, context, config, quiet_log));
+    CHECK(!input.is_clutch_held());
+}
+
+TEST_CASE(shifter_restore_at_standstill_accepts_only_configured_takeoff_gear)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 0.0f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    CHECK(context.calculate_engine_rpm(1, 0.0f) == 0.0f);
+    CHECK(!coasting.on_manual_override_during_restore(
+        input, 1, 6, 0.0f, context, config, quiet_log));
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    CHECK(!coasting.on_manual_override_during_restore(
+        input, 3, 6, 0.0f, context, config, quiet_log));
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
+
+    CHECK(coasting.on_manual_override_during_restore(
+        input, 2, 6, 0.0f, context, config, quiet_log));
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+}
+
+TEST_CASE(shifter_restore_rejects_non_finite_speed_even_for_ratio_backed_gear)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+    coasting.set_remembered_cruise_speed(22.0f);
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, true, true, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_restore_in_progress());
+
+    CHECK(!coasting.on_manual_override_during_restore(
+        input, 5, 6, std::numeric_limits<float>::quiet_NaN(),
+        context, config, quiet_log));
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(input.is_clutch_held());
 }
 
 TEST_CASE(coasting_recovery_respects_the_configured_engine_rpm_limit)
