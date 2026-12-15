@@ -1317,6 +1317,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
     const bool saved_cruise_sailing_active = cruise_sailing_active_;
     const bool saved_resume_cruise = resume_cruise_after_restore_;
+    const bool saved_post_neutral_recovery = post_neutral_recovery_;
     const bool saved_return_pending = automatic_gearbox_return_pending_;
     const bool saved_fallback_restore = automatic_gearbox_fallback_restore_pending_;
     const std::uint64_t saved_toggle_sequence =
@@ -1372,6 +1373,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         neutral_entry_rpm_ = saved_neutral_entry_rpm;
         cruise_sailing_active_ = saved_cruise_sailing_active;
         resume_cruise_after_restore_ = saved_resume_cruise;
+        post_neutral_recovery_ = saved_post_neutral_recovery;
         restore_in_progress_ = preserve_restore;
         restore_target_gear_ = preserve_restore ? saved_restore_target : 0;
         restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
