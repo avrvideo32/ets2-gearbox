@@ -369,7 +369,7 @@ void Shifter::on_speed_sample(
     {
         if (load_downshift_stable_updates_ <= 0.0f)
         {
-            load_downshift_reference_speed_ = new_speed - delta;
+            load_downshift_reference_speed_ = new_speed - delta * elapsed;
             load_downshift_recovery_speed_gain_ = 0.0f;
         }
 
