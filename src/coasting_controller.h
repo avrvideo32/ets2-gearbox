@@ -205,6 +205,20 @@ public:
         return restore_in_progress_;
     }
 
+    bool is_automatic_gearbox_handoff() const
+    {
+        return automatic_gearbox_handoff_;
+    }
+
+    bool accept_automatic_gear_selection(
+        InputDevice& input,
+        int confirmed_gear,
+        int effective_max_gear,
+        float current_speed,
+        const PowertrainContext& context,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
     void set_restore_in_progress(bool v)
     {
         restore_in_progress_ = v;
@@ -260,6 +274,10 @@ private:
     bool cruise_active_seen_during_sailing_ = false;
     bool resume_cruise_after_restore_ = false;
     bool restore_in_progress_ = false;
+    bool automatic_gearbox_handoff_ = false;
+    bool automatic_gearbox_wait_logged_ = false;
+    int automatic_gearbox_rejected_gear_ = 0;
+    std::uint64_t automatic_gearbox_toggle_sequence_ = 0;
     bool post_neutral_recovery_ = false;
     bool restore_clutch_wait_logged_ = false;
     bool restore_retry_exhausted_ = false;
