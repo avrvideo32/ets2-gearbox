@@ -192,7 +192,16 @@ void complete_restore_with_fresh_clutch_readback(
 
         if (coasting.is_restore_in_progress())
         {
-            CHECK(input.request_command(InputDevice::Command::gear_drive));
+            bool shift_in_progress = false;
+            int requested_gear = 0;
+            ShiftPurpose purpose = ShiftPurpose::none;
+            float shift_wait_updates = 0.0f;
+            coasting.update_restore_logic(
+                input, 0, true, effective_max_gear, config, logger,
+                shift_in_progress, requested_gear, purpose,
+                shift_wait_updates, 2.0f);
+            CHECK(!shift_in_progress);
+            CHECK_EQ(purpose, ShiftPurpose::none);
             CHECK_EQ(
                 poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
                 SCS_RESULT_ok);
