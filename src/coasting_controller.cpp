@@ -600,25 +600,23 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
         std::clamp(restore_target_gear_, recovery_minimum, safe_max);
     post_neutral_recovery_ = false;
 
-    // Cruise sailing is the one flow where we deliberately hand gear
-    // selection to ETS2 Automatic. Do this only when recovery is actually
-    // requested, not when neutral coasting first begins: otherwise an idle
-    // automatic gearbox can engage a gear and prematurely end cruise sailing.
+    // Cruise sailing normally enters Automatic as soon as Neutral is
+    // confirmed. Keep this defensive path for a recovery that reaches here
+    // without the confirmation callback having established the handoff.
     if (cruise_sailing_active_ && !automatic_gearbox_handoff_)
     {
         automatic_gearbox_toggle_sequence_ =
             input.gearbox_mode_toggle_press_count();
-        if (input.request_command(InputDevice::Command::gearbox_mode_toggle))
-        {
-            automatic_gearbox_handoff_ = true;
-            automatic_gearbox_wait_updates_ = 0.0f;
-            automatic_gearbox_wait_logged_ = false;
-            automatic_gearbox_rejected_gear_ = 0;
-            if (config.shift_logging && logger)
-                logger("EcoDrive: queued transemi -> Automatic for neutral cruise recovery; waiting for ETS2 to select a safe gear.");
-        }
-        else if (config.shift_logging && logger)
-            logger("EcoDrive: transemi could not be queued; falling back to sequential neutral recovery.");
+        automatic_gearbox_handoff_ = true;
+        automatic_gearbox_wait_updates_ = 0.0f;
+        automatic_gearbox_wait_logged_ = false;
+        automatic_gearbox_rejected_gear_ = 0;
+        const bool queued =
+            input.request_command(InputDevice::Command::gearbox_mode_toggle);
+        if (config.shift_logging && logger)
+            logger(queued
+                ? "EcoDrive: queued transemi -> Automatic for cruise-neutral recovery."
+                : "EcoDrive: Automatic handoff is pending; retrying transemi when the SCS input device is available.");
     }
 
     // Keep the drivetrain disconnected while moving through intermediate
@@ -917,6 +915,28 @@ void CoastingController::update_automatic_gearbox_mode(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
+    // Entering cruise-sailing Neutral starts the handoff immediately. Retry
+    // the initial toggle until SCS actually emits it, then keep Automatic
+    // active until a safe forward cruising gear is selected.
+    if (automatic_gearbox_handoff_ && !automatic_gearbox_return_pending_)
+    {
+        if (input.gearbox_mode_toggle_press_count() <=
+            automatic_gearbox_toggle_sequence_)
+        {
+            const bool queued =
+                input.request_command(InputDevice::Command::gearbox_mode_toggle);
+            if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
+                logger(queued
+                    ? "EcoDrive: transemi -> Automatic queued; waiting for SCS to emit the keypress."
+                    : "EcoDrive: transemi -> Automatic is waiting for the semantic input device to become active.");
+            automatic_gearbox_wait_logged_ = true;
+            return;
+        }
+
+        automatic_gearbox_wait_logged_ = false;
+        return;
+    }
+
     if (automatic_gearbox_handoff_ && automatic_gearbox_return_pending_)
     {
         if (input.gearbox_mode_toggle_press_count() <=
@@ -984,7 +1004,7 @@ bool CoastingController::accept_automatic_gear_selection(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    if (!automatic_gearbox_handoff_ || !restore_in_progress_)
+    if (!automatic_gearbox_handoff_ || automatic_gearbox_return_pending_)
         return false;
 
     // Do not mistake a gear selected before the mode key was actually sent
@@ -1169,8 +1189,27 @@ void CoastingController::on_shift_confirmed(
             cruise_sailing_pending_ = false;
             cruise_sailing_active_ = true;
             cruise_active_seen_during_sailing_ = false;
-            if (config.shift_logging && logger)
-                logger("EcoDrive: cruise sailing confirmed in neutral; waiting for saved set speed or a safety exit.");
+            // Starting in Sequential is an explicit session assumption:
+            // the SDK does not expose the current gearbox mode. Keep the
+            // handoff active even if the input is temporarily unavailable;
+            // update_automatic_gearbox_mode() retries until it is emitted.
+            if (!automatic_gearbox_handoff_)
+            {
+                automatic_gearbox_toggle_sequence_ =
+                    input.gearbox_mode_toggle_press_count();
+                automatic_gearbox_handoff_ = true;
+                automatic_gearbox_return_pending_ = false;
+                automatic_gearbox_fallback_restore_pending_ = false;
+                automatic_gearbox_wait_updates_ = 0.0f;
+                automatic_gearbox_wait_logged_ = false;
+                automatic_gearbox_rejected_gear_ = 0;
+                const bool queued =
+                    input.request_command(InputDevice::Command::gearbox_mode_toggle);
+                if (config.shift_logging && logger)
+                    logger(queued
+                        ? "EcoDrive: cruise sailing confirmed in Neutral -> queued transemi to Automatic; remain Automatic until a safe forward cruising gear is selected."
+                        : "EcoDrive: cruise sailing confirmed in Neutral -> Automatic handoff pending; retrying transemi until SCS emits it.");
+            }
 
         }
     }

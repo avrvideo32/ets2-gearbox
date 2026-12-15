@@ -1001,7 +1001,7 @@ void Shifter::on_gear_update(
 
     if (coasting.is_automatic_gearbox_handoff())
     {
-        if (coasting.is_restore_in_progress() && g > 0 &&
+        if (g > 0 &&
             coasting.accept_automatic_gear_selection(
                 input, g, effective_max_gear, current_speed,
                 context, config, logger))
@@ -1009,8 +1009,9 @@ void Shifter::on_gear_update(
             tracker.on_shift_confirmed(ShiftPurpose::restore, g - 1, g);
             post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
         }
-        // Do not accept spontaneous gear changes before recovery is requested,
-        // and never send sequential corrections while ETS2 is in Automatic.
+        // Automatic remains in control from confirmed Neutral until it has
+        // selected a ratio-verified, RPM-safe forward cruising gear. Never
+        // issue Sequential corrections during that handoff.
         return;
     }
 
