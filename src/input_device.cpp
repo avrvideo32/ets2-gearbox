@@ -203,7 +203,7 @@ namespace ecodrive
             log_message("EcoDrive: cruise confirmed active; remaining resume retries cancelled.");
     }
 
-    void InputDevice::cancel_pending_commands()
+    void InputDevice::cancel_pending_commands(bool preserve_gearbox_mode_toggle)
     {
         std::lock_guard<std::mutex> lock(event_mutex_);
         pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
@@ -212,8 +212,11 @@ namespace ecodrive
         cruise_resume_pending_.store(false, std::memory_order_release);
         cruise_resume_attempts_left_.store(0, std::memory_order_release);
         cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
-        // Keep a queued transemi press across temporary input inactivity. The
-        // coasting controller is already tracking the intended mode handoff.
+        if (!preserve_gearbox_mode_toggle)
+            gearbox_mode_toggle_pending_.store(false, std::memory_order_release);
+        // Temporary inactivity keeps a queued transemi press aligned with the
+        // coasting controller's preserved mode state. A true lifecycle reset
+        // explicitly opts out and drops an unsent old-session toggle.
         set_clutch_hold(false);
     }
 
