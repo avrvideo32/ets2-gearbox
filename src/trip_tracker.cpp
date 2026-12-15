@@ -12,8 +12,7 @@ namespace
 
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 
-// FIX: reject fuel noise and impossible single-sample fuel drops.
-constexpr float FUEL_NOISE_THRESHOLD = 0.005f;
+// Avoid integrating stale speed over long telemetry/rendering stalls.
 constexpr float MAX_METRIC_SAMPLE_SECONDS = 0.25f;
 
 }
@@ -55,62 +54,60 @@ void TripTracker::reset_fuel_baseline()
 {
     metrics_.initial_fuel = -1.0f;
     metrics_.current_fuel = -1.0f;
-    metrics_.pending_fuel_drop = 0.0f;
     metrics_.last_fuel_delta = 0.0f;
     session_metrics_.initial_fuel = -1.0f;
     session_metrics_.current_fuel = -1.0f;
-    session_metrics_.pending_fuel_drop = 0.0f;
     session_metrics_.last_fuel_delta = 0.0f;
+    job_fuel_state_ = {};
+    session_fuel_state_ = {};
 }
 
-void TripTracker::on_fuel_sample(float fuel_amount)
+void TripTracker::update_fuel_accounting(
+    Metrics& metrics,
+    FuelAccountingState& state,
+    float fuel_amount,
+    std::chrono::steady_clock::time_point sample_time)
+{
+    // Keep the latest valid reading visible in telemetry, but only use it for
+    // trip accounting once per minute. Measure net change between checkpoints.
+    metrics.current_fuel = fuel_amount;
+
+    if (!state.initialized)
+    {
+        state.initialized = true;
+        state.baseline = fuel_amount;
+        state.last_accounted_time = sample_time;
+        metrics.initial_fuel = fuel_amount;
+        metrics.last_fuel_delta = 0.0f;
+        ++metrics.fuel_sample_count;
+        return;
+    }
+
+    if (sample_time < state.last_accounted_time ||
+        sample_time - state.last_accounted_time < std::chrono::seconds(60))
+        return;
+
+    const float delta = state.baseline - fuel_amount;
+    metrics.last_fuel_delta = delta;
+    if (delta > 0.0f)
+        metrics.fuel_consumed += delta;
+
+    // A rise is refuelling/tank adjustment. Rebase without undoing counted use.
+    state.baseline = fuel_amount;
+    state.last_accounted_time = sample_time;
+    ++metrics.fuel_sample_count;
+}
+
+void TripTracker::on_fuel_sample(
+    float fuel_amount,
+    std::chrono::steady_clock::time_point sample_time)
 {
     if (!std::isfinite(fuel_amount) || fuel_amount < 0.0f)
         return;
 
-    auto update = [&](Metrics& metrics)
-    {
-        ++metrics.fuel_sample_count;
-        if (metrics.initial_fuel < 0.0f)
-        {
-            metrics.initial_fuel = fuel_amount;
-            metrics.current_fuel = fuel_amount;
-            metrics.pending_fuel_drop = 0.0f;
-            metrics.last_fuel_delta = 0.0f;
-            return;
-        }
-
-        const float delta = metrics.current_fuel - fuel_amount;
-        metrics.last_fuel_delta = delta;
-        if (delta > 0.0f)
-        {
-            // Fuel can fall by less than the telemetry noise threshold on
-            // every frame. Accumulate those positive deltas rather than
-            // discarding each one while advancing the baseline.
-            metrics.pending_fuel_drop += delta;
-            if (metrics.pending_fuel_drop >= FUEL_NOISE_THRESHOLD)
-            {
-                metrics.fuel_consumed += metrics.pending_fuel_drop;
-                metrics.pending_fuel_drop = 0.0f;
-            }
-        }
-        else if (delta < 0.0f)
-        {
-            // Small upward fluctuations offset an unconfirmed drop. A larger
-            // increase is treated as refuelling/tank adjustment and clears
-            // only the pending fraction, never previously counted fuel use.
-            if (-delta > FUEL_NOISE_THRESHOLD)
-                metrics.pending_fuel_drop = 0.0f;
-            else
-                metrics.pending_fuel_drop =
-                    std::max(0.0f, metrics.pending_fuel_drop + delta);
-        }
-
-        metrics.current_fuel = fuel_amount;
-    };
-
-    update(metrics_);
-    update(session_metrics_);
+    update_fuel_accounting(metrics_, job_fuel_state_, fuel_amount, sample_time);
+    update_fuel_accounting(
+        session_metrics_, session_fuel_state_, fuel_amount, sample_time);
 }
 
 void TripTracker::on_shift_confirmed(
@@ -288,6 +285,7 @@ void TripTracker::log_report(
 void TripTracker::reset_job()
 {
     metrics_ = {};
+    job_fuel_state_ = {};
     last_periodic_summary_time_ = {};
 }
 
@@ -304,6 +302,7 @@ void TripTracker::reset()
 {
     reset_job();
     session_metrics_ = {};
+    session_fuel_state_ = {};
 }
 
 }
