@@ -159,7 +159,7 @@ Telemetry::Telemetry(InputDevice& input_device, std::string config_path)
 
 void Telemetry::reset_runtime_state()
 {
-    input_device_.cancel_pending_commands();
+    input_device_.cancel_pending_commands(false);
     shifter_.reset();
     // A real telemetry lifecycle boundary ends this plugin-owned mode
     // transaction. Temporary input inactivity and engine-stop paths use the
