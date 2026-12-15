@@ -37,7 +37,6 @@ constexpr float CRUISE_SPEED_LOSS_TO_REJECT = 0.15f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_DELTA = 0.003f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED = 12.0f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED = 18.0f;
-constexpr float CRUISE_ECONOMY_RECOVERY_RPM = 1300.0f;
 constexpr float NEUTRAL_RECOVERY_UPSHIFT_RPM = 1800.0f;
 constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
 constexpr float LOAD_DOWNSHIFT_THROTTLE_THRESHOLD = 0.35f;
@@ -371,9 +370,7 @@ void Shifter::on_speed_sample(
         if (load_downshift_stable_updates_ <= 0.0f)
             load_downshift_reference_speed_ = new_speed - delta;
 
-        if (delta < 0.0f ||
-            (current_cruise <= CRUISE_ACTIVE_SPEED_THRESHOLD &&
-             delta <= LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE))
+        if (delta <= 0.0f)
         {
             load_downshift_stable_updates_ += elapsed;
         }
