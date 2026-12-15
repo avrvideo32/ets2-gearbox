@@ -5188,6 +5188,30 @@ TEST_CASE(input_device_gearbox_mode_toggle_emits_transemi_press_and_release)
     CHECK_EQ(event.value_bool.value, 0);
 }
 
+TEST_CASE(input_device_temporary_cancel_preserves_but_lifecycle_cancel_drops_queued_mode_toggle)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
+    input.cancel_pending_commands(); // Temporary inactive/engine-stop path.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
+    input.cancel_pending_commands(false); // New telemetry lifecycle/session.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
 TEST_CASE(input_device_stops_cruise_resume_retries_when_cruise_is_confirmed)
 {
     InputDevice input;
