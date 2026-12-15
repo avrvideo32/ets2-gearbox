@@ -1002,6 +1002,7 @@ bool CoastingController::accept_automatic_gear_selection(
     automatic_gearbox_handoff_ = false;
     automatic_gearbox_wait_logged_ = false;
     automatic_gearbox_rejected_gear_ = 0;
+    automatic_gearbox_wait_updates_ = 0.0f;
     post_neutral_recovery_ = true;
 
     const bool sequential_toggle_queued =
