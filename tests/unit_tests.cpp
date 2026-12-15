@@ -3444,6 +3444,81 @@ TEST_CASE(coasting_automatic_handoff_times_out_to_sequential_restore)
 }
 
 
+TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cruise_resume)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log));
+    // Neutral key down/up.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.0f, false, false, false,
+        1, 6, config, quiet_log, context);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    // Automatic key down/up.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Saved cruise speed makes this a restore that must resume cruise.
+    coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, context, config, quiet_log);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!coasting.is_restore_in_progress());
+
+    // Model a temporary telemetry interruption before the return toggle
+    // could be emitted. The unsent transemi and post-neutral intent survive.
+    input.cancel_pending_commands();
+    coasting.reset();
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    // The pending return keypress is delivered, then the controller queues
+    // cruise resume only after the mode toggle has actually been sent.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 1);
+    coasting.update_automatic_gearbox_mode(input, config, quiet_log);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Cruise resume is intentionally delayed by the input device.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK(event.value_bool.value != 0);
+}
+
 TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
 {
     Config config;
