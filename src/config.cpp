@@ -199,10 +199,12 @@ bool Config::check_and_reload_if_modified(const std::string& path, scs_log_t log
         (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
         static_cast<uint64_t>(attr.nFileSizeLow);
 
-    if (last_file_write_time_ == 0)
-        return false;
-
-    if (current_time == last_file_write_time_ && current_size == last_file_size_)
+    // If the initial config load failed, last_file_write_time_ remains
+    // zero. Still use the normal two-poll stability gate so a file that
+    // appears later can be loaded without restarting the game.
+    if ((last_file_write_time_ != 0 || last_file_size_ != 0) &&
+        current_time == last_file_write_time_ &&
+        current_size == last_file_size_)
     {
         pending_file_write_time_ = 0;
         pending_file_size_ = 0;
