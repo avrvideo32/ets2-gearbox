@@ -19,7 +19,8 @@ namespace ecodrive
             gear_up,
             gear_down,
             neutral,
-            cruise_resume
+            cruise_resume,
+            gearbox_mode_toggle
         };
 
         InputDevice();
@@ -38,6 +39,10 @@ namespace ecodrive
         void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);
         bool is_clutch_held() const;
+        std::uint64_t gearbox_mode_toggle_press_count() const
+        {
+            return gearbox_mode_toggle_press_count_.load(std::memory_order_acquire);
+        }
 
         scs_result_t handle_event(
             scs_input_event_t* event_info,
@@ -62,7 +67,8 @@ namespace ecodrive
         static constexpr unsigned INPUT_NEUTRAL = 2;
         static constexpr unsigned INPUT_CRUISE_RESUME = 3;
         static constexpr unsigned INPUT_CLUTCH = 4;
-        static constexpr unsigned INPUT_COUNT = 5;
+        static constexpr unsigned INPUT_GEARBOX_MODE_TOGGLE = 5;
+        static constexpr unsigned INPUT_COUNT = 6;
 
         scs_input_device_input_t inputs_[INPUT_COUNT]{};
         scs_input_device_t device_{};
@@ -75,6 +81,8 @@ namespace ecodrive
         };
 
         std::atomic<bool> cruise_resume_pending_{false};
+        std::atomic<bool> gearbox_mode_toggle_pending_{false};
+        std::atomic<std::uint64_t> gearbox_mode_toggle_press_count_{0};
 
         std::atomic<bool> clutch_hold_{false};
         bool clutch_applied_ = false;
