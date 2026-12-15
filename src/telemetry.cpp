@@ -157,12 +157,24 @@ Telemetry::Telemetry(InputDevice& input_device, std::string config_path)
 {
 }
 
+void Telemetry::on_input_device_shutdown()
+{
+    // The input API is going away independently of telemetry. Its shutdown
+    // discards queued transemi/geardrive events, so the coasting controller
+    // must not retain an Automatic-mode assumption across that boundary.
+    input_device_.cancel_pending_commands(false, false);
+    shifter_.reset();
+    coasting_.reset(false);
+    adaptive_learner_.cancel_observation();
+}
+
 void Telemetry::reset_runtime_state()
 {
     // Telemetry can be restarted while the SCS semantic input device and the
     // game's gearbox mode remain alive. Preserve an in-flight Automatic
     // handoff as one transaction rather than forgetting the mode but leaving
-    // ETS2 in Automatic. A fresh process starts with an empty controller.
+    // ETS2 in Automatic. The separate Input API shutdown hook explicitly
+    // drops this state when the semantic device itself is removed.
     input_device_.cancel_pending_commands();
     shifter_.reset();
     coasting_.reset();
@@ -1097,7 +1109,9 @@ void Telemetry::on_frame_end()
         speed_abs, speed_delta_, sim_throttle, cruise, current_gear, rpm,
         config_, adaptive_learner_, logger, elapsed_updates,
         context.rpm_limit, context);
-    context.calibrate_wheel_radius(current_gear, speed_abs, rpm);
+    context.calibrate_wheel_radius(
+        current_gear, speed_abs, rpm, clutch,
+        shifter_.is_shift_in_progress(), gear_stable_for_learning);
     trip_tracker_.on_rpm_sample(rpm, speed_abs, current_gear, dt);
     trip_tracker_.on_fuel_sample(fuel);
 
