@@ -3370,7 +3370,7 @@ TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_g
     CHECK(std::any_of(messages.begin(), messages.end(),
         [](const std::string& value)
         {
-            return value.find("Automatic gearbox gear 2 rejected") != std::string::npos;
+            return value.find("Automatic gearbox gear 2 does not match calculated cruise gear") != std::string::npos;
         }));
 
     // Sixth is safe at the same road speed, so accept it and queue the return
