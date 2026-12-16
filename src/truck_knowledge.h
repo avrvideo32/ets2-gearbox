@@ -398,6 +398,18 @@ public:
         return true;
     }
 
+    std::uint64_t total_gear_observations(std::size_t index) const
+    {
+        if (index >= cards_.size())
+            return 0;
+        std::uint64_t total = 0;
+        for (const auto& gear : cards_[index].gear_performance)
+            for (const auto& load : gear)
+                for (const auto& grade : load)
+                    total = saturating_add(total, grade.samples);
+        return total;
+    }
+
     bool save_to_stream(std::ostream& stream) const
     {
         stream << "ECODRIVE_TRUCK_KNOWLEDGE " << SCHEMA_VERSION << '\n';
