@@ -96,7 +96,7 @@ class TruckKnowledgeCatalog
 {
 public:
     static constexpr unsigned SCHEMA_VERSION = 2;
-    // Five minutes of reliable in-gear driving, plus at least 30 accepted shift observations.
+    // Five minutes of reliable in-gear driving, plus at least 30 steady-gear samples.
     static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 300;
     static constexpr std::uint64_t NEW_TRUCK_MIN_OBSERVATIONS = 30;
 
