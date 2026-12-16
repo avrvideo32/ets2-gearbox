@@ -921,6 +921,7 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
     const int current_gear = frame.current_gear;
     const float rpm = frame.rpm;
     const float speed_abs = frame.speed;
+    const float clutch = frame.clutch;
     const float driver_throttle = frame.driver_throttle;
     const float sim_throttle = frame.sim_throttle;
     const bool driver_throttle_available = frame.driver_throttle_available;
@@ -1376,7 +1377,7 @@ void Telemetry::on_frame_end()
         input_device_.notify_cruise_active();
 
     update_shift_control({
-        current_gear, rpm, speed_abs, driver_throttle, sim_throttle,
+        current_gear, rpm, speed_abs, clutch, driver_throttle, sim_throttle,
         driver_throttle_available, cruise, min_gear, max_gear,
         elapsed_updates, player_clutch_input, context});
 
