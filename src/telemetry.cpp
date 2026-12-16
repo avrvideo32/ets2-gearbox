@@ -1361,10 +1361,10 @@ void Telemetry::on_frame_end()
         const float to_ratio = context.get_ratio(current_gear);
         std::snprintf(
             observation, sizeof(observation),
-            "EcoDrive shift observation: %d->%d | RPM %.0f | speed %.2f m/s | accel %s | throttle %.2f | cargo %.0f kg | grade %.2f%% | ratios %.4f->%.4f",
+            "EcoDrive shift observation: %d->%d | RPM %.0f | speed %.2f m/s | accel %s | effective throttle %.2f | pedal throttle %.2f | cargo %.0f kg | grade %.2f%% | ratios %.4f->%.4f",
             previous_gear_, current_gear, rpm, speed_abs,
-            acceleration_sample, driver_throttle, context.cargo_mass_kg,
-            context.grade_percent, from_ratio, to_ratio);
+            acceleration_sample, sim_throttle, driver_throttle,
+            context.cargo_mass_kg, context.grade_percent, from_ratio, to_ratio);
         log(observation);
     }
 
