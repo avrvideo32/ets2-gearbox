@@ -1027,7 +1027,18 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             return;
         }
     }
-    const float normal_upshift_rpm = std::clamp(config.upshift_rpm + grade_rpm_bias * 0.35f + cargo_rpm_bias, 950.0f, 2000.0f);
+    // Under meaningful acceleration, let the engine use more of its RPM
+    // range before shifting. Cruise economy remains on its separate lower-RPM
+    // path, and the final threshold is still capped at 2,000 RPM.
+    const float acceleration_rpm_bias =
+        t >= MULTI_UPSHIFT_STRONG_THROTTLE &&
+        speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN
+            ? 400.0f
+            : 0.0f;
+    const float normal_upshift_rpm = std::clamp(
+        config.upshift_rpm + acceleration_rpm_bias +
+            grade_rpm_bias * 0.35f + cargo_rpm_bias,
+        950.0f, 2000.0f);
     
     const bool exact_landing_ok =
         g >= effective_max_gear ||
