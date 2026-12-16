@@ -921,10 +921,13 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
     const int current_gear = frame.current_gear;
     const float rpm = frame.rpm;
     const float speed_abs = frame.speed;
+    const float speed_delta = frame.speed_delta;
     const float clutch = frame.clutch;
     const float driver_throttle = frame.driver_throttle;
     const float sim_throttle = frame.sim_throttle;
     const bool driver_throttle_available = frame.driver_throttle_available;
+    const bool throttle_active = frame.throttle_active;
+    const bool minimum_gear_locked = frame.minimum_gear_locked;
     const float cruise = frame.cruise;
     const int min_gear = frame.min_gear;
     const int max_gear = frame.max_gear;
@@ -1085,9 +1088,9 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
     else
     {
         shifter_.update_automatic_shifter(
-            input_device_, current_gear, rpm, speed_abs, speed_delta_,
-            sim_throttle, clutch, cruise_active(), cruise, throttle_active_,
-            min_gear, minimum_gear_locked_.load(std::memory_order_relaxed),
+            input_device_, current_gear, rpm, speed_abs, speed_delta,
+            sim_throttle, clutch, cruise_active(), cruise, throttle_active,
+            min_gear, minimum_gear_locked,
             max_gear, config_, coasting_, adaptive_learner_, logger,
             context, elapsed_updates, player_clutch_input);
     }
@@ -1377,8 +1380,9 @@ void Telemetry::on_frame_end()
         input_device_.notify_cruise_active();
 
     update_shift_control({
-        current_gear, rpm, speed_abs, clutch, driver_throttle, sim_throttle,
-        driver_throttle_available, cruise, min_gear, max_gear,
+        current_gear, rpm, speed_abs, speed_delta_, clutch, driver_throttle, sim_throttle,
+        driver_throttle_available, throttle_active_,
+        minimum_gear_locked_.load(std::memory_order_relaxed), cruise, min_gear, max_gear,
         elapsed_updates, player_clutch_input, context});
 
     // Drain after both shift-confirmation and automatic-shift processing so
