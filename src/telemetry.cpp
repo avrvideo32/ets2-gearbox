@@ -18,6 +18,7 @@ namespace
 {
 constexpr const char* CHANNEL_RPM = "truck.engine.rpm";
 constexpr const char* CHANNEL_SPEED = "truck.speed";
+constexpr const char* CHANNEL_LOCAL_ACCELERATION = "truck.local.acceleration.linear";
 constexpr const char* CHANNEL_THROTTLE = "truck.effective.throttle";
 constexpr const char* CHANNEL_INPUT_THROTTLE = "truck.input.throttle";
 constexpr const char* CHANNEL_INPUT_BRAKE = "truck.input.brake";
@@ -256,6 +257,8 @@ void Telemetry::reset_runtime_state()
     throttle_inactive_updates_ = 0.0f;
     telemetry_log_counter_ = 0;
     file_log_flush_counter_ = 0;
+    longitudinal_acceleration_.store(0.0f, std::memory_order_relaxed);
+    last_acceleration_update_ns_.store(0, std::memory_order_relaxed);
 }
 
 scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& params)
@@ -284,6 +287,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     {
         { CHANNEL_RPM, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_SPEED, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
+        { CHANNEL_LOCAL_ACCELERATION, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
         { CHANNEL_INPUT_THROTTLE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_INPUT_BRAKE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, true },
@@ -344,6 +348,8 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     const bool cruise_registered = channel_registered(CHANNEL_CRUISE);
     const bool motor_brake_registered = channel_registered(CHANNEL_MOTOR_BRAKE);
     const bool fuel_registered = channel_registered(CHANNEL_FUEL);
+    const bool acceleration_registered = channel_registered(CHANNEL_LOCAL_ACCELERATION);
+    acceleration_channel_available_.store(acceleration_registered, std::memory_order_release);
     const bool input_clutch_registered = channel_registered(CHANNEL_INPUT_CLUTCH);
     retarder_channel_available_.store(
         retarder_registered, std::memory_order_release);
@@ -365,6 +371,8 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         log("EcoDrive: cruise-control set-speed telemetry unavailable; cruise shifting and sailing cannot be verified.");
     if (!fuel_registered)
         log("EcoDrive: fuel amount telemetry unavailable; trip fuel consumption will be omitted.");
+    if (!acceleration_registered)
+        log("EcoDrive: local acceleration telemetry unavailable; powertrain observation logs will omit acceleration.");
 
     initialized_.store(true, std::memory_order_release);
     minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
@@ -499,6 +507,22 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
             clutch_.store(std::clamp(sample, 0.0f, 1.0f), std::memory_order_relaxed);
             last_clutch_update_ns_.store(stamp, std::memory_order_relaxed);
             clutch_sample_sequence_.fetch_add(1, std::memory_order_release);
+        }
+    }
+    else if (std::strcmp(name, CHANNEL_LOCAL_ACCELERATION) == 0 && value->type == SCS_VALUE_TYPE_fvector)
+    {
+        // SCS local coordinates: X right, Y up, Z backwards.
+        // Negating Z therefore gives positive acceleration in the direction of travel.
+        const float forward_acceleration = -value->value_fvector.z;
+        if (std::isfinite(value->value_fvector.x) &&
+            std::isfinite(value->value_fvector.y) &&
+            std::isfinite(forward_acceleration) &&
+            std::fabs(value->value_fvector.x) <= 100.0f &&
+            std::fabs(value->value_fvector.y) <= 100.0f &&
+            std::fabs(forward_acceleration) <= 100.0f)
+        {
+            longitudinal_acceleration_.store(forward_acceleration, std::memory_order_relaxed);
+            last_acceleration_update_ns_.store(stamp, std::memory_order_relaxed);
         }
     }
     else if (std::strcmp(name, CHANNEL_CRUISE) == 0 && value->type == SCS_VALUE_TYPE_float)
@@ -1252,6 +1276,12 @@ void Telemetry::on_frame_end()
     const int current_gear = gear_.load(std::memory_order_relaxed);
     const bool gear_stable_for_learning = current_gear == previous_gear_;
     const float speed_abs = std::fabs(raw_speed);
+    const bool acceleration_fresh =
+        acceleration_channel_available_.load(std::memory_order_acquire) &&
+        fresh(last_acceleration_update_ns_);
+    const float longitudinal_acceleration = acceleration_fresh
+        ? longitudinal_acceleration_.load(std::memory_order_relaxed)
+        : 0.0f;
 
     const float raw_delta = speed_abs - previous_speed_;
     speed_delta_ = elapsed_updates > 0.001f
@@ -1264,6 +1294,31 @@ void Telemetry::on_frame_end()
     engine_running_ = rpm >= ENGINE_RUNNING_RPM_THRESHOLD;
 
     auto logger = [this](const char* msg) { this->log(msg); };
+
+    // Observe real gear changes, including driver-selected shifts. These samples
+    // are diagnostic only until their behavior is validated in-game.
+    if (current_gear > 0 && previous_gear_ > 0 && current_gear != previous_gear_)
+    {
+        char observation[480];
+        const float from_ratio = context.get_ratio(previous_gear_);
+        const float to_ratio = context.get_ratio(current_gear);
+        std::snprintf(
+            observation, sizeof(observation),
+            "EcoDrive shift observation: %d->%d | RPM %.0f | speed %.2f m/s | accel %s | throttle %.2f | cargo %.0f kg | grade %.2f%% | ratios %.4f->%.4f",
+            previous_gear_, current_gear, rpm, speed_abs,
+            acceleration_fresh ? "available" : "N/A",
+            driver_throttle, context.cargo_mass_kg, context.grade_percent,
+            from_ratio, to_ratio);
+        if (acceleration_fresh)
+        {
+            char acceleration_text[48];
+            std::snprintf(acceleration_text, sizeof(acceleration_text), " (%.3f m/s2)", longitudinal_acceleration);
+            const std::size_t used = std::strlen(observation);
+            if (used < sizeof(observation) - 1)
+                std::strncat(observation, acceleration_text, sizeof(observation) - used - 1);
+        }
+        log(observation);
+    }
 
     if (driver_throttle >= THROTTLE_ACTIVE_THRESHOLD)
     {
@@ -1490,6 +1545,11 @@ void Telemetry::on_frame_end()
         char fuel_amount_text[40];
         char fuel_delta_text[40];
         char trip_fuel_text[40];
+        char acceleration_text[48];
+        if (acceleration_fresh)
+            std::snprintf(acceleration_text, sizeof(acceleration_text), "%.3f m/s2", longitudinal_acceleration);
+        else
+            std::snprintf(acceleration_text, sizeof(acceleration_text), "N/A");
         unsigned long long fuel_samples = 0;
         if (driver_throttle_available)
             std::snprintf(
@@ -1546,8 +1606,8 @@ void Telemetry::on_frame_end()
         }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
-            mode, rpm, speed_abs, speed_delta_, sim_throttle,
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | AccelForward %s | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
+            mode, rpm, speed_abs, speed_delta_, acceleration_text, sim_throttle,
             driver_throttle_text, brake, clutch, input_clutch_text, current_gear,
             cruise_target_text, context.grade_percent, motor_brake_text,
             retarder_text, fuel_amount_text, fuel_delta_text,
