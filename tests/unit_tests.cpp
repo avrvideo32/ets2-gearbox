@@ -831,7 +831,7 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_ok);
-    CHECK_EQ(host.channels.size(), 14u);
+    CHECK_EQ(host.channels.size(), 15u);
     CHECK_EQ(host.events.size(), 2u);
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
@@ -964,13 +964,16 @@ TEST_CASE(telemetry_grade_estimate_uses_world_pitch_and_ignores_invalid_samples)
     TelemetryIntegrationFixture fixture;
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
 
-    // Longitudinal acceleration is not a grade measurement; only world pitch
-    // should be subscribed for the vehicle pitch-based grade estimate.
-    CHECK(std::none_of(
+    // Longitudinal acceleration is registered for performance learning,
+    // but must not be mistaken for a grade measurement.
+    CHECK(std::any_of(
         fixture.host.channels.begin(), fixture.host.channels.end(),
         [](const FakeSCSChannelSubscription& channel) {
             return channel.name == "truck.local.acceleration.linear";
         }));
+    const scs_value_fvector_t acceleration{0.0f, 0.0f, -9.81f};
+    CHECK(fixture.host.emit_fvector("truck.local.acceleration.linear", acceleration));
+    CHECK_NEAR(fixture.telemetry.estimated_grade_percent(), 0.0f, 0.001f);
 
     scs_value_dplacement_t placement{};
     constexpr float TWO_PI = 6.28318530718f;
@@ -1038,7 +1041,7 @@ TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sd
 {
     TelemetryIntegrationFixture fixture;
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 14u);
+    CHECK_EQ(fixture.host.channels.size(), 15u);
     CHECK_EQ(fixture.host.events.size(), 2u);
 
     fixture.emit_required_samples(
@@ -1152,7 +1155,7 @@ TEST_CASE(telemetry_optional_driver_throttle_failure_keeps_automatic_shifting_av
 {
     TelemetryIntegrationFixture fixture("truck.input.throttle");
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 13u);
+    CHECK_EQ(fixture.host.channels.size(), 14u);
 
     // Effective throttle remains a fresh control input even though the
     // separate physical-pedal channel could not be registered.
@@ -8799,7 +8802,7 @@ TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
 {
     std::stringstream legacy;
     legacy << "ECODRIVE_TRUCK_KNOWLEDGE 1\n"
-           << "CARD \"legacy\" \"\" \"\" 2 3.0 2300 0 0 0 30 0 2 3.0 1.0\n";
+           << "CARD \"legacy\" \"\" \"\" 2 3.0 2300 0 0 0 30 0 0 2 3.0 1.0\n";
     TruckKnowledgeCatalog catalog;
     const bool loaded = catalog.load_from_stream(legacy);
     CHECK(loaded);
