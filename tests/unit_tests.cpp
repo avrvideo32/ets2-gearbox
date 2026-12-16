@@ -7232,6 +7232,32 @@ TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
+TEST_CASE(shifter_strong_acceleration_uses_higher_upshift_rpm)
+{
+    Config config;
+    Shifter low_rpm_shifter;
+    InputDevice low_rpm_input;
+    CoastingController low_rpm_coasting;
+    AdaptiveLearner low_rpm_learner;
+    const PowertrainContext context = standard_powertrain();
+
+    low_rpm_shifter.update_automatic_shifter(
+        low_rpm_input, 3, 1500.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, low_rpm_coasting, low_rpm_learner, quiet_log, context);
+    CHECK(!low_rpm_shifter.is_shift_in_progress());
+
+    Shifter accelerating_shifter;
+    InputDevice accelerating_input;
+    CoastingController accelerating_coasting;
+    AdaptiveLearner accelerating_learner;
+    accelerating_shifter.update_automatic_shifter(
+        accelerating_input, 3, 1700.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, accelerating_coasting, accelerating_learner, quiet_log, context);
+    CHECK(accelerating_shifter.is_shift_in_progress());
+}
+
 TEST_CASE(shifter_default_multi_upshift_reaches_high_truck_gears)
 {
     Config config;
