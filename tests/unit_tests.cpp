@@ -7232,6 +7232,61 @@ TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
+TEST_CASE(shifter_default_multi_upshift_reaches_high_truck_gears)
+{
+    Config config;
+    CHECK_EQ(config.multi_upshift_max_gear, 16);
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.2f, 1.0f, 0.90f,
+        0.82f, 0.75f, 0.68f, 0.62f, 0.58f, 0.54f, 0.50f, 0.47f
+    };
+
+    shifter.update_automatic_shifter(
+        input, 7, 1950.0f, 20.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 16,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK(shifter.requested_gear() > 8);
+    CHECK(shifter.requested_gear() <= 16);
+}
+
+TEST_CASE(shifter_mild_cruise_speed_loss_does_not_trigger_hill_downshift)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 1.0f;
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.2f, 1.0f, 0.90f,
+        0.82f, 0.75f, 0.68f, 0.62f
+    };
+
+    for (int i = 1; i <= 60; ++i)
+    {
+        const float speed = 25.0f - 0.2f * static_cast<float>(i) / 60.0f;
+        shifter.on_speed_sample(
+            speed, -0.2f / 60.0f, 0.8f, 25.0f, 12, 1050.0f,
+            config, learner, quiet_log, 1.0f, 2300.0f, context);
+    }
+
+    shifter.update_automatic_shifter(
+        input, 12, 1050.0f, 24.8f, -0.0033f, 0.8f, 0.0f,
+        true, 25.0f, true, 1, false, 12,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+}
+
 TEST_CASE(shifter_multi_upshift_below_throttle_gate_falls_back_to_one_step)
 {
     Config config;
