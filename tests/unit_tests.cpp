@@ -6537,10 +6537,10 @@ TEST_CASE(shifter_blocks_cruise_gear_after_delayed_sustained_load_downshift)
     // occurs at a small normalized delta but a meaningful cumulative loss.
     shifter.on_rpm_tick(40.0f);
     shifter.on_speed_sample(
-        14.94f, -0.001f, 0.80f, cruise_speed, 6, 900.0f,
+        14.80f, -0.0033f, 0.80f, cruise_speed, 6, 900.0f,
         config, learner, quiet_log, 60.0f, context.rpm_limit, context);
     shifter.update_automatic_shifter(
-        input, 6, 900.0f, 14.94f, -0.001f, 0.80f, 0.0f,
+        input, 6, 900.0f, 14.80f, -0.0033f, 0.80f, 0.0f,
         true, cruise_speed, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
     CHECK(shifter.is_shift_in_progress());
@@ -6615,9 +6615,8 @@ TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_exp
         SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 0);
 
-    // Confirm the downshift, then let its 30-update downshift cooldown and
-    // 25-update post-shift grace expire while 50 of the 90 upshift-block
-    // updates remain.
+    // Confirm the downshift, then let its cooldown and post-shift grace
+    // expire while the longer 180-update upshift block remains active.
     shifter.on_gear_update(
         input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!shifter.is_shift_in_progress());
@@ -6637,7 +6636,7 @@ TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_exp
 
     // Once the complete load-downshift holdoff expires, cruise economy may
     // select the taller gear if its landing RPM remains safe.
-    for (int i = 0; i < 50; ++i)
+    for (int i = 0; i < 140; ++i)
         shifter.on_rpm_tick();
 
     shifter.update_automatic_shifter(
@@ -6773,14 +6772,14 @@ TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
     const PowertrainContext context = standard_powertrain();
     auto prepare_hillclimb = [&](Shifter& shifter, Config& config,
                                  AdaptiveLearner& learner) {
-        // Six decreasing-speed samples establish the early response using
-        // the shared load tracker. RPM is above the ordinary load threshold,
-        // so this isolates the optional higher-RPM response.
-        for (int i = 0; i < 6; ++i)
+        // Thirty steady samples establish the delayed early response.
+        // RPM is above the ordinary load threshold, so this isolates the
+        // optional higher-RPM hill response after sustained speed loss.
+        for (int i = 0; i < 30; ++i)
         {
-            const float speed = 20.0f - 0.05f * static_cast<float>(i);
+            const float speed = 20.0f - 0.025f * static_cast<float>(i);
             shifter.on_speed_sample(
-                speed, -0.05f, 0.80f, 0.0f, 6, 1000.0f,
+                speed, -0.025f, 0.80f, 0.0f, 6, 1000.0f,
                 config, learner, quiet_log);
         }
     };
@@ -6794,7 +6793,7 @@ TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
     prepare_hillclimb(disabled_shifter, disabled_config, disabled_learner);
 
     disabled_shifter.update_automatic_shifter(
-        disabled_input, 6, 1000.0f, 19.70f, -0.05f, 0.80f, 0.0f,
+        disabled_input, 6, 1000.0f, 19.275f, -0.025f, 0.80f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         disabled_config, disabled_coasting, disabled_learner,
         quiet_log, context);
@@ -6814,7 +6813,7 @@ TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
     prepare_hillclimb(enabled_shifter, enabled_config, enabled_learner);
 
     enabled_shifter.update_automatic_shifter(
-        enabled_input, 6, 1000.0f, 19.70f, -0.05f, 0.80f, 0.0f,
+        enabled_input, 6, 1000.0f, 19.275f, -0.025f, 0.80f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         enabled_config, enabled_coasting, enabled_learner,
         quiet_log, context);
