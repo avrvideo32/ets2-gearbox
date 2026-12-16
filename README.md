@@ -16,6 +16,7 @@ EcoDrive is a Windows plugin for the SCS telemetry and input APIs used by **Euro
 - **Cruise-economy upshifts** that try to keep engine speed in an economy band while maintaining speed. Failed gears are temporarily blocked until the cruise target changes or the retry timer expires.
 - **Multi-gear upshifts and downshifts** when the selected destination is safe. The SCS input API exposes gear-up/gear-down actions rather than a direct gear-number setter, so EcoDrive sends one pulse and waits for telemetry to confirm each intermediate gear before sending the next. It never queues a blind multi-pulse burst.
 - **Adaptive shift observations** that record the speed and RPM outcome of cruise-economy upshifts. Learning data is saved separately for each truck and transmission configuration, and restored on the next launch.
+- **Per-gear truck learning** that samples the SCS local-acceleration channel during steady powered driving (about once per second), recording average forward acceleration, RPM, speed, throttle, and grade by gear, cargo band, and downhill/level/uphill band. The SCS-reported gearbox ratios remain the authoritative gearing data; empirical observations are persisted per truck/transmission and are diagnostic only until validated in-game.
 - **Cruise sailing** when cruise control is active, the truck has rolled at least 0.75 m/s above its set speed, and both physical and effective throttle remain released. EcoDrive requests neutral to reduce drivetrain drag, remembers the set speed and pre-sailing gear/RPM, then re-engages a ratio-safe gear as the truck approaches the set speed. It also exits sailing if speed overshoots the set speed by 2.5 m/s or driver braking/throttle/retarder demands intervention. Cruise is resumed only after the safe gear is confirmed and the game has disabled cruise in neutral.
 - **In-gear coasting** outside cruise control after the throttle has been released for a configurable delay. It requests up to two RPM-safe downshifts, one at a time, while remaining in a forward gear. It is suppressed during braking, driver throttle input, the post-shift grace period, and sufficiently steep uphill grades. If no safe lower gear is available, no in-gear coasting shift is attempted.
 - **Powertrain awareness** using detected forward-gear count, gearbox ratios, differential ratio, a calibrated wheel-radius estimate, cargo mass, and an optional experimental grade estimate (disabled by default pending in-game validation).
@@ -50,6 +51,8 @@ The plugin registers its own semantic input device and sends gear, neutral, clut
 Edit `ecodrive.cfg` beside the DLL. The plugin checks for file changes periodically and reloads settings while the game is running.
 
 The generated configuration is the authoritative list of defaults. For descriptions, clamping ranges, and feature conditions, see **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
+
+New truck profiles now spend at least five minutes of reliable in-gear driving in warm-up and collect at least 30 steady-gear samples before local learned recommendations are enabled. Per-gear performance observations are kept separate by cargo and road-grade band; they do not yet change shift decisions.
 
 The default logging level is `shifts`. Set `logging_level` to:
 
