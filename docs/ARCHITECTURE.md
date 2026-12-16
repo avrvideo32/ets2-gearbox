@@ -18,6 +18,30 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
    - Frequently sampled scalar channels are stored in atomics. The richer powertrain context is protected by a mutex.
    - The frame-end callback is the main update loop. It computes speed change, detects engine state and driver intent, updates the controllers, confirms shifts, and produces periodic reports.
 
+### Shift arbitration
+
+The frame-end loop validates telemetry and builds one ShiftFrame. It then calls
+Telemetry::update_shift_control, the single place that arbitrates between
+shift-producing behaviours. The priority is intentional:
+
+1. Finish/maintain an active neutral or coasting recovery transaction.
+2. Continue an already-active in-gear coasting sequence, unless driver input,
+   braking, or cruise activation cancels it.
+3. Start cruise sailing only when physical-pedal telemetry is fresh and all
+   cruise-sailing safety gates pass.
+4. Otherwise let the ordinary shifter make the next gear decision.
+
+The controllers retain their specialist calculations and state, but they do
+not independently compete to issue gear commands in the same frame. All
+commands still pass through InputDevice, and gear changes still require
+telemetry acknowledgement. The Automatic-mode handoff remains owned by
+CoastingController; this arbitration boundary does not add mode toggles or
+change the existing no-timeout recovery policy.
+
+This is deliberately a small structural boundary rather than a new generic
+framework: telemetry sampling, specialist algorithms, input delivery, and
+persistence remain separate.
+
 ### Telemetry safety and graceful degradation
 
 The controller requires fresh (within the two-second telemetry freshness window) per-frame samples for engine RPM, road speed, effective engine throttle, service-brake input, selected gear, and effective clutch. If any of these values is absent or stale, queued control input is cancelled and automatic shifting pauses. The clutch channel is explicitly subscribed with `SCS_TELEMETRY_CHANNEL_FLAG_each_frame`: an old released-clutch sample must not authorize a shift if the clutch state is no longer being reported.
