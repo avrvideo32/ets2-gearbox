@@ -1520,7 +1520,7 @@ void Telemetry::on_frame_end()
     const bool valid_gear_observation =
         active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
         acceleration_fresh && current_gear > 0 && gear_stable_for_learning &&
-        speed_abs >= 5.0f && driver_throttle >= 0.10f &&
+        speed_abs >= 5.0f && sim_throttle >= 0.10f &&
         clutch <= 0.05f && brake <= 0.02f &&
         !context.motor_brake_active && context.retarder_level == 0 &&
         !shifter_.is_shift_in_progress() && !coasting_.is_cruise_sailing();
@@ -1532,7 +1532,7 @@ void Telemetry::on_frame_end()
             if (truck_knowledge_catalog_.record_gear_observation(
                     active_truck_card_index_, current_gear,
                     context.cargo_mass_kg, longitudinal_acceleration,
-                    rpm, speed_abs, driver_throttle, context.grade_percent))
+                    rpm, speed_abs, sim_throttle, context.grade_percent))
                 last_gear_observation_time_ = now;
         }
     }
