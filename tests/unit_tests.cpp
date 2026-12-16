@@ -415,6 +415,21 @@ struct FakeSCSHost
         return true;
     }
 
+    bool emit_fvector(const char* name, const scs_value_fvector_t& sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_fvector;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_fvector;
+        value.value_fvector = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
     bool emit_s32(const char* name, scs_s32_t sample)
     {
         const auto it = std::find_if(channels.begin(), channels.end(),
@@ -693,9 +708,11 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
         CHECK(fixture.host.emit_float("truck.cruise_control", 18.0f));
         CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
         CHECK(fixture.host.emit_float("truck.input.clutch", 0.75f));
+        const scs_value_fvector_t acceleration{0.0f, 0.0f, 1.25f};
 
         for (int i = 0; i < 60; ++i)
         {
+            CHECK(fixture.host.emit_fvector("truck.local.acceleration.linear", acceleration));
             fixture.emit_required_samples(
                 1200.0f, 18.0f, 0.30f, 0.50f, 0.0f, 6, 0.0f);
             CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
@@ -712,6 +729,7 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
         CHECK(snapshot != fixture.host.log_messages.end());
         if (snapshot != fixture.host.log_messages.end())
         {
+            CHECK(snapshot->find("AccelForward -1.250 m/s2") != std::string::npos);
             CHECK(snapshot->find("PedalThrottle 0.50") != std::string::npos);
             CHECK(snapshot->find("Clutch 0.00") != std::string::npos);
             CHECK(snapshot->find("InputClutch 0.75") != std::string::npos);
@@ -723,6 +741,17 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
             CHECK(snapshot->find("FuelMinuteDelta 0.0000 L") != std::string::npos);
             CHECK(snapshot->find("TripFuel 0.000 L") != std::string::npos);
         }
+
+        CHECK(fixture.host.emit_fvector("truck.local.acceleration.linear", acceleration));
+        fixture.emit_required_samples(1200.0f, 18.0f, 0.30f, 0.50f, 0.0f, 7, 0.0f);
+        CHECK(fixture.host.emit_frame_end());
+        CHECK(std::any_of(
+            fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+            [](const std::string& value)
+            {
+                return value.find("EcoDrive shift observation: 6->7") != std::string::npos &&
+                       value.find("(-1.250 m/s2)") != std::string::npos;
+            }));
     }
 
     std::filesystem::remove(config_path);
@@ -8696,7 +8725,8 @@ TEST_CASE(truck_knowledge_training_requires_both_valid_time_and_observations)
     const std::size_t card = catalog.upsert(descriptor);
 
     CHECK(!catalog.training_complete(card));
-    CHECK(catalog.record_valid_driving(card, 180.0, 29));
+    CHECK_EQ(TruckKnowledgeCatalog::NEW_TRUCK_TRAINING_SECONDS, 300u);
+    CHECK(catalog.record_valid_driving(card, 299.0, 29));
     CHECK(!catalog.training_complete(card));
     CHECK(catalog.record_valid_driving(card, 1.0, 1));
     CHECK(catalog.training_complete(card));
