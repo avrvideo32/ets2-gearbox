@@ -750,7 +750,7 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
             [](const std::string& value)
             {
                 return value.find("EcoDrive shift observation: 6->7") != std::string::npos &&
-                       value.find("(-1.250 m/s2)") != std::string::npos;
+                       value.find("accel -1.250 m/s2") != std::string::npos;
             }));
     }
 
