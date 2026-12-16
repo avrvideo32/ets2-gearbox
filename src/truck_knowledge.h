@@ -516,6 +516,11 @@ public:
                      card.calibrated_wheel_radius != 0.0f))
                     return false;
                 card.warmup_complete = warmup_complete != 0;
+                // In schema v1 this counter represented adaptive shift outcomes.
+                // Schema v2 uses it for steady-gear samples, so do not treat old
+                // cruise-shift counts as evidence for the new warm-up requirement.
+                if (!has_gear_performance)
+                    card.accepted_observations = 0;
                 for (std::size_t i = 0; i < ratio_count; ++i)
                 {
                     float ratio = 0.0f;
