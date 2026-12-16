@@ -8805,10 +8805,11 @@ TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
 {
     std::stringstream legacy;
     legacy << "ECODRIVE_TRUCK_KNOWLEDGE 1\n"
-           << "CARD \"legacy\" \"\" \"\" 2 3.0 2300 0 0 0 0 0 2 3.0 1.0\n";
+           << "CARD \"legacy\" \"\" \"\" 2 3.0 2300 0 0 0 30 0 2 3.0 1.0\n";
     TruckKnowledgeCatalog catalog;
     CHECK(catalog.load_from_stream(legacy));
     CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.cards()[0].accepted_observations, 0u);
     CHECK_EQ(catalog.total_gear_observations(0), 0u);
     std::stringstream migrated;
     CHECK(catalog.save_to_stream(migrated));
