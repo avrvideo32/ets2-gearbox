@@ -861,7 +861,9 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                         saved_card_completed));
             }
             last_catalog_observation_count_ =
-                adaptive_learner_.total_observations();
+                truck_knowledge_catalog_.total_gear_observations(
+                    active_truck_card_index_);
+            last_gear_observation_time_ = {};
             if (active_truck_card_index_ !=
                 TruckKnowledgeCatalog::invalid_index())
             {
@@ -1480,7 +1482,8 @@ void Telemetry::on_frame_end()
         !shifter_.is_shift_in_progress() && !coasting_.is_cruise_sailing())
     {
         const std::uint64_t observations =
-            adaptive_learner_.total_observations();
+            truck_knowledge_catalog_.total_gear_observations(
+                active_truck_card_index_);
         if (observations >= last_catalog_observation_count_)
             pending_catalog_observations_ +=
                 observations - last_catalog_observation_count_;
@@ -1903,7 +1906,8 @@ void Telemetry::flush_active_truck_card()
     }
 
     const std::uint64_t observations =
-        adaptive_learner_.total_observations();
+        truck_knowledge_catalog_.total_gear_observations(
+            active_truck_card_index_);
     if (observations >= last_catalog_observation_count_)
         pending_catalog_observations_ +=
             observations - last_catalog_observation_count_;
