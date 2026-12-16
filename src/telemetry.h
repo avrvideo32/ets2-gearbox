@@ -203,6 +203,7 @@ private:
     float last_catalog_wheel_radius_ = 0.0f;
     std::int64_t last_world_placement_update_ns_ = 0;
     std::chrono::steady_clock::time_point last_catalog_save_time_{};
+    std::chrono::steady_clock::time_point last_gear_observation_time_{};
 
     std::atomic<float> rpm_{0.0f};
     std::atomic<float> speed_{0.0f};
@@ -215,6 +216,8 @@ private:
     std::atomic<int> gear_{0};
     std::atomic<float> cruise_control_{0.0f};
     std::atomic<float> fuel_{0.0f};
+    std::atomic<float> longitudinal_acceleration_{0.0f};
+    std::atomic<bool> acceleration_channel_available_{false};
 
     std::atomic<std::int64_t> last_rpm_update_ns_{0};
     std::atomic<std::int64_t> last_speed_update_ns_{0};
@@ -224,6 +227,7 @@ private:
     std::atomic<std::int64_t> last_input_clutch_update_ns_{0};
     std::atomic<std::int64_t> last_clutch_update_ns_{0};
     std::atomic<std::int64_t> last_fuel_update_ns_{0};
+    std::atomic<std::int64_t> last_acceleration_update_ns_{0};
     std::atomic<std::int64_t> last_gear_update_ns_{0};
     bool telemetry_stale_warning_active_ = false;
     bool driver_throttle_warning_active_ = false;

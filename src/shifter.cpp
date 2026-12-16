@@ -28,7 +28,7 @@ constexpr float POST_SHIFT_DRIVE_GRACE_UPDATES = 25.0f;
 constexpr float MULTI_UPSHIFT_STRONG_THROTTLE = 0.45f;
 constexpr float MULTI_UPSHIFT_MIN_SPEED_GAIN = 0.01f;
 constexpr float LOAD_DOWNSHIFT_COOLDOWN_UPDATES = 30.0f;
-constexpr float LOAD_DOWNSHIFT_UPSHIFT_BLOCK_UPDATES = 90.0f;
+constexpr float LOAD_DOWNSHIFT_UPSHIFT_BLOCK_UPDATES = 180.0f;
 constexpr float MANUAL_BRAKE_MIN_SPEED = 4.0f;
 constexpr float MANUAL_BRAKE_STABLE_UPDATES_REQUIRED = 3.0f;
 constexpr float MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
@@ -47,10 +47,11 @@ constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
 constexpr float LOAD_DOWNSHIFT_THROTTLE_THRESHOLD = 0.35f;
 constexpr float LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED = 12.0f;
 constexpr float LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE = 0.02f;
-constexpr float CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.05f;
+constexpr float CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.15f;
+constexpr float MILD_GRADE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.25f;
 constexpr float LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS = 0.06f;
-constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_SPEED_LOSS_MPS = 0.18f;
-constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED = 6.0f;
+constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_SPEED_LOSS_MPS = 0.60f;
+constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED = 30.0f;
 constexpr float CRUISE_FAILED_GEAR_BLOCK_UPDATES = 240.0f;
 constexpr float UPHILL_BAD_UPSHIFT_COOLDOWN_UPDATES = 300.0f; // 5 seconds at 60 update-equivalents/second.
 constexpr float UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD = 1.5f;
@@ -845,6 +846,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // Cruise torque alone is not enough: for the ordinary load threshold the
     // truck must have lost speed cumulatively. The early response above is
     // reserved for a sustained, meaningful loss under heavier demand.
+    const float required_cruise_load_speed_loss =
+        context.grade_percent >= 0.5f &&
+        context.grade_percent < UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD
+            ? MILD_GRADE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS
+            : CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS;
     const bool load_downshift =
         g > 2 &&
         t >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
@@ -853,7 +859,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         (early_load_response ||
          (speed_delta <= 0.0f &&
           (!cruise || accumulated_load_speed_loss >=
-              CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS)));
+              required_cruise_load_speed_loss)));
 
     const bool engine_brake_active =
         context.retarder_level > 0 || context.motor_brake_active;
@@ -1027,7 +1033,18 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             return;
         }
     }
-    const float normal_upshift_rpm = std::clamp(config.upshift_rpm + grade_rpm_bias * 0.35f + cargo_rpm_bias, 950.0f, 1550.0f);
+    // Under meaningful acceleration, let the engine use more of its RPM
+    // range before shifting. Cruise economy remains on its separate lower-RPM
+    // path, and the final threshold is still capped at 2,000 RPM.
+    const float acceleration_rpm_bias =
+        t >= MULTI_UPSHIFT_STRONG_THROTTLE &&
+        speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN
+            ? 400.0f
+            : 0.0f;
+    const float normal_upshift_rpm = std::clamp(
+        config.upshift_rpm + acceleration_rpm_bias +
+            grade_rpm_bias * 0.35f + cargo_rpm_bias,
+        950.0f, 2000.0f);
     
     const bool exact_landing_ok =
         g >= effective_max_gear ||

@@ -43,6 +43,16 @@ struct TruckJobKnowledge
     float average_speed_loss = 0.0f;
 };
 
+struct TruckGearPerformance
+{
+    std::uint64_t samples = 0;
+    float average_acceleration_mps2 = 0.0f;
+    float average_rpm = 0.0f;
+    float average_speed_mps = 0.0f;
+    float average_throttle = 0.0f;
+    float average_grade_percent = 0.0f;
+};
+
 struct TruckKnowledgeCard
 {
     TruckKnowledgeDescriptor descriptor;
@@ -53,6 +63,10 @@ struct TruckKnowledgeCard
     bool warmup_complete = false;
     std::uint64_t last_used_unix_seconds = 0;
     std::array<TruckJobKnowledge, 6> load_history{};
+    // Per-gear empirical behavior, separated by cargo and road-grade bands.
+    // Grade bands: 0 downhill (< -1%), 1 approximately level, 2 uphill (> 1%).
+    std::array<std::array<std::array<TruckGearPerformance, 3>, 6>, 32>
+        gear_performance{};
 };
 
 inline bool should_enable_truck_recommendations(
@@ -81,8 +95,9 @@ struct TruckKnowledgeSelection
 class TruckKnowledgeCatalog
 {
 public:
-    static constexpr unsigned SCHEMA_VERSION = 1;
-    static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 180;
+    static constexpr unsigned SCHEMA_VERSION = 2;
+    // Five minutes of reliable in-gear driving, plus at least 30 steady-gear samples.
+    static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 300;
     static constexpr std::uint64_t NEW_TRUCK_MIN_OBSERVATIONS = 30;
 
     const std::vector<TruckKnowledgeCard>& cards() const { return cards_; }
@@ -335,6 +350,66 @@ public:
         return true;
     }
 
+    bool record_gear_observation(
+        std::size_t index, int gear, float cargo_mass_kg,
+        float acceleration_mps2, float rpm, float speed_mps,
+        float throttle, float grade_percent)
+    {
+        if (index >= cards_.size() || gear < 1 ||
+            gear > cards_[index].descriptor.forward_gears ||
+            !std::isfinite(cargo_mass_kg) || cargo_mass_kg < 0.0f ||
+            cargo_mass_kg > 1000000.0f ||
+            !std::isfinite(acceleration_mps2) ||
+            std::fabs(acceleration_mps2) > 30.0f ||
+            !std::isfinite(rpm) || rpm < 0.0f || rpm > 20000.0f ||
+            !std::isfinite(speed_mps) || speed_mps < 0.0f || speed_mps > 200.0f ||
+            !std::isfinite(throttle) || throttle < 0.0f || throttle > 1.0f ||
+            !std::isfinite(grade_percent) || grade_percent < -100.0f ||
+            grade_percent > 100.0f)
+            return false;
+
+        const std::size_t load = load_band(cargo_mass_kg);
+        const std::size_t grade = grade_percent < -1.0f ? 0u
+            : (grade_percent > 1.0f ? 2u : 1u);
+        TruckGearPerformance& performance =
+            cards_[index].gear_performance[static_cast<std::size_t>(gear - 1)][load][grade];
+        if (performance.samples >= 1000000)
+        {
+            performance.average_acceleration_mps2 =
+                performance.average_acceleration_mps2 * 0.98f + acceleration_mps2 * 0.02f;
+            performance.average_rpm = performance.average_rpm * 0.98f + rpm * 0.02f;
+            performance.average_speed_mps = performance.average_speed_mps * 0.98f + speed_mps * 0.02f;
+            performance.average_throttle = performance.average_throttle * 0.98f + throttle * 0.02f;
+            performance.average_grade_percent = performance.average_grade_percent * 0.98f + grade_percent * 0.02f;
+            return true;
+        }
+
+        const float next_count = static_cast<float>(performance.samples + 1);
+        const auto update = [next_count](float& average, float sample)
+        {
+            average += (sample - average) / next_count;
+        };
+        update(performance.average_acceleration_mps2, acceleration_mps2);
+        update(performance.average_rpm, rpm);
+        update(performance.average_speed_mps, speed_mps);
+        update(performance.average_throttle, throttle);
+        update(performance.average_grade_percent, grade_percent);
+        ++performance.samples;
+        return true;
+    }
+
+    std::uint64_t total_gear_observations(std::size_t index) const
+    {
+        if (index >= cards_.size())
+            return 0;
+        std::uint64_t total = 0;
+        for (const auto& gear : cards_[index].gear_performance)
+            for (const auto& load : gear)
+                for (const auto& grade : load)
+                    total = saturating_add(total, grade.samples);
+        return total;
+    }
+
     bool save_to_stream(std::ostream& stream) const
     {
         stream << "ECODRIVE_TRUCK_KNOWLEDGE " << SCHEMA_VERSION << '\n';
@@ -364,6 +439,26 @@ public:
                        << job.jobs << ' ' << job.observations << ' '
                        << job.average_speed_loss << '\n';
             }
+            for (std::size_t gear = 0; gear < card.gear_performance.size(); ++gear)
+            {
+                for (std::size_t load = 0; load < card.gear_performance[gear].size(); ++load)
+                {
+                    for (std::size_t grade = 0; grade < card.gear_performance[gear][load].size(); ++grade)
+                    {
+                        const auto& performance = card.gear_performance[gear][load][grade];
+                        if (performance.samples == 0)
+                            continue;
+                        stream << "GEAR " << (&card - cards_.data()) << ' '
+                               << gear + 1 << ' ' << load << ' ' << grade << ' '
+                               << performance.samples << ' '
+                               << performance.average_acceleration_mps2 << ' '
+                               << performance.average_rpm << ' '
+                               << performance.average_speed_mps << ' '
+                               << performance.average_throttle << ' '
+                               << performance.average_grade_percent << '\n';
+                    }
+                }
+            }
         }
         return stream.good();
     }
@@ -372,8 +467,10 @@ public:
     {
         std::string header;
         if (!std::getline(stream, header) ||
-            header != "ECODRIVE_TRUCK_KNOWLEDGE 1")
+            (header != "ECODRIVE_TRUCK_KNOWLEDGE 1" &&
+             header != "ECODRIVE_TRUCK_KNOWLEDGE 2"))
             return false;
+        const bool has_gear_performance = header == "ECODRIVE_TRUCK_KNOWLEDGE 2";
 
         std::vector<TruckKnowledgeCard> loaded;
         std::string line;
@@ -419,6 +516,11 @@ public:
                      card.calibrated_wheel_radius != 0.0f))
                     return false;
                 card.warmup_complete = warmup_complete != 0;
+                // In schema v1 this counter represented adaptive shift outcomes.
+                // Schema v2 uses it for steady-gear samples, so do not treat old
+                // cruise-shift counts as evidence for the new warm-up requirement.
+                if (!has_gear_performance)
+                    card.accepted_observations = 0;
                 for (std::size_t i = 0; i < ratio_count; ++i)
                 {
                     float ratio = 0.0f;
@@ -459,6 +561,40 @@ public:
                     card.load_history[band].observations != 0)
                     return false;
                 card.load_history[band] = job;
+            }
+            else if (type == "GEAR" && has_gear_performance)
+            {
+                std::string trailing;
+                std::size_t card_index = 0;
+                std::size_t gear = 0;
+                std::size_t load = 0;
+                std::size_t grade = 0;
+                TruckGearPerformance performance;
+                if (!(row >> card_index >> gear >> load >> grade >>
+                      performance.samples >> performance.average_acceleration_mps2 >>
+                      performance.average_rpm >> performance.average_speed_mps >>
+                      performance.average_throttle >> performance.average_grade_percent) ||
+                    card_index >= loaded.size() || gear < 1 ||
+                    gear > static_cast<std::size_t>(loaded[card_index].descriptor.forward_gears) ||
+                    load >= 6 || grade >= 3 || performance.samples == 0 ||
+                    performance.samples > 1000000 ||
+                    !std::isfinite(performance.average_acceleration_mps2) ||
+                    std::fabs(performance.average_acceleration_mps2) > 30.0f ||
+                    !std::isfinite(performance.average_rpm) ||
+                    performance.average_rpm < 0.0f || performance.average_rpm > 20000.0f ||
+                    !std::isfinite(performance.average_speed_mps) ||
+                    performance.average_speed_mps < 0.0f || performance.average_speed_mps > 200.0f ||
+                    !std::isfinite(performance.average_throttle) ||
+                    performance.average_throttle < 0.0f || performance.average_throttle > 1.0f ||
+                    !std::isfinite(performance.average_grade_percent) ||
+                    performance.average_grade_percent < -100.0f ||
+                    performance.average_grade_percent > 100.0f ||
+                    (row >> trailing))
+                    return false;
+                auto& existing = loaded[card_index].gear_performance[gear - 1][load][grade];
+                if (existing.samples != 0)
+                    return false;
+                existing = performance;
             }
             else
                 return false;

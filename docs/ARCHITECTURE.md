@@ -14,7 +14,7 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
    - Shutdown entry points forward to the telemetry subsystem and emit SCS log messages.
 
 2. **Telemetry collection — `telemetry.cpp`**
-   - The plugin subscribes to RPM, speed, effective and physical throttle, brake, gear, clutch, cruise, fuel, world placement/pitch, truck/job configuration, and selected navigation/braking channels.
+   - The plugin subscribes to RPM, speed, effective and physical throttle, brake, gear, clutch, cruise, fuel, local linear acceleration, world placement/pitch, truck/job configuration, and selected navigation/braking channels. Local acceleration is optional and does not gate core shifting.
    - Frequently sampled scalar channels are stored in atomics. The richer powertrain context is protected by a mutex.
    - The frame-end callback is the main update loop. It computes speed change, detects engine state and driver intent, updates the controllers, confirms shifts, and produces periodic reports.
 
@@ -52,6 +52,8 @@ The separate physical-pedal throttle channel (`truck.input.throttle`) is optiona
    - `Shifter` evaluates RPM, throttle, speed trend, brake state, cargo and grade biases, cruise state, and gear limits.
    - `CoastingController` schedules cruise-triggered neutral sailing while the saved cruise set speed is above the rolling truck speed; it re-engages a speed-matched gear near the target and retains in-gear downshifts for non-cruise coasting.
    - `AdaptiveLearner` records cruise-economy shift outcomes, adjusts the RPM floor, and persists learned buckets by truck and transmission configuration.
+   - `TruckKnowledgeCatalog` also records steady powered-driving observations about once per second. It stores average forward acceleration, RPM, speed, effective throttle, and grade by gear, cargo band, and downhill/level/uphill band. The SCS local vector uses Z-backwards, so forward acceleration is `-Z`. These empirical profiles are persisted with schema v2 (schema v1 cards migrate on load) but do not yet influence gear selection.
+   - New truck warm-up requires five minutes of reliable in-gear driving and at least 30 steady-gear observations. Samples are ignored while braking, clutching, using the retarder/motor brake, shifting, sailing, or when acceleration telemetry is stale.
    - `TripTracker` maintains separate job and plugin-session totals for distance, drive/coast time, fuel, RPM, and shift counts.
 
 4. **Input delivery — `input_device.cpp`**

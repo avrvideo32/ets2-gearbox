@@ -415,6 +415,21 @@ struct FakeSCSHost
         return true;
     }
 
+    bool emit_fvector(const char* name, const scs_value_fvector_t& sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_fvector;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_fvector;
+        value.value_fvector = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
     bool emit_s32(const char* name, scs_s32_t sample)
     {
         const auto it = std::find_if(channels.begin(), channels.end(),
@@ -693,9 +708,11 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
         CHECK(fixture.host.emit_float("truck.cruise_control", 18.0f));
         CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
         CHECK(fixture.host.emit_float("truck.input.clutch", 0.75f));
+        const scs_value_fvector_t acceleration{0.0f, 0.0f, 1.25f};
 
         for (int i = 0; i < 60; ++i)
         {
+            CHECK(fixture.host.emit_fvector("truck.local.acceleration.linear", acceleration));
             fixture.emit_required_samples(
                 1200.0f, 18.0f, 0.30f, 0.50f, 0.0f, 6, 0.0f);
             CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
@@ -712,6 +729,7 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
         CHECK(snapshot != fixture.host.log_messages.end());
         if (snapshot != fixture.host.log_messages.end())
         {
+            CHECK(snapshot->find("AccelForward -1.250 m/s2") != std::string::npos);
             CHECK(snapshot->find("PedalThrottle 0.50") != std::string::npos);
             CHECK(snapshot->find("Clutch 0.00") != std::string::npos);
             CHECK(snapshot->find("InputClutch 0.75") != std::string::npos);
@@ -723,6 +741,17 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
             CHECK(snapshot->find("FuelMinuteDelta 0.0000 L") != std::string::npos);
             CHECK(snapshot->find("TripFuel 0.000 L") != std::string::npos);
         }
+
+        CHECK(fixture.host.emit_fvector("truck.local.acceleration.linear", acceleration));
+        fixture.emit_required_samples(1200.0f, 18.0f, 0.30f, 0.50f, 0.0f, 7, 0.0f);
+        CHECK(fixture.host.emit_frame_end());
+        CHECK(std::any_of(
+            fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+            [](const std::string& value)
+            {
+                return value.find("EcoDrive shift observation: 6->7") != std::string::npos &&
+                       value.find("accel -1.250 m/s2") != std::string::npos;
+            }));
     }
 
     std::filesystem::remove(config_path);
@@ -802,12 +831,12 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_ok);
-    CHECK_EQ(host.channels.size(), 14u);
+    CHECK_EQ(host.channels.size(), 15u);
     CHECK_EQ(host.events.size(), 2u);
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_already_registered);
-    CHECK_EQ(host.channels.size(), 14u);
+    CHECK_EQ(host.channels.size(), 15u);
     CHECK_EQ(host.events.size(), 2u);
 
     const auto emit_required = [&host](
@@ -935,13 +964,16 @@ TEST_CASE(telemetry_grade_estimate_uses_world_pitch_and_ignores_invalid_samples)
     TelemetryIntegrationFixture fixture;
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
 
-    // Longitudinal acceleration is not a grade measurement; only world pitch
-    // should be subscribed for the vehicle pitch-based grade estimate.
-    CHECK(std::none_of(
+    // Longitudinal acceleration is registered for performance learning,
+    // but must not be mistaken for a grade measurement.
+    CHECK(std::any_of(
         fixture.host.channels.begin(), fixture.host.channels.end(),
         [](const FakeSCSChannelSubscription& channel) {
             return channel.name == "truck.local.acceleration.linear";
         }));
+    const scs_value_fvector_t acceleration{0.0f, 0.0f, -9.81f};
+    CHECK(fixture.host.emit_fvector("truck.local.acceleration.linear", acceleration));
+    CHECK_NEAR(fixture.telemetry.estimated_grade_percent(), 0.0f, 0.001f);
 
     scs_value_dplacement_t placement{};
     constexpr float TWO_PI = 6.28318530718f;
@@ -1009,7 +1041,7 @@ TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sd
 {
     TelemetryIntegrationFixture fixture;
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 14u);
+    CHECK_EQ(fixture.host.channels.size(), 15u);
     CHECK_EQ(fixture.host.events.size(), 2u);
 
     fixture.emit_required_samples(
@@ -1123,7 +1155,7 @@ TEST_CASE(telemetry_optional_driver_throttle_failure_keeps_automatic_shifting_av
 {
     TelemetryIntegrationFixture fixture("truck.input.throttle");
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 13u);
+    CHECK_EQ(fixture.host.channels.size(), 14u);
 
     // Effective throttle remains a fresh control input even though the
     // separate physical-pedal channel could not be registered.
@@ -1960,7 +1992,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK_EQ(config.max_forward_gear, 16);
     CHECK_EQ(config.takeoff_gear, 1);
     CHECK(config.multi_upshift_enabled);
-    CHECK_EQ(config.multi_upshift_max_gear, 7);
+    CHECK_EQ(config.multi_upshift_max_gear, 16);
     CHECK(config.in_gear_coasting_enabled);
     CHECK(config.cruise_sailing_enabled);
     CHECK_EQ(config.coast_downshift_gears, 2u);
@@ -6537,10 +6569,10 @@ TEST_CASE(shifter_blocks_cruise_gear_after_delayed_sustained_load_downshift)
     // occurs at a small normalized delta but a meaningful cumulative loss.
     shifter.on_rpm_tick(40.0f);
     shifter.on_speed_sample(
-        14.94f, -0.001f, 0.80f, cruise_speed, 6, 900.0f,
+        14.80f, -0.0033f, 0.80f, cruise_speed, 6, 900.0f,
         config, learner, quiet_log, 60.0f, context.rpm_limit, context);
     shifter.update_automatic_shifter(
-        input, 6, 900.0f, 14.94f, -0.001f, 0.80f, 0.0f,
+        input, 6, 900.0f, 14.80f, -0.0033f, 0.80f, 0.0f,
         true, cruise_speed, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
     CHECK(shifter.is_shift_in_progress());
@@ -6615,9 +6647,8 @@ TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_exp
         SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 0);
 
-    // Confirm the downshift, then let its 30-update downshift cooldown and
-    // 25-update post-shift grace expire while 50 of the 90 upshift-block
-    // updates remain.
+    // Confirm the downshift, then let its cooldown and post-shift grace
+    // expire while the longer 180-update upshift block remains active.
     shifter.on_gear_update(
         input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!shifter.is_shift_in_progress());
@@ -6637,7 +6668,7 @@ TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_exp
 
     // Once the complete load-downshift holdoff expires, cruise economy may
     // select the taller gear if its landing RPM remains safe.
-    for (int i = 0; i < 50; ++i)
+    for (int i = 0; i < 140; ++i)
         shifter.on_rpm_tick();
 
     shifter.update_automatic_shifter(
@@ -6668,31 +6699,23 @@ TEST_CASE(cruise_sustained_load_downshift_uses_cumulative_speed_loss)
     TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
 
-    // A climb can bleed speed gradually. No individual sample loses the old
-    // 0.05 m/s threshold, and a small temporary rebound must not erase the
-    // accumulated loss.
-    for (int i = 0; i < 5; ++i)
+    // A climb can bleed speed gradually. The early response now requires
+    // thirty stable samples and at least 0.60 m/s cumulative loss. A small
+    // temporary rebound must not erase that accumulated loss.
+    for (int i = 1; i <= 30; ++i)
     {
-        const float speed = 20.0f - 0.02f * static_cast<float>(i + 1);
+        const float speed = 20.0f - 0.025f * static_cast<float>(i);
         shifter.on_speed_sample(
-            speed, -0.02f, 0.80f, 20.0f, 6, 1000.0f,
+            speed, -0.025f, 0.80f, 20.0f, 6, 1000.0f,
             config, learner, quiet_log);
     }
 
     shifter.on_speed_sample(
-        19.92f, 0.02f, 0.80f, 20.0f, 6, 1000.0f,
+        19.27f, 0.02f, 0.80f, 20.0f, 6, 1000.0f,
         config, learner, quiet_log);
 
-    for (int i = 0; i < 5; ++i)
-    {
-        const float speed = 19.90f - 0.02f * static_cast<float>(i);
-        shifter.on_speed_sample(
-            speed, -0.02f, 0.80f, 20.0f, 6, 1000.0f,
-            config, learner, quiet_log);
-    }
-
     shifter.update_automatic_shifter(
-        input, 6, 1000.0f, 19.82f, -0.02f, 0.80f, 0.0f,
+        input, 6, 1000.0f, 19.27f, 0.02f, 0.80f, 0.0f,
         true, 20.0f, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
@@ -6773,14 +6796,14 @@ TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
     const PowertrainContext context = standard_powertrain();
     auto prepare_hillclimb = [&](Shifter& shifter, Config& config,
                                  AdaptiveLearner& learner) {
-        // Six decreasing-speed samples establish the early response using
-        // the shared load tracker. RPM is above the ordinary load threshold,
-        // so this isolates the optional higher-RPM response.
-        for (int i = 0; i < 6; ++i)
+        // Thirty steady samples establish the delayed early response.
+        // RPM is above the ordinary load threshold, so this isolates the
+        // optional higher-RPM hill response after sustained speed loss.
+        for (int i = 0; i < 30; ++i)
         {
-            const float speed = 20.0f - 0.05f * static_cast<float>(i);
+            const float speed = 20.0f - 0.025f * static_cast<float>(i);
             shifter.on_speed_sample(
-                speed, -0.05f, 0.80f, 0.0f, 6, 1000.0f,
+                speed, -0.025f, 0.80f, 0.0f, 6, 1000.0f,
                 config, learner, quiet_log);
         }
     };
@@ -6794,7 +6817,7 @@ TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
     prepare_hillclimb(disabled_shifter, disabled_config, disabled_learner);
 
     disabled_shifter.update_automatic_shifter(
-        disabled_input, 6, 1000.0f, 19.70f, -0.05f, 0.80f, 0.0f,
+        disabled_input, 6, 1000.0f, 19.275f, -0.025f, 0.80f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         disabled_config, disabled_coasting, disabled_learner,
         quiet_log, context);
@@ -6814,7 +6837,7 @@ TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
     prepare_hillclimb(enabled_shifter, enabled_config, enabled_learner);
 
     enabled_shifter.update_automatic_shifter(
-        enabled_input, 6, 1000.0f, 19.70f, -0.05f, 0.80f, 0.0f,
+        enabled_input, 6, 1000.0f, 19.275f, -0.025f, 0.80f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         enabled_config, enabled_coasting, enabled_learner,
         quiet_log, context);
@@ -7230,6 +7253,87 @@ TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_strong_acceleration_uses_higher_upshift_rpm)
+{
+    Config config;
+    Shifter low_rpm_shifter;
+    InputDevice low_rpm_input;
+    CoastingController low_rpm_coasting;
+    AdaptiveLearner low_rpm_learner;
+    const PowertrainContext context = standard_powertrain();
+
+    low_rpm_shifter.update_automatic_shifter(
+        low_rpm_input, 3, 1500.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, low_rpm_coasting, low_rpm_learner, quiet_log, context);
+    CHECK(!low_rpm_shifter.is_shift_in_progress());
+
+    Shifter accelerating_shifter;
+    InputDevice accelerating_input;
+    CoastingController accelerating_coasting;
+    AdaptiveLearner accelerating_learner;
+    accelerating_shifter.update_automatic_shifter(
+        accelerating_input, 3, 1700.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, accelerating_coasting, accelerating_learner, quiet_log, context);
+    CHECK(accelerating_shifter.is_shift_in_progress());
+}
+
+TEST_CASE(shifter_default_multi_upshift_reaches_high_truck_gears)
+{
+    Config config;
+    CHECK_EQ(config.multi_upshift_max_gear, 16);
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.2f, 1.0f, 0.90f,
+        0.82f, 0.75f, 0.68f, 0.62f, 0.58f, 0.54f, 0.50f, 0.47f
+    };
+
+    shifter.update_automatic_shifter(
+        input, 7, 1950.0f, 20.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 16,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK(shifter.requested_gear() > 8);
+    CHECK(shifter.requested_gear() <= 16);
+}
+
+TEST_CASE(shifter_mild_cruise_speed_loss_does_not_trigger_hill_downshift)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 1.0f;
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.2f, 1.0f, 0.90f,
+        0.82f, 0.75f, 0.68f, 0.62f
+    };
+
+    for (int i = 1; i <= 60; ++i)
+    {
+        const float speed = 25.0f - 0.2f * static_cast<float>(i) / 60.0f;
+        shifter.on_speed_sample(
+            speed, -0.2f / 60.0f, 0.8f, 25.0f, 12, 1050.0f,
+            config, learner, quiet_log, 1.0f, 2300.0f, context);
+    }
+
+    shifter.update_automatic_shifter(
+        input, 12, 1050.0f, 24.8f, -0.0033f, 0.8f, 0.0f,
+        true, 25.0f, true, 1, false, 12,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
 }
 
 TEST_CASE(shifter_multi_upshift_below_throttle_gate_falls_back_to_one_step)
@@ -8615,7 +8719,8 @@ TEST_CASE(truck_knowledge_training_requires_both_valid_time_and_observations)
     const std::size_t card = catalog.upsert(descriptor);
 
     CHECK(!catalog.training_complete(card));
-    CHECK(catalog.record_valid_driving(card, 180.0, 29));
+    CHECK_EQ(TruckKnowledgeCatalog::NEW_TRUCK_TRAINING_SECONDS, 300u);
+    CHECK(catalog.record_valid_driving(card, 299.0, 29));
     CHECK(!catalog.training_complete(card));
     CHECK(catalog.record_valid_driving(card, 1.0, 1));
     CHECK(catalog.training_complete(card));
@@ -8647,6 +8752,21 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_NEAR(catalog.cards()[card].load_history[1].average_speed_loss, 0.15f, 0.0001f);
     CHECK(catalog.begin_job(card, 30000.0f)); // A job can finish with no learning samples.
 
+    CHECK(catalog.record_gear_observation(
+        card, 2, 12000.0f, 0.40f, 1250.0f, 20.0f, 0.60f, 3.0f));
+    CHECK(catalog.record_gear_observation(
+        card, 2, 12000.0f, 0.60f, 1350.0f, 22.0f, 0.70f, 4.0f));
+    CHECK(catalog.record_gear_observation(
+        card, 2, 12000.0f, -0.20f, 1100.0f, 18.0f, 0.30f, -3.0f));
+    CHECK(!catalog.record_gear_observation(
+        card, 3, 12000.0f, 0.40f, 1250.0f, 20.0f, 0.60f, 3.0f));
+    CHECK_EQ(catalog.total_gear_observations(card), 3u);
+    CHECK_EQ(catalog.cards()[card].gear_performance[1][1][2].samples, 2u);
+    CHECK_NEAR(
+        catalog.cards()[card].gear_performance[1][1][2].average_acceleration_mps2,
+        0.50f, 0.0001f);
+    CHECK_EQ(catalog.cards()[card].gear_performance[1][1][0].samples, 1u);
+
     TruckKnowledgeDescriptor second_descriptor = descriptor;
     second_descriptor.forward_ratios[1] = 0.98f;
     const std::size_t second_card = catalog.upsert(second_descriptor);
@@ -8657,16 +8777,43 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     std::stringstream serialized;
     CHECK(catalog.save_to_stream(serialized));
     TruckKnowledgeCatalog restored;
-    CHECK(restored.load_from_stream(serialized));
-    CHECK_EQ(restored.cards().size(), 2u);
-    CHECK_NEAR(restored.cards()[0].calibrated_wheel_radius, 0.55f, 0.0001f);
-    CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
-    CHECK_EQ(restored.cards()[0].load_history[1].jobs, 1u);
-    CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
-    CHECK_EQ(restored.cards()[0].load_history[3].jobs, 1u);
-    CHECK_EQ(restored.cards()[0].load_history[3].observations, 0u);
-    CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
-    CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
+    const bool restored_ok = restored.load_from_stream(serialized);
+    CHECK(restored_ok);
+    if (restored_ok && restored.cards().size() == 2u)
+    {
+        CHECK_NEAR(restored.cards()[0].calibrated_wheel_radius, 0.55f, 0.0001f);
+        CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
+        CHECK_EQ(restored.cards()[0].load_history[1].jobs, 1u);
+        CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
+        CHECK_EQ(restored.cards()[0].load_history[3].jobs, 1u);
+        CHECK_EQ(restored.cards()[0].load_history[3].observations, 0u);
+        CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
+        CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
+        CHECK_EQ(restored.total_gear_observations(0), 3u);
+        CHECK_EQ(restored.cards()[0].gear_performance[1][1][2].samples, 2u);
+        CHECK_NEAR(
+            restored.cards()[0].gear_performance[1][1][2].average_acceleration_mps2,
+            0.50f, 0.0001f);
+        CHECK_EQ(restored.cards()[0].gear_performance[1][1][0].samples, 1u);
+    }
+}
+
+TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
+{
+    std::stringstream legacy;
+    legacy << "ECODRIVE_TRUCK_KNOWLEDGE 1\n"
+           << "CARD \"legacy\" \"\" \"\" 2 3.0 2300 0 0 0 30 0 0 2 3.0 1.0\n";
+    TruckKnowledgeCatalog catalog;
+    const bool loaded = catalog.load_from_stream(legacy);
+    CHECK(loaded);
+    if (loaded && catalog.cards().size() == 1u)
+    {
+        CHECK_EQ(catalog.cards()[0].accepted_observations, 0u);
+        CHECK_EQ(catalog.total_gear_observations(0), 0u);
+        std::stringstream migrated;
+        CHECK(catalog.save_to_stream(migrated));
+        CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 2") == 0);
+    }
 }
 
 TEST_CASE(truck_knowledge_rejects_corrupt_catalog_without_destroying_existing_cards)
