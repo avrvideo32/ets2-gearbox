@@ -94,7 +94,7 @@ void Config::set_defaults()
     max_forward_gear = 16;
     takeoff_gear = 1;
     multi_upshift_enabled = true;
-    multi_upshift_max_gear = 7;
+    multi_upshift_max_gear = 16;
     in_gear_coasting_enabled = true;
     cruise_sailing_enabled = true;
     coast_downshift_gears = 2;
@@ -137,7 +137,7 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "max_forward_gear=16\n"
          << "takeoff_gear=1\n"
          << "multi_upshift_enabled=true\n"
-         << "multi_upshift_max_gear=7\n\n"
+         << "multi_upshift_max_gear=16\n\n"
          << "in_gear_coasting_enabled=true\n"
          << "cruise_sailing_enabled=true\n"
          << "coast_downshift_gears=2\n"
