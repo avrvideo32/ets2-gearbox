@@ -370,3 +370,14 @@ Before these decisions are marked implemented, add tests for: legacy-profile mig
 This section is a design record only. Runtime implementation, unit/integration tests, and the relevant ETS2 in-game checks remain open unless separately identified as already implemented in another merged PR.
 
 **CI evidence:** GitHub Actions run [#520](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49528364504) passed Debug build/CTest and Release build/CTest; the Release DLL artifact uploaded successfully.
+
+
+## Per-gear powertrain observation pipeline — December 2026
+
+- [x] Register optional SCS `truck.local.acceleration.linear` telemetry. SCS local coordinates define Z as backwards, so EcoDrive records `-Z` as forward acceleration. Missing/stale acceleration disables only this learning path; it does not pause shifting.
+- [x] Record actual observed gear changes with from/to gear, RPM, speed, acceleration availability/value, effective throttle, cargo, grade, and the SCS ratio pair. These records are diagnostic and do not alter control decisions.
+- [x] Sample steady powered driving at approximately 1 Hz and persist per-gear averages for acceleration, RPM, speed, throttle, and grade. Keep cargo bands and downhill/level/uphill bands separate.
+- [x] Upgrade the truck-knowledge catalogue to schema v2 while retaining schema v1 migration. Warm-up now requires five minutes of valid in-gear driving and at least 30 steady-gear samples.
+- [ ] Validate acceleration sign/range and the resulting per-gear profile in ETS2 with a real truck. Confirm samples remain sensible across flat road, hills, cargo loads, and shifts. Do not use these learned values to change shift decisions until this validation is complete.
+- [ ] CI build and CTest for this branch; then in-game test and review the first five-minute profile/log.
+
