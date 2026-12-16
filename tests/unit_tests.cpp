@@ -6667,31 +6667,23 @@ TEST_CASE(cruise_sustained_load_downshift_uses_cumulative_speed_loss)
     TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
 
-    // A climb can bleed speed gradually. No individual sample loses the old
-    // 0.05 m/s threshold, and a small temporary rebound must not erase the
-    // accumulated loss.
-    for (int i = 0; i < 5; ++i)
+    // A climb can bleed speed gradually. The early response now requires
+    // thirty stable samples and at least 0.60 m/s cumulative loss. A small
+    // temporary rebound must not erase that accumulated loss.
+    for (int i = 1; i <= 30; ++i)
     {
-        const float speed = 20.0f - 0.02f * static_cast<float>(i + 1);
+        const float speed = 20.0f - 0.025f * static_cast<float>(i);
         shifter.on_speed_sample(
-            speed, -0.02f, 0.80f, 20.0f, 6, 1000.0f,
+            speed, -0.025f, 0.80f, 20.0f, 6, 1000.0f,
             config, learner, quiet_log);
     }
 
     shifter.on_speed_sample(
-        19.92f, 0.02f, 0.80f, 20.0f, 6, 1000.0f,
+        19.27f, 0.02f, 0.80f, 20.0f, 6, 1000.0f,
         config, learner, quiet_log);
 
-    for (int i = 0; i < 5; ++i)
-    {
-        const float speed = 19.90f - 0.02f * static_cast<float>(i);
-        shifter.on_speed_sample(
-            speed, -0.02f, 0.80f, 20.0f, 6, 1000.0f,
-            config, learner, quiet_log);
-    }
-
     shifter.update_automatic_shifter(
-        input, 6, 1000.0f, 19.82f, -0.02f, 0.80f, 0.0f,
+        input, 6, 1000.0f, 19.27f, 0.02f, 0.80f, 0.0f,
         true, 20.0f, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
