@@ -1304,23 +1304,21 @@ void Telemetry::on_frame_end()
     if (current_gear > 0 && previous_gear_ > 0 && current_gear != previous_gear_)
     {
         char observation[480];
+        char acceleration_sample[48];
+        if (acceleration_fresh)
+            std::snprintf(
+                acceleration_sample, sizeof(acceleration_sample),
+                "%.3f m/s2", longitudinal_acceleration);
+        else
+            std::snprintf(acceleration_sample, sizeof(acceleration_sample), "N/A");
         const float from_ratio = context.get_ratio(previous_gear_);
         const float to_ratio = context.get_ratio(current_gear);
         std::snprintf(
             observation, sizeof(observation),
             "EcoDrive shift observation: %d->%d | RPM %.0f | speed %.2f m/s | accel %s | throttle %.2f | cargo %.0f kg | grade %.2f%% | ratios %.4f->%.4f",
             previous_gear_, current_gear, rpm, speed_abs,
-            acceleration_fresh ? "available" : "N/A",
-            driver_throttle, context.cargo_mass_kg, context.grade_percent,
-            from_ratio, to_ratio);
-        if (acceleration_fresh)
-        {
-            char acceleration_text[48];
-            std::snprintf(acceleration_text, sizeof(acceleration_text), " (%.3f m/s2)", longitudinal_acceleration);
-            const std::size_t used = std::strlen(observation);
-            if (used < sizeof(observation) - 1)
-                std::strncat(observation, acceleration_text, sizeof(observation) - used - 1);
-        }
+            acceleration_sample, driver_throttle, context.cargo_mass_kg,
+            context.grade_percent, from_ratio, to_ratio);
         log(observation);
     }
 
