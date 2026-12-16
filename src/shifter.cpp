@@ -47,7 +47,8 @@ constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
 constexpr float LOAD_DOWNSHIFT_THROTTLE_THRESHOLD = 0.35f;
 constexpr float LOAD_DOWNSHIFT_STABLE_UPDATES_REQUIRED = 12.0f;
 constexpr float LOAD_DOWNSHIFT_SPEED_CHANGE_TOLERANCE = 0.02f;
-constexpr float CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.50f;
+constexpr float CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.15f;
+constexpr float MILD_GRADE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS = 0.25f;
 constexpr float LOAD_DOWNSHIFT_CLEAR_SPEED_GAIN_MPS = 0.06f;
 constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_SPEED_LOSS_MPS = 0.60f;
 constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED = 30.0f;
@@ -845,6 +846,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // Cruise torque alone is not enough: for the ordinary load threshold the
     // truck must have lost speed cumulatively. The early response above is
     // reserved for a sustained, meaningful loss under heavier demand.
+    const float required_cruise_load_speed_loss =
+        context.grade_percent >= 0.5f &&
+        context.grade_percent < UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD
+            ? MILD_GRADE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS
+            : CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS;
     const bool load_downshift =
         g > 2 &&
         t >= LOAD_DOWNSHIFT_THROTTLE_THRESHOLD &&
@@ -853,7 +859,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         (early_load_response ||
          (speed_delta <= 0.0f &&
           (!cruise || accumulated_load_speed_loss >=
-              CRUISE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS)));
+              required_cruise_load_speed_loss)));
 
     const bool engine_brake_active =
         context.retarder_level > 0 || context.motor_brake_active;
