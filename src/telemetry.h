@@ -200,6 +200,7 @@ private:
     float last_catalog_wheel_radius_ = 0.0f;
     std::int64_t last_world_placement_update_ns_ = 0;
     std::chrono::steady_clock::time_point last_catalog_save_time_{};
+    std::chrono::steady_clock::time_point last_gear_observation_time_{};
 
     std::atomic<float> rpm_{0.0f};
     std::atomic<float> speed_{0.0f};
