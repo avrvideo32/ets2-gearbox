@@ -260,6 +260,7 @@ void Telemetry::reset_runtime_state()
     last_gear_observation_time_ = {};
     longitudinal_acceleration_.store(0.0f, std::memory_order_relaxed);
     last_acceleration_update_ns_.store(0, std::memory_order_relaxed);
+    acceleration_channel_available_.store(false, std::memory_order_relaxed);
 }
 
 scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& params)
