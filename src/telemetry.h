@@ -109,6 +109,7 @@ private:
         int current_gear = 0;
         float rpm = 0.0f;
         float speed = 0.0f;
+        float clutch = 0.0f;
         float driver_throttle = 0.0f;
         float sim_throttle = 0.0f;
         bool driver_throttle_available = false;
