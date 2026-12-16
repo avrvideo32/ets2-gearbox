@@ -8758,6 +8758,21 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_NEAR(catalog.cards()[card].load_history[1].average_speed_loss, 0.15f, 0.0001f);
     CHECK(catalog.begin_job(card, 30000.0f)); // A job can finish with no learning samples.
 
+    CHECK(catalog.record_gear_observation(
+        card, 2, 12000.0f, 0.40f, 1250.0f, 20.0f, 0.60f, 3.0f));
+    CHECK(catalog.record_gear_observation(
+        card, 2, 12000.0f, 0.60f, 1350.0f, 22.0f, 0.70f, 4.0f));
+    CHECK(catalog.record_gear_observation(
+        card, 2, 12000.0f, -0.20f, 1100.0f, 18.0f, 0.30f, -3.0f));
+    CHECK(!catalog.record_gear_observation(
+        card, 3, 12000.0f, 0.40f, 1250.0f, 20.0f, 0.60f, 3.0f));
+    CHECK_EQ(catalog.total_gear_observations(card), 3u);
+    CHECK_EQ(catalog.cards()[card].gear_performance[1][1][2].samples, 2u);
+    CHECK_NEAR(
+        catalog.cards()[card].gear_performance[1][1][2].average_acceleration_mps2,
+        0.50f, 0.0001f);
+    CHECK_EQ(catalog.cards()[card].gear_performance[1][1][0].samples, 1u);
+
     TruckKnowledgeDescriptor second_descriptor = descriptor;
     second_descriptor.forward_ratios[1] = 0.98f;
     const std::size_t second_card = catalog.upsert(second_descriptor);
@@ -8778,6 +8793,26 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_EQ(restored.cards()[0].load_history[3].observations, 0u);
     CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
     CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
+    CHECK_EQ(restored.total_gear_observations(0), 3u);
+    CHECK_EQ(restored.cards()[0].gear_performance[1][1][2].samples, 2u);
+    CHECK_NEAR(
+        restored.cards()[0].gear_performance[1][1][2].average_acceleration_mps2,
+        0.50f, 0.0001f);
+    CHECK_EQ(restored.cards()[0].gear_performance[1][1][0].samples, 1u);
+}
+
+TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
+{
+    std::stringstream legacy;
+    legacy << "ECODRIVE_TRUCK_KNOWLEDGE 1\n"
+           << "CARD \"legacy\" \"\" \"\" 2 3.0 2300 0 0 0 0 0 2 3.0 1.0\n";
+    TruckKnowledgeCatalog catalog;
+    CHECK(catalog.load_from_stream(legacy));
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.total_gear_observations(0), 0u);
+    std::stringstream migrated;
+    CHECK(catalog.save_to_stream(migrated));
+    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 2") == 0);
 }
 
 TEST_CASE(truck_knowledge_rejects_corrupt_catalog_without_destroying_existing_cards)
