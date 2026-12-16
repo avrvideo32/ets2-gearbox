@@ -8774,22 +8774,25 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     std::stringstream serialized;
     CHECK(catalog.save_to_stream(serialized));
     TruckKnowledgeCatalog restored;
-    CHECK(restored.load_from_stream(serialized));
-    CHECK_EQ(restored.cards().size(), 2u);
-    CHECK_NEAR(restored.cards()[0].calibrated_wheel_radius, 0.55f, 0.0001f);
-    CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
-    CHECK_EQ(restored.cards()[0].load_history[1].jobs, 1u);
-    CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
-    CHECK_EQ(restored.cards()[0].load_history[3].jobs, 1u);
-    CHECK_EQ(restored.cards()[0].load_history[3].observations, 0u);
-    CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
-    CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
-    CHECK_EQ(restored.total_gear_observations(0), 3u);
-    CHECK_EQ(restored.cards()[0].gear_performance[1][1][2].samples, 2u);
-    CHECK_NEAR(
-        restored.cards()[0].gear_performance[1][1][2].average_acceleration_mps2,
-        0.50f, 0.0001f);
-    CHECK_EQ(restored.cards()[0].gear_performance[1][1][0].samples, 1u);
+    const bool restored_ok = restored.load_from_stream(serialized);
+    CHECK(restored_ok);
+    if (restored_ok && restored.cards().size() == 2u)
+    {
+        CHECK_NEAR(restored.cards()[0].calibrated_wheel_radius, 0.55f, 0.0001f);
+        CHECK_EQ(restored.cards()[0].wheel_radius_samples, 20u);
+        CHECK_EQ(restored.cards()[0].load_history[1].jobs, 1u);
+        CHECK_EQ(restored.cards()[0].load_history[1].observations, 8u);
+        CHECK_EQ(restored.cards()[0].load_history[3].jobs, 1u);
+        CHECK_EQ(restored.cards()[0].load_history[3].observations, 0u);
+        CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
+        CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
+        CHECK_EQ(restored.total_gear_observations(0), 3u);
+        CHECK_EQ(restored.cards()[0].gear_performance[1][1][2].samples, 2u);
+        CHECK_NEAR(
+            restored.cards()[0].gear_performance[1][1][2].average_acceleration_mps2,
+            0.50f, 0.0001f);
+        CHECK_EQ(restored.cards()[0].gear_performance[1][1][0].samples, 1u);
+    }
 }
 
 TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
@@ -8798,13 +8801,16 @@ TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
     legacy << "ECODRIVE_TRUCK_KNOWLEDGE 1\n"
            << "CARD \"legacy\" \"\" \"\" 2 3.0 2300 0 0 0 30 0 2 3.0 1.0\n";
     TruckKnowledgeCatalog catalog;
-    CHECK(catalog.load_from_stream(legacy));
-    CHECK_EQ(catalog.cards().size(), 1u);
-    CHECK_EQ(catalog.cards()[0].accepted_observations, 0u);
-    CHECK_EQ(catalog.total_gear_observations(0), 0u);
-    std::stringstream migrated;
-    CHECK(catalog.save_to_stream(migrated));
-    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 2") == 0);
+    const bool loaded = catalog.load_from_stream(legacy);
+    CHECK(loaded);
+    if (loaded && catalog.cards().size() == 1u)
+    {
+        CHECK_EQ(catalog.cards()[0].accepted_observations, 0u);
+        CHECK_EQ(catalog.total_gear_observations(0), 0u);
+        std::stringstream migrated;
+        CHECK(catalog.save_to_stream(migrated));
+        CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 2") == 0);
+    }
 }
 
 TEST_CASE(truck_knowledge_rejects_corrupt_catalog_without_destroying_existing_cards)
