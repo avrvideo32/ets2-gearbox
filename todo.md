@@ -379,5 +379,6 @@ This section is a design record only. Runtime implementation, unit/integration t
 - [x] Sample steady powered driving at approximately 1 Hz and persist per-gear averages for acceleration, RPM, speed, throttle, and grade. Keep cargo bands and downhill/level/uphill bands separate.
 - [x] Upgrade the truck-knowledge catalogue to schema v2 while retaining schema v1 migration. Warm-up now requires five minutes of valid in-gear driving and at least 30 steady-gear samples.
 - [ ] Validate acceleration sign/range and the resulting per-gear profile in ETS2 with a real truck. Confirm samples remain sensible across flat road, hills, cargo loads, and shifts. Do not use these learned values to change shift decisions until this validation is complete.
-- [ ] CI build and CTest for this branch; then in-game test and review the first five-minute profile/log.
+- [x] CI Debug/Release builds and CTest pass (workflow run #579).
+- [ ] In-game test and review the first five-minute profile/log across flat roads, hills, cargo loads, and real gear changes.
 
