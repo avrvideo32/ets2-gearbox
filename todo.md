@@ -8,6 +8,13 @@ Validation baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbo
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
 
+## Architecture simplification
+
+- [x] **P2 — Give per-frame shift arbitration one explicit owner.** Extracted the mode-priority and dispatch section from `Telemetry::on_frame_end()` into `Telemetry::update_shift_control(const ShiftFrame&)`. The telemetry loop now validates/samples state and passes one snapshot to the arbitration boundary. Coasting, neutral recovery, cruise sailing and ordinary shifting retain their existing priority and specialist implementations; input acknowledgement and Automatic-mode handoff are unchanged. This is intentionally a small separation, not a new controller framework.
+  - **Implemented in PR #35:** `src/telemetry.h`, `src/telemetry.cpp`, and `docs/ARCHITECTURE.md`.
+  - **Automated validation:** GitHub Actions run [#562](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49774223878) passed Windows Debug and Release builds, CTest in both configurations, and Release DLL artifact upload.
+  - **Runtime validation:** no behavior change is intended; standstill takeoff, loaded cruise, coasting and recovery still require in-game checks after installing the build.
+
 
 
 ## Latest block review: `ecodrive6.log`
