@@ -557,7 +557,7 @@ public:
                     return false;
                 card.load_history[band] = job;
             }
-                        else if (type == "GEAR" && has_gear_performance)
+            else if (type == "GEAR" && has_gear_performance)
             {
                 std::string trailing;
                 std::size_t card_index = 0;
