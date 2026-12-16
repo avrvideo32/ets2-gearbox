@@ -82,7 +82,7 @@ class TruckKnowledgeCatalog
 {
 public:
     static constexpr unsigned SCHEMA_VERSION = 1;
-    static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 180;
+    static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 300;
     static constexpr std::uint64_t NEW_TRUCK_MIN_OBSERVATIONS = 30;
 
     const std::vector<TruckKnowledgeCard>& cards() const { return cards_; }
