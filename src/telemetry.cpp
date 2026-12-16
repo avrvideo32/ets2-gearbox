@@ -257,6 +257,7 @@ void Telemetry::reset_runtime_state()
     throttle_inactive_updates_ = 0.0f;
     telemetry_log_counter_ = 0;
     file_log_flush_counter_ = 0;
+    last_gear_observation_time_ = {};
     longitudinal_acceleration_.store(0.0f, std::memory_order_relaxed);
     last_acceleration_update_ns_.store(0, std::memory_order_relaxed);
 }
@@ -1509,6 +1510,32 @@ void Telemetry::on_frame_end()
         }
     }
 
+    // Build a per-gear empirical profile from steady, powered driving. Each
+    // sample is kept separate by cargo band and uphill/level/downhill context.
+    // These measurements are diagnostic/learning data only; they do not yet
+    // alter shift decisions.
+    const bool valid_gear_observation =
+        active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
+        acceleration_fresh && current_gear > 0 && gear_stable_for_learning &&
+        speed_abs >= 5.0f && driver_throttle >= 0.10f &&
+        clutch <= 0.05f && brake <= 0.02f &&
+        !context.motor_brake_active && context.retarder_level == 0 &&
+        !shifter_.is_shift_in_progress() && !coasting_.is_cruise_sailing();
+    if (valid_gear_observation)
+    {
+        if (last_gear_observation_time_.time_since_epoch().count() == 0 ||
+            now - last_gear_observation_time_ >= std::chrono::seconds(1))
+        {
+            if (truck_knowledge_catalog_.record_gear_observation(
+                    active_truck_card_index_, current_gear,
+                    context.cargo_mass_kg, longitudinal_acceleration,
+                    rpm, speed_abs, driver_throttle, context.grade_percent))
+                last_gear_observation_time_ = now;
+        }
+    }
+    else
+        last_gear_observation_time_ = {};
+
     if (active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
         (last_catalog_save_time_.time_since_epoch().count() == 0 ||
          now - last_catalog_save_time_ >= std::chrono::minutes(1)))
@@ -1550,6 +1577,22 @@ void Telemetry::on_frame_end()
             std::snprintf(acceleration_text, sizeof(acceleration_text), "%.3f m/s2", longitudinal_acceleration);
         else
             std::snprintf(acceleration_text, sizeof(acceleration_text), "N/A");
+        char gear_learning_text[112];
+        if (active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
+            current_gear > 0 && current_gear <= 32)
+        {
+            const std::size_t load_band = TruckKnowledgeCatalog::load_band(context.cargo_mass_kg);
+            const std::size_t grade_band = context.grade_percent < -1.0f ? 0u
+                : (context.grade_percent > 1.0f ? 2u : 1u);
+            const auto& learned = truck_knowledge_catalog_.cards()[active_truck_card_index_]
+                .gear_performance[static_cast<std::size_t>(current_gear - 1)][load_band][grade_band];
+            std::snprintf(gear_learning_text, sizeof(gear_learning_text),
+                "%llu samples/%.3f m/s2 avg",
+                static_cast<unsigned long long>(learned.samples),
+                learned.average_acceleration_mps2);
+        }
+        else
+            std::snprintf(gear_learning_text, sizeof(gear_learning_text), "N/A");
         unsigned long long fuel_samples = 0;
         if (driver_throttle_available)
             std::snprintf(
@@ -1606,8 +1649,8 @@ void Telemetry::on_frame_end()
         }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | AccelForward %s | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
-            mode, rpm, speed_abs, speed_delta_, acceleration_text, sim_throttle,
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | AccelForward %s | GearLearning %s | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
+            mode, rpm, speed_abs, speed_delta_, acceleration_text, gear_learning_text, sim_throttle,
             driver_throttle_text, brake, clutch, input_clutch_text, current_gear,
             cruise_target_text, context.grade_percent, motor_brake_text,
             retarder_text, fuel_amount_text, fuel_delta_text,
