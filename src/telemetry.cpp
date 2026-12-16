@@ -1299,29 +1299,6 @@ void Telemetry::on_frame_end()
 
     auto logger = [this](const char* msg) { this->log(msg); };
 
-    // Observe real gear changes, including driver-selected shifts. These samples
-    // are diagnostic only until their behavior is validated in-game.
-    if (current_gear > 0 && previous_gear_ > 0 && current_gear != previous_gear_)
-    {
-        char observation[480];
-        char acceleration_sample[48];
-        if (acceleration_fresh)
-            std::snprintf(
-                acceleration_sample, sizeof(acceleration_sample),
-                "%.3f m/s2", longitudinal_acceleration);
-        else
-            std::snprintf(acceleration_sample, sizeof(acceleration_sample), "N/A");
-        const float from_ratio = context.get_ratio(previous_gear_);
-        const float to_ratio = context.get_ratio(current_gear);
-        std::snprintf(
-            observation, sizeof(observation),
-            "EcoDrive shift observation: %d->%d | RPM %.0f | speed %.2f m/s | accel %s | throttle %.2f | cargo %.0f kg | grade %.2f%% | ratios %.4f->%.4f",
-            previous_gear_, current_gear, rpm, speed_abs,
-            acceleration_sample, driver_throttle, context.cargo_mass_kg,
-            context.grade_percent, from_ratio, to_ratio);
-        log(observation);
-    }
-
     if (driver_throttle >= THROTTLE_ACTIVE_THRESHOLD)
     {
         throttle_active_updates_ += elapsed_updates;
@@ -1366,6 +1343,29 @@ void Telemetry::on_frame_end()
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         context = powertrain_context_;
+    }
+
+    // Observe real gear changes, including driver-selected shifts. These samples
+    // are diagnostic only until their behavior is validated in-game.
+    if (current_gear > 0 && previous_gear_ > 0 && current_gear != previous_gear_)
+    {
+        char observation[480];
+        char acceleration_sample[48];
+        if (acceleration_fresh)
+            std::snprintf(
+                acceleration_sample, sizeof(acceleration_sample),
+                "%.3f m/s2", longitudinal_acceleration);
+        else
+            std::snprintf(acceleration_sample, sizeof(acceleration_sample), "N/A");
+        const float from_ratio = context.get_ratio(previous_gear_);
+        const float to_ratio = context.get_ratio(current_gear);
+        std::snprintf(
+            observation, sizeof(observation),
+            "EcoDrive shift observation: %d->%d | RPM %.0f | speed %.2f m/s | accel %s | throttle %.2f | cargo %.0f kg | grade %.2f%% | ratios %.4f->%.4f",
+            previous_gear_, current_gear, rpm, speed_abs,
+            acceleration_sample, driver_throttle, context.cargo_mass_kg,
+            context.grade_percent, from_ratio, to_ratio);
+        log(observation);
     }
 
     shifter_.on_rpm_tick(elapsed_updates);
