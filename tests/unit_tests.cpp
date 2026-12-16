@@ -836,7 +836,7 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_already_registered);
-    CHECK_EQ(host.channels.size(), 14u);
+    CHECK_EQ(host.channels.size(), 15u);
     CHECK_EQ(host.events.size(), 2u);
 
     const auto emit_required = [&host](
