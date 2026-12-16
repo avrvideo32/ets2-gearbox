@@ -101,6 +101,28 @@ private:
     void handle_configuration(const scs_telemetry_configuration_t* config);
 
     void on_frame_end();
+
+    // One frame of validated inputs for the single shift-priority arbiter.
+    // Telemetry owns sampling; this boundary owns choosing which controller may act.
+    struct ShiftFrame
+    {
+        int current_gear = 0;
+        float rpm = 0.0f;
+        float speed = 0.0f;
+        float clutch = 0.0f;
+        float driver_throttle = 0.0f;
+        float sim_throttle = 0.0f;
+        bool driver_throttle_available = false;
+        float cruise = 0.0f;
+        int min_gear = 1;
+        int max_gear = 1;
+        float elapsed_updates = 0.0f;
+        float player_clutch_input = -1.0f;
+        PowertrainContext context{};
+    };
+
+    void update_shift_control(const ShiftFrame& frame);
+
     void reset_runtime_state();
 
     bool cruise_active() const;
