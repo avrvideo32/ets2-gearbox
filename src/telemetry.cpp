@@ -1088,7 +1088,7 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
     else
     {
         shifter_.update_automatic_shifter(
-            input_device_, current_gear, rpm, speed_abs, speed_delta_,
+            input_device_, current_gear, rpm, speed_abs, speed_delta,
             sim_throttle, clutch, cruise_active(), cruise, throttle_active,
             min_gear, minimum_gear_locked,
             max_gear, config_, coasting_, adaptive_learner_, logger,
