@@ -3938,10 +3938,7 @@ TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise
         current_speed >= saved_cruise_target +
             CoastingController::CRUISE_SAILING_MAX_OVERSPEED_MPS;
     const bool resume_cruise =
-        !cruise_cancel_exit &&
-        (overspeed_exit ||
-         current_speed <= saved_cruise_target +
-            CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS);
+        !cruise_cancel_exit && overspeed_exit;
     const bool force_restore = cruise_cancel_exit || overspeed_exit;
     CHECK(cruise_cancel_exit);
     CHECK(!resume_cruise);

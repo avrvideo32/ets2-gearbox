@@ -88,7 +88,6 @@ public:
         bool brake_active, const PowertrainContext& context) const;
     void observe_cruise_state(bool cruise_active);
     void on_neutralize_failed(InputDevice& input);
-    static constexpr float CRUISE_SAILING_RESTORE_MARGIN_MPS = 1.0f;
     static constexpr float CRUISE_SAILING_MAX_OVERSPEED_MPS = 2.5f;
     // Start near the cruise set speed while filtering only small telemetry noise.
     static constexpr float CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS = 0.25f;
