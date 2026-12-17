@@ -7315,8 +7315,8 @@ TEST_CASE(shifter_allows_safe_cruise_acceleration_upshift_before_reaching_target
     const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
     const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
     CHECK(speed < cruise_target - 0.5f);
-    CHECK(current_gear_rpm >= config.upshift_rpm + 400.0f);
-    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 150.0f);
+    CHECK(current_gear_rpm >= config.upshift_rpm + 150.0f);
+    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 75.0f);
 
     shifter.update_automatic_shifter(
         input, 4, current_gear_rpm, speed, speed_delta, throttle, 0.0f,
@@ -7350,8 +7350,8 @@ TEST_CASE(shifter_keeps_current_cruise_gear_when_speed_is_falling_under_load)
     constexpr float cruise_target = 18.0f;
     const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
     const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
-    CHECK(current_gear_rpm >= config.upshift_rpm + 400.0f);
-    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 150.0f);
+    CHECK(current_gear_rpm >= config.upshift_rpm + 150.0f);
+    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 75.0f);
 
     // High engine speed is not enough on its own: a loaded truck that is
     // losing road speed must keep the ratio that is still pulling it.
@@ -7379,13 +7379,13 @@ TEST_CASE(shifter_requires_extra_landing_rpm_margin_for_early_cruise_upshift)
     AdaptiveLearner learner;
     const PowertrainContext context = standard_powertrain();
 
-    constexpr float speed = 20.0f;
+    constexpr float speed = 18.8f;
     constexpr float cruise_target = 22.0f;
     const float current_gear_rpm = context.calculate_engine_rpm(5, speed);
     const float next_gear_rpm = context.calculate_engine_rpm(6, speed);
-    CHECK(current_gear_rpm >= config.upshift_rpm + 400.0f);
+    CHECK(current_gear_rpm >= config.upshift_rpm + 150.0f);
     CHECK(next_gear_rpm >= config.cruise_economy_min_rpm);
-    CHECK(next_gear_rpm < config.cruise_economy_min_rpm + 150.0f);
+    CHECK(next_gear_rpm < config.cruise_economy_min_rpm + 75.0f);
 
     // The next gear is technically above the economy floor, but does not have
     // enough reserve to justify an early upshift while still below target.
@@ -8241,30 +8241,34 @@ TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
-TEST_CASE(shifter_strong_acceleration_uses_higher_upshift_rpm)
+TEST_CASE(shifter_strong_acceleration_uses_only_a_bounded_upshift_rpm_allowance)
 {
     Config config;
-    Shifter low_rpm_shifter;
-    InputDevice low_rpm_input;
-    CoastingController low_rpm_coasting;
-    AdaptiveLearner low_rpm_learner;
     const PowertrainContext context = standard_powertrain();
 
-    low_rpm_shifter.update_automatic_shifter(
-        low_rpm_input, 3, 1500.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+    Shifter below_threshold_shifter;
+    InputDevice below_threshold_input;
+    CoastingController below_threshold_coasting;
+    AdaptiveLearner below_threshold_learner;
+    below_threshold_shifter.update_automatic_shifter(
+        below_threshold_input, 3, 1349.0f, 15.0f, 0.10f, 0.8f, 0.0f,
         false, 0.0f, true, 1, false, 6,
-        config, low_rpm_coasting, low_rpm_learner, quiet_log, context);
-    CHECK(!low_rpm_shifter.is_shift_in_progress());
+        config, below_threshold_coasting, below_threshold_learner,
+        quiet_log, context);
+    CHECK(!below_threshold_shifter.is_shift_in_progress());
 
-    Shifter accelerating_shifter;
-    InputDevice accelerating_input;
-    CoastingController accelerating_coasting;
-    AdaptiveLearner accelerating_learner;
-    accelerating_shifter.update_automatic_shifter(
-        accelerating_input, 3, 1700.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+    // Strong acceleration adds 150 RPM to the 1,200 RPM base threshold,
+    // rather than allowing the old 1,600 RPM threshold.
+    Shifter at_threshold_shifter;
+    InputDevice at_threshold_input;
+    CoastingController at_threshold_coasting;
+    AdaptiveLearner at_threshold_learner;
+    at_threshold_shifter.update_automatic_shifter(
+        at_threshold_input, 3, 1351.0f, 15.0f, 0.10f, 0.8f, 0.0f,
         false, 0.0f, true, 1, false, 6,
-        config, accelerating_coasting, accelerating_learner, quiet_log, context);
-    CHECK(accelerating_shifter.is_shift_in_progress());
+        config, at_threshold_coasting, at_threshold_learner,
+        quiet_log, context);
+    CHECK(at_threshold_shifter.is_shift_in_progress());
 }
 
 TEST_CASE(shifter_default_multi_upshift_reaches_high_truck_gears)
@@ -9390,6 +9394,50 @@ TEST_CASE(shifter_post_neutral_cruise_recovery_defers_when_target_speed_has_no_s
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_allows_protective_load_downshift)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    config.grade_detection_enabled = true;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
+    coasting.set_post_neutral_recovery(true);
+
+    // A sustained loaded climb accumulates meaningful speed loss while the
+    // cruise target remains too fast for any higher recovery gear to be safe.
+    float speed = 18.0f;
+    for (int i = 1; i <= 30; ++i)
+    {
+        speed = 18.0f - 0.025f * static_cast<float>(i);
+        const float rpm = context.calculate_engine_rpm(6, speed);
+        shifter.on_speed_sample(
+            speed, -0.025f, 0.80f, 22.0f, 6, rpm,
+            config, learner, quiet_log, 1.0f, context.rpm_limit, context);
+    }
+
+    const float current_rpm = context.calculate_engine_rpm(6, speed);
+    shifter.update_automatic_shifter(
+        input, 6, current_rpm, speed, -0.025f, 0.80f, 0.0f,
+        true, 22.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
+    CHECK(coasting.is_post_neutral_recovery());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
 }
 
 TEST_CASE(shifter_post_neutral_cruise_recovery_defers_without_exact_ratios)
