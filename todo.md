@@ -1,9 +1,9 @@
 # EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-17  
-Current source reviewed: `main` at `29c14767268355a74a8970130adde0ff92f5a000`.  
+Current source reviewed: `main` at `40ef9f5f3af866f226799e67774db0da3d7ad75a` (PR #42 and PR #43 merged).  
 Latest log reviewed: `ecodrive7.log` (5,594 lines; uploaded 2026-12-16; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
-Open change: [PR #41](https://github.com/avrvideo32/ets2-gearbox/pull/41) (`fix/cruise-entry-coast-multishift`) is not part of `main`; its behavior must not be described as merged.  
+Open change: [PR #44](https://github.com/avrvideo32/ets2-gearbox/pull/44) (`fix/case39-partial-persistence-recovery`) contains Case 39 record-level recovery; its latest head is undergoing Debug/Release CI. PR #41, #42 and #43 are already merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 Older log reviews and implementation history below are retained as historical evidence. Current priorities from the December 17 codebase audit are recorded at the end. Passing CI does not validate SCS input behavior in ETS2/ATS.
@@ -423,8 +423,8 @@ This section supersedes the older suggested work order above. It was initially b
 - [x] **P1 — Implement Case 40 inactivity/input-loss cancellation (PR #42 merged).** SCS input-device inactivity now discards every command not yet emitted, including mode-toggle, Drive, gear-step, cruise-resume and pending clutch requests. The matching release for a button already emitted to SCS is preserved. An inactivity generation catches a brief deactivate/reactivate cycle between telemetry frames and clears transient shifter, coasting, recovery and handoff state. Persistent learning/catalogue data is untouched. Telemetry-only stale-data pauses remain distinct and may preserve a handoff while the input device stays active.
   - **Merge:** `c3a7760` on `main`. Debug/Release build and CTest passed in workflow #50039539630 (tested PR head `7aed556f`).
   - **In-game proof remains open:** M14/M24, including pause/menu, semantic input deactivation, and Input API shutdown/re-registration during an active handoff.
-- [x] **P1 — Make the Automatic handoff's mode assumption and stuck state observable (open PR #43).** The SDK has no reliable active-mode readback, so the no-timeout safety rule remains intact. PR #43 adds five-second diagnostics for handoff phase, elapsed wait, current gear/speed, queued-versus-emitted `transemi` and `geardrive` state, and the last rejected gear/reason. The message explicitly says that key emission is not game-mode confirmation. Diagnostics do not change modes, issue Sequential gear pulses or release a safety hold based on time.
-  - **Automated proof:** the original PR head passed Debug/Release build and CTest in workflow #50039169307. The branch is now synchronized with merged PR #42 in merge commit `d943c74`; rerun CI for that exact head before merging.
+- [x] **P1 — Make the Automatic handoff's mode assumption and stuck state observable (PR #43 merged).** The SDK has no reliable active-mode readback, so the no-timeout safety rule remains intact. PR #43 adds five-second diagnostics for handoff phase, elapsed wait, current gear/speed, queued-versus-emitted `transemi` and `geardrive` state, and the last rejected gear/reason. The message explicitly says that key emission is not game-mode confirmation. Diagnostics do not change modes, issue Sequential gear pulses or release a safety hold based on time.
+  - **Merge:** `40ef9f5` on `main`. Debug/Release build and CTest passed in workflow #50042929280 on the synchronized PR head `d943c741`.
   - **In-game proof remains open:** M23, including extended Automatic waits, both original gearbox-mode assumptions and the documented stopped-vehicle manual recovery procedure. M22–M26 remain in-game validation.
 - [ ] **P1 — Recover valid persistence records when one record is corrupt (Case 39; open PR #44).** Both loaders now parse into temporary state and recover complete valid records after a supported schema header.
   - Adaptive profiles skip malformed, truncated, out-of-range and duplicate bucket rows. The first occurrence owns a bucket index. A non-empty file with no valid bucket is rejected without changing the existing learner.
@@ -432,13 +432,12 @@ This section supersedes the older suggested work order above. It was initially b
   - Invalid headers, stream I/O errors and all-invalid non-empty files fail closed. Header-only files remain valid empty snapshots. No empty replacement is written after a parse error.
   - Load reports expose seen, retained and rejected rows; the catalogue also reports skipped dependent rows. Partial recovery is logged and rewritten through the existing atomic writer. Failed writes remain deferred for retry; invalid deferred snapshots are discarded before disk fallback.
   - **Automated proof added:** valid rows around corrupt first/middle/last rows, duplicate bucket/card IDs, orphan/dependent rows, unknown record types, truncated records, invalid headers, all-invalid files, schema v3 partial recovery and sanitized round-trips. Legacy schema migrations and existing atomic pending-save tests remain in the suite.
-  - **Current branch:** PR #44 now includes PR #43 as an ancestor (merge commit `126b831`), so applying #43 first should not create a second overlap. CI must pass on this latest head before PR #44 is ready to merge.
+  - **Current head:** `8c51dcbc` includes the merged PR #43 history. Debug/Release CI workflow #50043559694 is running; mark Case 39 complete only after this exact head passes both builds and CTest.
 
 ### PR application order
 
-1. **Apply PR #43** — Automatic-handoff diagnostics. Its branch is synchronized with merged PR #42; rerun CI on the latest head before merging.
-2. **Apply PR #44** — Case 39 partial-persistence recovery. This branch already includes PR #43's synchronized merge commit, so after #43 is merged it should be a fast, conflict-free follow-up.
-3. Perform the outstanding M14/M22–M26 in-game checks, especially input deactivation and extended Automatic-handoff recovery.
+1. **Apply PR #44 only** — Case 39 partial-persistence recovery. PR #42 and PR #43 are already merged into `main`; PR #44 includes PR #43's merge as an ancestor and is reported mergeable.
+2. Perform the outstanding M14/M22–M26 in-game checks, especially input deactivation and extended Automatic-handoff recovery.
 
 All work described as an open PR remains separate from `main` until that PR is merged. Case 39 remains unchecked until the latest PR #44 workflow has passed.
 ### P2 — Improve data quality and developer observability
