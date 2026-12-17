@@ -1960,6 +1960,7 @@ TEST_CASE(config_load_from_path_creates_missing_file_with_defaults)
         (std::istreambuf_iterator<char>(generated)),
         std::istreambuf_iterator<char>());
     CHECK(contents.find("takeoff_gear=1") != std::string::npos);
+    CHECK(contents.find("cruise_economy_min_rpm=1000") != std::string::npos);
     generated.close();
     std::filesystem::remove_all(directory);
 }
@@ -2110,6 +2111,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
     CHECK_EQ(config.restore_wait_updates, 2u);
     CHECK(config.cruise_economy_enabled);
+    CHECK_NEAR(config.cruise_economy_min_rpm, 1000.0f, 0.001f);
     CHECK(config.adaptive_learning_enabled);
     CHECK(config.brake_downshift_enabled);
     CHECK(config.grade_detection_enabled);
@@ -2789,11 +2791,11 @@ TEST_CASE(adaptive_learner_raises_floor_after_five_consistent_failed_shift_obser
     }
 
     const float floor =
-        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
-    CHECK_NEAR(floor, 1200.0f, 0.001f);
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1000.0f);
+    CHECK_NEAR(floor, 1150.0f, 0.001f);
 }
 
-TEST_CASE(adaptive_learner_does_not_penalize_five_successful_observations)
+TEST_CASE(adaptive_learner_lowers_floor_after_five_consistent_successful_shift_observations)
 {
     AdaptiveLearner learner;
     for (int i = 0; i < 5; ++i)
@@ -2803,8 +2805,22 @@ TEST_CASE(adaptive_learner_does_not_penalize_five_successful_observations)
     }
 
     const float floor =
-        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
-    CHECK_NEAR(floor, 1100.0f, 0.001f);
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1000.0f);
+    CHECK_NEAR(floor, 950.0f, 0.001f);
+}
+
+TEST_CASE(adaptive_learner_requires_five_successful_observations_before_lowering_floor)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 4; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.finish_observation(40.0f, 1300.0f, false, false, {});
+    }
+
+    const float floor =
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1000.0f);
+    CHECK_NEAR(floor, 1050.0f, 0.001f);
 }
 
 TEST_CASE(adaptive_learner_keeps_load_and_speed_trend_buckets_separate)
@@ -2817,12 +2833,12 @@ TEST_CASE(adaptive_learner_keeps_load_and_speed_trend_buckets_separate)
     }
 
     const float trained_bucket =
-        learner.calculate_cruise_rpm_floor(5, 0.0f, 0.2f, 1050.0f);
+        learner.calculate_cruise_rpm_floor(5, 0.0f, 0.2f, 1000.0f);
     const float different_bucket =
-        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1000.0f);
 
-    CHECK_NEAR(trained_bucket, 1150.0f, 0.001f);
-    CHECK_NEAR(different_bucket, 1100.0f, 0.001f);
+    CHECK_NEAR(trained_bucket, 1100.0f, 0.001f);
+    CHECK_NEAR(different_bucket, 1050.0f, 0.001f);
 }
 
 TEST_CASE(adaptive_learner_cancel_and_reset_discard_pending_observations)
