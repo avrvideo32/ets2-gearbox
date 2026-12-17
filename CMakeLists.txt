@@ -13,6 +13,7 @@ add_library(ecodrive SHARED
     src/input_device.cpp
     src/telemetry.cpp
     src/telemetry_trace.cpp
+    src/shift_control_processor.cpp
     src/config.cpp
     src/trip_tracker.cpp
     src/adaptive_learner.cpp
@@ -63,6 +64,7 @@ if(BUILD_TESTING)
         src/plugin.cpp
         src/telemetry.cpp
         src/telemetry_trace.cpp
+    src/shift_control_processor.cpp
         src/config.cpp
         src/input_device.cpp
         src/trip_tracker.cpp
