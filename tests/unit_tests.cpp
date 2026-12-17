@@ -5994,6 +5994,12 @@ TEST_CASE(shift_control_frame_reconstructs_decision_inputs_from_a_trace_record)
     trace.forward_ratios[1] = 3.0f;
     trace.forward_ratios[2] = 2.2f;
 
+    trace.status = "active";
+    trace.required_telemetry_ready = true;
+    trace.truck_configuration_complete = true;
+    trace.input_device_active = true;
+    CHECK(ShiftControlProcessor::is_replayable_frame(trace));
+
     const ShiftControlFrame frame =
         ShiftControlProcessor::from_trace_frame(trace);
     CHECK_EQ(frame.current_gear, 3);
@@ -6017,6 +6023,18 @@ TEST_CASE(shift_control_frame_reconstructs_decision_inputs_from_a_trace_record)
     CHECK_EQ(frame.context.retarder_level, 2);
     CHECK_NEAR(frame.context.speed_limit_mps, 25.0f, 0.001f);
     CHECK_NEAR(frame.context.rpm_limit, 2200.0f, 0.001f);
+
+    trace.status = "required_telemetry_stale";
+    CHECK(!ShiftControlProcessor::is_replayable_frame(trace));
+    trace.status = "active";
+    trace.required_telemetry_ready = false;
+    CHECK(!ShiftControlProcessor::is_replayable_frame(trace));
+    trace.required_telemetry_ready = true;
+    trace.truck_configuration_complete = false;
+    CHECK(!ShiftControlProcessor::is_replayable_frame(trace));
+    trace.truck_configuration_complete = true;
+    trace.input_device_active = false;
+    CHECK(!ShiftControlProcessor::is_replayable_frame(trace));
 }
 
 TEST_CASE(shift_control_processor_runs_the_same_automatic_multi_upshift_path_as_live_telemetry)
