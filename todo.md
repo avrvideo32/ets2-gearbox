@@ -1,9 +1,9 @@
 # EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-17  
-Current source reviewed: `main` at `8dc4fccaa3043127b997ee16a1ce718f6457a773` (PRs #42–#45 merged).  
-Latest log reviewed: `ecodrive7.log` (5,594 lines; uploaded 2026-12-16; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
-PR #45 is merged; its trace-capture CI run [#50054157654](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50054157654) passed, and the merge commit's push workflow #622 passed. PR #46 introduces the injectable-clock prerequisite for deterministic replay; the JSONL replay runner remains open. Case 39 persistence recovery (PR #44) is merged.  
+Current source reviewed: `main` at `a963c799cc7d26bb781c76f750d54ad112dfdc49` (PRs #42–#46 merged; latest log upload included).  
+Latest log reviewed: `ecodrive8.log` (5,810 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
+PR #45 trace capture and PR #46 injectable clocks are merged; their Debug/Release CI checks passed. The JSONL replay reader/driver remains open. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 Older log reviews and implementation history below are retained as historical evidence. Current priorities from the December 17 codebase audit are recorded at the end. Passing CI does not validate SCS input behavior in ETS2/ATS.
@@ -482,10 +482,19 @@ The following useful features are already tracked in **Future improvements — s
 - Inspectable truck knowledge with scoped reset/export controls.
 - Gradual, explainable learned adjustments with confidence gates and rollback.
 
+### P1 log follow-up — avoid holding a low gear during strong cruise acceleration
+
+- [x] **PR #47 — Allow a guarded cruise-acceleration upshift before reaching the set speed.** `ecodrive8.log` shows the controller holding 9th gear while cruise accelerates downhill from 16.00 to 18.83 m/s, with engine speed rising from 1,703 to 1,999 RPM, even though the next ratio calculates to a safe landing RPM. The previous rule disabled ordinary upshifts in cruise and required speed to be within 0.5 m/s of the cruise target before a cruise-economy upshift could occur.
+  - Permit a single-step cruise-economy upshift below target only during strong throttle demand and a positive speed trend, once the normal acceleration-aware RPM threshold is reached.
+  - Require the next-gear RPM to remain at least 150 RPM above the adaptive economy floor. Existing speed-loss, failed-ratio, load-downshift, uphill cooldown, brake, speed-limit, and gear-landing guards remain in force.
+  - Existing regression coverage that blocks low-throttle upshifts materially below target is retained; a new test covers the strong-acceleration/safe-landing case.
+  - The separate late-log braking sequence (`8 -> 5` request followed by a Neutral readback and protected restore) is not changed by this PR and remains a separate investigation.
+
 ### Current execution order
-1. Complete the deterministic trace reader/replay driver on top of the merged trace recorder and injectable clock.
-2. Preserve and compare requested command intents, actually emitted input edges, and telemetry gear acknowledgements as separate replay outputs.
-3. Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity.
-4. Perform the outstanding M14/M22–M26 in-game validation and inspect a real trace capture for file placement, completeness and frame impact.
-5. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
-6. Reconcile remaining documentation and return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
+1. Merge PR #47 and retest the cruise-pull upshift in-game, especially on a rising-speed downhill pull and during a falling-speed uphill pull.
+2. Complete the deterministic trace reader/replay driver on top of the merged trace recorder and injectable clock.
+3. Preserve and compare requested command intents, actually emitted input edges, and telemetry gear acknowledgements as separate replay outputs.
+4. Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity.
+5. Perform the outstanding M14/M22–M26 in-game validation and inspect a real trace capture for file placement, completeness and frame impact.
+6. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
+7. Reconcile remaining documentation and return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.

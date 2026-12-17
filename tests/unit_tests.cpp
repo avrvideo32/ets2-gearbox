@@ -7294,6 +7294,114 @@ TEST_CASE(shifter_blocks_cruise_economy_upshift_when_next_gear_would_land_below_
         SCS_RESULT_not_found);
 }
 
+
+TEST_CASE(shifter_allows_safe_cruise_acceleration_upshift_before_reaching_target)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    // Cruise is still materially below its target, but the truck is pulling
+    // strongly, speed is rising, and the next ratio retains a healthy RPM
+    // margin above the economy floor.
+    constexpr float speed = 16.0f;
+    constexpr float cruise_target = 18.0f;
+    constexpr float speed_delta = 0.02f;
+    constexpr float throttle = 0.80f;
+    const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
+    CHECK(speed < cruise_target - 0.5f);
+    CHECK(current_gear_rpm >= config.upshift_rpm + 400.0f);
+    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 150.0f);
+
+    shifter.update_automatic_shifter(
+        input, 4, current_gear_rpm, speed, speed_delta, throttle, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+}
+
+
+TEST_CASE(shifter_keeps_current_cruise_gear_when_speed_is_falling_under_load)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    constexpr float speed = 16.0f;
+    constexpr float cruise_target = 18.0f;
+    const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
+    CHECK(current_gear_rpm >= config.upshift_rpm + 400.0f);
+    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 150.0f);
+
+    // High engine speed is not enough on its own: a loaded truck that is
+    // losing road speed must keep the ratio that is still pulling it.
+    shifter.update_automatic_shifter(
+        input, 4, current_gear_rpm, speed, -0.01f, 0.80f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_requires_extra_landing_rpm_margin_for_early_cruise_upshift)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    config.cruise_economy_min_rpm = 1200.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    constexpr float speed = 20.0f;
+    constexpr float cruise_target = 22.0f;
+    const float current_gear_rpm = context.calculate_engine_rpm(5, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(6, speed);
+    CHECK(current_gear_rpm >= config.upshift_rpm + 400.0f);
+    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm);
+    CHECK(next_gear_rpm < config.cruise_economy_min_rpm + 150.0f);
+
+    // The next gear is technically above the economy floor, but does not have
+    // enough reserve to justify an early upshift while still below target.
+    shifter.update_automatic_shifter(
+        input, 5, current_gear_rpm, speed, 0.02f, 0.80f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_blocks_cruise_economy_upshift_while_materially_below_cruise_target)
 {
     Config config;

@@ -1121,10 +1121,24 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !context.has_ratio_for_gear(g + 1) ||
         (std::isfinite(next_economy_landing_rpm) &&
          next_economy_landing_rpm >= adaptive_floor);
+    // Cruise normally holds the current ratio until near the set speed so
+    // it does not trade away acceleration while still recovering speed. On a
+    // strong, positive-speed pull, however, that rule can hold an unnecessarily
+    // low gear all the way to 2,000 RPM. Permit one conservative early upshift
+    // only when the next ratio retains a clear RPM margin above the economy floor.
+    const bool cruise_acceleration_upshift =
+        cruise &&
+        !is_coasting &&
+        t >= MULTI_UPSHIFT_STRONG_THROTTLE &&
+        speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN &&
+        r >= normal_upshift_rpm &&
+        economy_landing_ok &&
+        next_economy_landing_rpm >= adaptive_floor + 150.0f;
     const bool cruise_speed_close_enough =
         std::isfinite(cruise_target) &&
         cruise_target > 0.1f &&
-        s >= cruise_target - CRUISE_ECONOMY_TARGET_TOLERANCE_MPS;
+        (s >= cruise_target - CRUISE_ECONOMY_TARGET_TOLERANCE_MPS ||
+         cruise_acceleration_upshift);
     const bool economy_allowed =
         config.cruise_economy_enabled &&
         cruise &&
@@ -1154,6 +1168,15 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         cruise_shift_from_gear_ = g;
         cruise_shift_start_target_speed_ = cruise_target;
         cruise_shift_start_throttle_ = t;
+        if (cruise_acceleration_upshift && config.shift_logging && logger)
+        {
+            char message[224];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: CRUISE acceleration upshift %d -> %d | RPM %.0f -> %.0f | speed %.2f / target %.2f m/s",
+                g, g + 1, r, next_economy_landing_rpm, s, cruise_target);
+            logger(message);
+        }
         if (config.adaptive_learning_enabled && !learner.is_observation_pending())
         {
             AdaptiveLearner::ShiftContext learning_context;
