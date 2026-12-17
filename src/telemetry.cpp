@@ -969,8 +969,12 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
     ShiftPurpose purpose = shifter_.shift_purpose();
     float wait_updates = shifter_.shift_wait_updates();
 
+    const bool coast_shift_in_progress =
+        shift_prog && purpose == ShiftPurpose::coast_downshift;
     if (coasting_.is_in_gear_coasting() &&
         (driver_throttle > THROTTLE_RELEASE_THRESHOLD ||
+         (!coast_shift_in_progress &&
+          sim_throttle > THROTTLE_RELEASE_THRESHOLD) ||
          cruise_active() ||
          shifter_.is_brake_active()))
     {

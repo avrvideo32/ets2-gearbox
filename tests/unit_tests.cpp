@@ -6414,6 +6414,38 @@ TEST_CASE(shifter_hill_upshift_cooldown_does_not_block_protective_downshifts)
     CHECK_EQ(event.value_bool.value, 1);
 }
 
+TEST_CASE(shifter_blocks_cruise_economy_upshift_while_materially_below_cruise_target)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    constexpr float speed = 14.0f;
+    constexpr float cruise_target = 15.0f;
+    const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
+    CHECK(current_gear_rpm > config.cruise_economy_min_rpm);
+    CHECK(next_gear_rpm > config.cruise_economy_min_rpm);
+
+    // RPM and the next ratio would otherwise allow an upshift, but the truck
+    // is still 1 m/s below target and needs to retain its current pull.
+    shifter.update_automatic_shifter(
+        input, 4, current_gear_rpm, speed, 0.01f, 0.20f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_blocks_cruise_economy_upshift_when_next_gear_would_land_below_economy_floor)
 {
     Config config;
@@ -7416,6 +7448,64 @@ TEST_CASE(shifter_partial_ratios_use_safe_one_step_brake_downshift_fallback)
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 4);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+}
+
+TEST_CASE(coasting_multi_step_downshift_rechecks_landing_rpm_after_first_ack)
+{
+    Config config;
+    config.restore_wait_updates = 1;
+    CoastingController coasting;
+    InputDevice input;
+    Shifter shifter;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_coasting(
+        6, 18.0f, 1200.0f, 1, 6, config, context, quiet_log));
+    CHECK_EQ(coasting.coast_target_gear(), 4);
+    coasting.update_gear_coasting(
+        input, 6, 18.0f, 1200.0f, 1, 6, 0.0f, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates,
+        context, 1.0f);
+    CHECK_EQ(requested_gear, 4);
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(4);
+    shifter.set_shift_purpose(ShiftPurpose::coast_downshift);
+    shifter.set_shift_wait_updates(0.0f);
+    shifter.set_multi_shift_active(true, 6);
+
+    // Deliver only the first adjacent downshift (6 -> 5).
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // At 20 m/s the remaining 5 -> 4 downshift would exceed the 2,100 RPM
+    // coast landing ceiling, so the sequence must stop without a second pulse.
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 20.0f, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!coasting.is_in_gear_coasting());
+    CHECK_EQ(coasting.remembered_gear(), 5);
+    CHECK_EQ(tracker.metrics().total_shifts, 1u);
+    CHECK_EQ(tracker.metrics().automatic_downshifts, 1u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(coasting_partial_ratios_fall_back_only_one_gear_at_a_time)

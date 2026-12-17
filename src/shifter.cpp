@@ -41,6 +41,7 @@ constexpr float CRUISE_SPEED_LOSS_TO_REJECT = 0.15f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_DELTA = 0.003f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED = 12.0f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED = 18.0f;
+constexpr float CRUISE_ECONOMY_TARGET_TOLERANCE_MPS = 0.5f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_GAIN_MPS = 0.15f;
 constexpr float NEUTRAL_RECOVERY_UPSHIFT_RPM = 1800.0f;
 constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
@@ -1120,6 +1121,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !context.has_ratio_for_gear(g + 1) ||
         (std::isfinite(next_economy_landing_rpm) &&
          next_economy_landing_rpm >= adaptive_floor);
+    const bool cruise_speed_close_enough =
+        std::isfinite(cruise_target) &&
+        cruise_target > 0.1f &&
+        s >= cruise_target - CRUISE_ECONOMY_TARGET_TOLERANCE_MPS;
     const bool economy_allowed =
         config.cruise_economy_enabled &&
         cruise &&
@@ -1134,6 +1139,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         load_downshift_upshift_block_updates_ == 0 &&
         exact_landing_ok &&
         economy_landing_ok &&
+        cruise_speed_close_enough &&
         r >= adaptive_floor &&
         cruise_economy_cooldown_updates_ == 0 &&
         !failed_gear_blocked;
