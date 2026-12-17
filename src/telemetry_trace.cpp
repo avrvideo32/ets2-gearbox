@@ -175,6 +175,8 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
         << ",\"previous_gear\":" << frame.previous_gear
         << ",\"minimum_gear\":" << frame.minimum_gear
         << ",\"maximum_gear\":" << frame.maximum_gear
+        << ",\"throttle_active\":" << (frame.throttle_active ? "true" : "false")
+        << ",\"minimum_gear_locked\":" << (frame.minimum_gear_locked ? "true" : "false")
         << ",\"throttle_active_updates\":";
     write_json_float(output, frame.throttle_active_updates);
     output << ",\"throttle_inactive_updates\":";
