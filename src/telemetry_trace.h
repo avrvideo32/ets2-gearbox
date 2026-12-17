@@ -4,10 +4,15 @@
 #include "input_device.h"
 
 #include <array>
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <fstream>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace ecodrive
 {
@@ -128,28 +133,43 @@ public:
 
     // Returns false after the size cap or an I/O failure. The recorder closes
     // itself in either case and does not silently start a replacement file.
-    bool write_frame(const TelemetryTraceFrame& frame);
+    // Frames are moved into a bounded queue; the writer thread owns JSON
+    // serialization and disk I/O. A full queue stops capture rather than
+    // silently dropping a frame that would make replay misleading.
+    bool write_frame(TelemetryTraceFrame frame);
 
+    // Non-blocking stop request for telemetry callbacks. stop() joins the
+    // worker and is reserved for lifecycle/shutdown paths.
+    void request_stop();
     void stop();
-    bool is_open() const { return output_.is_open(); }
-    bool size_limit_reached() const { return size_limit_reached_; }
-    bool failed() const { return failed_; }
-    std::uint64_t frames_written() const { return frames_written_; }
-    std::uint64_t bytes_written() const { return bytes_written_; }
-    const std::string& last_error() const { return last_error_; }
+    bool is_open() const { return accepting_frames_.load(std::memory_order_acquire); }
+    bool size_limit_reached() const { return size_limit_reached_.load(std::memory_order_acquire); }
+    bool failed() const { return failed_.load(std::memory_order_acquire); }
+    std::uint64_t frames_written() const { return frames_written_.load(std::memory_order_acquire); }
+    std::uint64_t bytes_written() const { return bytes_written_.load(std::memory_order_acquire); }
+    std::string last_error() const;
 
 private:
+    void writer_loop();
+    void set_error(const std::string& error);
     bool write_line(const std::string& line, bool allow_over_limit = false);
+    static constexpr std::size_t MAX_PENDING_FRAMES = 120;
+
     std::ofstream output_;
     std::string path_;
     std::string last_error_;
-    std::uint64_t maximum_bytes_ = 0;
-    std::uint64_t bytes_written_ = 0;
-    std::uint64_t frames_written_ = 0;
+    mutable std::mutex queue_mutex_;
+    std::condition_variable queue_condition_;
+    std::deque<TelemetryTraceFrame> pending_frames_;
+    std::thread writer_thread_;
+    bool stop_requested_ = false;
+    std::atomic<bool> accepting_frames_{false};
+    std::atomic<bool> size_limit_reached_{false};
+    std::atomic<bool> failed_{false};
+    std::atomic<std::uint64_t> maximum_bytes_{0};
+    std::atomic<std::uint64_t> bytes_written_{0};
+    std::atomic<std::uint64_t> frames_written_{0};
     unsigned flush_interval_frames_ = 60;
-    unsigned frames_since_flush_ = 0;
-    bool size_limit_reached_ = false;
-    bool failed_ = false;
 };
 
 } // namespace ecodrive
