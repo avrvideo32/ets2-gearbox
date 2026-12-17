@@ -218,8 +218,13 @@ void Telemetry::reset_runtime_state()
     // A telemetry reinitialization with a live input device may preserve an
     // in-flight handoff. If the device is already inactive, abandon it just
     // like any other input interruption.
-    const bool preserve_handoff = !input_device_.is_inactive();
-    handled_input_inactivity_generation_ = input_device_.inactivity_generation();
+    const std::uint64_t inactivity_generation =
+        input_device_.inactivity_generation();
+    const bool inactivity_since_last_reset =
+        inactivity_generation != handled_input_inactivity_generation_;
+    const bool preserve_handoff =
+        !input_device_.is_inactive() && !inactivity_since_last_reset;
+    handled_input_inactivity_generation_ = inactivity_generation;
     input_device_.cancel_pending_commands(
         preserve_handoff, preserve_handoff);
     shifter_.reset();
