@@ -74,9 +74,13 @@ struct TelemetryTraceFrame
     bool acceleration_available = false;
     bool acceleration_fresh = false;
     bool cruise_available = false;
+    bool cruise_fresh = false;
     bool speed_limit_available = false;
+    bool speed_limit_fresh = false;
     bool retarder_available = false;
+    bool retarder_fresh = false;
     bool motor_brake_available = false;
+    bool motor_brake_fresh = false;
     bool required_telemetry_ready = false;
     bool truck_configuration_complete = false;
     bool input_device_active = false;
