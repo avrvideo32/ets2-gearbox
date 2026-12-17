@@ -8494,6 +8494,52 @@ TEST_CASE(shifter_strong_acceleration_keeps_normal_upshift_in_the_economy_band)
     CHECK(at_threshold_shifter.is_shift_in_progress());
 }
 
+TEST_CASE(shifter_applies_only_bounded_learned_rpm_threshold_adjustments)
+{
+    Config config;
+    config.multi_upshift_enabled = false;
+    const PowertrainContext base_context = standard_powertrain();
+
+    PowertrainContext later_context = base_context;
+    later_context.learned_upshift_rpm_bias = 75.0f;
+    Shifter later_shifter;
+    InputDevice later_input;
+    CoastingController later_coasting;
+    AdaptiveLearner later_learner;
+    later_shifter.update_automatic_shifter(
+        later_input, 3, 1225.0f, 15.0f, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, later_coasting, later_learner, quiet_log, later_context);
+    CHECK(!later_shifter.is_shift_in_progress());
+
+    PowertrainContext earlier_context = base_context;
+    earlier_context.learned_upshift_rpm_bias = -75.0f;
+    Shifter earlier_shifter;
+    InputDevice earlier_input;
+    CoastingController earlier_coasting;
+    AdaptiveLearner earlier_learner;
+    earlier_shifter.update_automatic_shifter(
+        earlier_input, 3, 1126.0f, 15.0f, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, earlier_coasting, earlier_learner, quiet_log, earlier_context);
+    CHECK(earlier_shifter.is_shift_in_progress());
+    CHECK_EQ(earlier_shifter.requested_gear(), 4);
+
+    // Learning cannot exceed the explicit clamps in the shift controller.
+    PowertrainContext excessive_context = base_context;
+    excessive_context.learned_upshift_rpm_bias = -500.0f;
+    Shifter excessive_shifter;
+    InputDevice excessive_input;
+    CoastingController excessive_coasting;
+    AdaptiveLearner excessive_learner;
+    excessive_shifter.update_automatic_shifter(
+        excessive_input, 3, 1126.0f, 15.0f, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, excessive_coasting, excessive_learner, quiet_log, excessive_context);
+    CHECK(excessive_shifter.is_shift_in_progress());
+    CHECK_EQ(excessive_shifter.requested_gear(), 4);
+}
+
 TEST_CASE(shifter_default_multi_upshift_reaches_high_truck_gears)
 {
     Config config;
@@ -10111,6 +10157,105 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     }
 }
 
+TEST_CASE(truck_knowledge_rejects_isolated_acceleration_spikes_and_tracks_quality)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "quality-truck";
+    descriptor.forward_gears = 3;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {3.0f, 2.0f, 1.4f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+
+    for (int i = 0; i < 8; ++i)
+        CHECK(catalog.record_gear_observation(
+            card, 2, 20000.0f, 0.50f + 0.01f * static_cast<float>(i % 2),
+            1200.0f, 20.0f, 0.70f, 3.0f));
+
+    const auto& before = catalog.cards()[card].gear_performance[1][2][2];
+    CHECK_EQ(before.samples, 8u);
+    CHECK_EQ(before.quality_samples, 8u);
+    CHECK(!catalog.record_gear_observation(
+        card, 2, 20000.0f, 4.0f, 1200.0f, 20.0f, 0.70f, 3.0f));
+    CHECK(!catalog.record_gear_observation(
+        card, 2, 20000.0f, 0.50f, 2450.0f, 20.0f, 0.70f, 3.0f));
+    CHECK(catalog.record_gear_observation(
+        card, 2, 20000.0f, 0.52f, 1200.0f, 20.0f, 0.70f, 3.0f));
+
+    const auto& after = catalog.cards()[card].gear_performance[1][2][2];
+    CHECK_EQ(after.samples, 9u);
+    CHECK_EQ(after.quality_samples, 9u);
+    CHECK(after.acceleration_variance >= 0.0f);
+    CHECK(after.acceleration_variance < 0.05f);
+}
+
+TEST_CASE(truck_knowledge_learned_shift_adjustments_match_truck_load_grade_and_rpm)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "condition-aware-truck";
+    descriptor.forward_gears = 3;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {3.0f, 2.0f, 1.4f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+
+    // Record a repeatable profile: gear 1 pulls better than gear 2, while
+    // gear 3 performs materially worse under this exact cargo/grade context.
+    for (int i = 0; i < 20; ++i)
+    {
+        CHECK(catalog.record_gear_observation(
+            card, 1, 20000.0f, 0.95f, 1500.0f, 20.0f, 0.70f, 3.0f));
+        CHECK(catalog.record_gear_observation(
+            card, 2, 20000.0f, 0.60f, 1200.0f, 20.0f, 0.70f, 3.0f));
+        CHECK(catalog.record_gear_observation(
+            card, 3, 20000.0f, 0.20f, 1000.0f, 20.0f, 0.70f, 3.0f));
+    }
+
+    const TruckGearShiftAdjustment learned =
+        catalog.estimate_shift_adjustment(
+            card, 2, 20000.0f, 3.0f, 0.70f, 1200.0f,
+            1500.0f, 1000.0f, 0.10f, -0.02f);
+    CHECK(learned.upshift_rpm_bias > 0.0f);
+    CHECK(learned.upshift_rpm_bias <= 75.0f);
+    CHECK(learned.load_downshift_rpm_bias > 0.0f);
+    CHECK(learned.load_downshift_rpm_bias <= 100.0f);
+    CHECK(learned.upshift_confidence >= 0.35f);
+    CHECK(learned.downshift_confidence >= 0.35f);
+    CHECK_EQ(learned.upshift_samples, 20u);
+    CHECK_EQ(learned.downshift_samples, 20u);
+
+    // Different cargo band, slope direction, throttle demand or landing RPM
+    // must not reuse this profile as though it described the current situation.
+    const TruckGearShiftAdjustment wrong_load =
+        catalog.estimate_shift_adjustment(
+            card, 2, 30000.0f, 3.0f, 0.70f, 1200.0f,
+            1500.0f, 1000.0f, 0.10f, -0.02f);
+    CHECK_NEAR(wrong_load.upshift_rpm_bias, 0.0f, 0.001f);
+    CHECK_NEAR(wrong_load.load_downshift_rpm_bias, 0.0f, 0.001f);
+
+    const TruckGearShiftAdjustment wrong_grade =
+        catalog.estimate_shift_adjustment(
+            card, 2, 20000.0f, -3.0f, 0.70f, 1200.0f,
+            1500.0f, 1000.0f, 0.10f, -0.02f);
+    CHECK_NEAR(wrong_grade.upshift_rpm_bias, 0.0f, 0.001f);
+
+    const TruckGearShiftAdjustment wrong_throttle =
+        catalog.estimate_shift_adjustment(
+            card, 2, 20000.0f, 3.0f, 0.20f, 1200.0f,
+            1500.0f, 1000.0f, 0.10f, -0.02f);
+    CHECK_NEAR(wrong_throttle.upshift_rpm_bias, 0.0f, 0.001f);
+
+    const TruckGearShiftAdjustment wrong_landing =
+        catalog.estimate_shift_adjustment(
+            card, 2, 20000.0f, 3.0f, 0.70f, 1200.0f,
+            1500.0f, 1500.0f, 0.10f, -0.02f);
+    CHECK_NEAR(wrong_landing.upshift_rpm_bias, 0.0f, 0.001f);
+}
+
 TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
 {
     std::stringstream legacy;
@@ -10125,7 +10270,7 @@ TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
         CHECK_EQ(catalog.total_gear_observations(0), 0u);
         std::stringstream migrated;
         CHECK(catalog.save_to_stream(migrated));
-        CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 2") == 0);
+        CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 3") == 0);
     }
 }
 
