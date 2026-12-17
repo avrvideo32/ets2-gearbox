@@ -3339,6 +3339,32 @@ TEST_CASE(shifter_holds_upshift_on_loaded_uphill_when_speed_is_stable)
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(shifter_blocks_upshift_on_loaded_uphill_while_speed_is_falling)
+{
+    Config config;
+    config.grade_detection_enabled = true;
+    config.load_adaptive_shifting_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
+
+    // Even above the stable-speed power-shift ceiling, a loaded uphill truck
+    // that is losing speed must not be shifted into a taller ratio.
+    shifter.update_automatic_shifter(
+        input, 5, 1600.0f, 15.0f, -0.01f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_downshifts_early_when_loaded_uphill_speed_loss_is_sustained)
 {
     Config config;
