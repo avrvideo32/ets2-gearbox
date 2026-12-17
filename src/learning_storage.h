@@ -10,6 +10,24 @@
 namespace ecodrive
 {
 
+// Summary of the most recent persistence load. Rejected rows are skipped only
+// after a supported schema header has been accepted; a file with no usable
+// records is still rejected so callers never overwrite good state with empty data.
+struct PersistenceLoadReport
+{
+    std::size_t rows_seen = 0;
+    std::size_t retained_records = 0;
+    std::size_t rejected_records = 0;
+    std::size_t skipped_dependent_records = 0;
+    bool header_valid = false;
+    bool stream_error = false;
+
+    bool needs_sanitization() const
+    {
+        return rejected_records != 0;
+    }
+};
+
 constexpr std::uint64_t LEARNING_FNV1A64_OFFSET_BASIS = 14695981039346656037ULL;
 constexpr std::uint64_t LEARNING_FNV1A64_PRIME = 1099511628211ULL;
 // Offset used by earlier builds when GetModuleHandleA("ecodrive.dll") succeeded.

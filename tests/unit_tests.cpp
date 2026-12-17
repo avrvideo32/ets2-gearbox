@@ -2502,7 +2502,6 @@ TEST_CASE(adaptive_learner_persistence_rejects_corrupt_rows_without_erasing_curr
         "ECODRIVE_LEARNING 1\n999999 3 2 0.1 1200\n",
         "ECODRIVE_LEARNING 1\n0 3 2 -1.0 1200\n",
         "ECODRIVE_LEARNING 1\n0 3 2 0.1 1200 trailing\n",
-        "ECODRIVE_LEARNING 1\n0 3 2 0.1 1200\n0 2 1 0.1 1200\n",
         "ECODRIVE_LEARNING 1\n0 0 0 0.1 1200\n"
     };
 
@@ -2516,6 +2515,124 @@ TEST_CASE(adaptive_learner_persistence_rejects_corrupt_rows_without_erasing_curr
             expected_floor,
             0.001f);
     }
+}
+
+TEST_CASE(adaptive_learner_recovers_valid_buckets_around_corrupt_and_duplicate_rows)
+{
+    AdaptiveLearner learner;
+    std::istringstream input(
+        "ECODRIVE_LEARNING 1\n"
+        "broken-first-row\n"
+        "0 5 4 0.1 1300\n"
+        "not-a-record\n"
+        "1 4 3 -0.1 1250\n"
+        "2 3 2 0.2 1320\n"
+        "2 9 8 0.3 1300\n"
+        "999999 3 2 0.1 1300\n"
+        "3 4 3 0.1\n");
+
+    CHECK(learner.load_from_stream(input));
+    CHECK(learner.has_data());
+    CHECK_EQ(learner.total_observations(), 8u);
+    CHECK(learner.last_load_report().header_valid);
+    CHECK_EQ(learner.last_load_report().rows_seen, 8u);
+    CHECK_EQ(learner.last_load_report().retained_records, 2u);
+    CHECK_EQ(learner.last_load_report().rejected_records, 6u);
+    CHECK(learner.last_load_report().needs_sanitization());
+
+    std::stringstream sanitized;
+    CHECK(learner.save_to_stream(sanitized));
+    const std::string sanitized_text = sanitized.str();
+    CHECK_EQ(
+        static_cast<std::size_t>(std::count(
+            sanitized_text.begin(), sanitized_text.end(), '\n')),
+        3u);
+
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(sanitized));
+    CHECK_EQ(restored.total_observations(), 8u);
+    CHECK_EQ(restored.last_load_report().retained_records, 2u);
+}
+
+TEST_CASE(adaptive_learner_recovers_mixed_v3_rows_without_losing_context_fields)
+{
+    AdaptiveLearner original;
+    AdaptiveLearner::ShiftContext context;
+    context.rpm_before = 1280.0f;
+    context.grade_percent = 3.5f;
+    context.cruise_target_mps = 22.0f;
+    context.brake = 0.0f;
+    context.clutch = 0.0f;
+    context.retarder_level = 1;
+
+    original.start_observation(2, 3, 30.0f, 0.5f, 0.0f, 12000.0f, context);
+    original.finish_observation(29.8f, 1320.0f, false, false, {});
+    original.start_observation(3, 4, 30.0f, 0.5f, 0.0f, 25000.0f, context);
+    original.finish_observation(29.6f, 1360.0f, false, false, {});
+
+    std::stringstream serialized;
+    CHECK(original.save_to_stream(serialized));
+    std::istringstream saved(serialized.str());
+    std::string header;
+    std::string first_bucket;
+    std::string second_bucket;
+    CHECK(static_cast<bool>(std::getline(saved, header)));
+    CHECK(static_cast<bool>(std::getline(saved, first_bucket)));
+    CHECK(static_cast<bool>(std::getline(saved, second_bucket)));
+    CHECK(header == "ECODRIVE_LEARNING 3");
+    CHECK(!first_bucket.empty());
+    CHECK(!second_bucket.empty());
+
+    std::stringstream mixed;
+    mixed << header << '\n'
+          << first_bucket << '\n'
+          << "truncated-v3-row 1 2\n"
+          << second_bucket << '\n';
+
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(mixed));
+    CHECK_EQ(restored.total_observations(), 2u);
+    CHECK_EQ(restored.last_load_report().rows_seen, 3u);
+    CHECK_EQ(restored.last_load_report().retained_records, 2u);
+    CHECK_EQ(restored.last_load_report().rejected_records, 1u);
+
+    std::stringstream sanitized;
+    CHECK(restored.save_to_stream(sanitized));
+    CHECK(sanitized.str().find("ECODRIVE_LEARNING 3") == 0);
+    AdaptiveLearner round_trip;
+    CHECK(round_trip.load_from_stream(sanitized));
+    CHECK_EQ(round_trip.total_observations(), 2u);
+}
+
+TEST_CASE(adaptive_learner_all_invalid_rows_preserve_existing_profile)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 5; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+    const float expected_floor =
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
+    const std::uint64_t expected_observations = learner.total_observations();
+
+    std::istringstream invalid_header("ECODRIVE_LEARNING 99\n");
+    CHECK(!learner.load_from_stream(invalid_header));
+    CHECK(!learner.last_load_report().header_valid);
+    CHECK_EQ(learner.total_observations(), expected_observations);
+
+    std::istringstream all_invalid(
+        "ECODRIVE_LEARNING 3\n"
+        "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
+        "999999 3 2 0.1 1200\n");
+    CHECK(!learner.load_from_stream(all_invalid));
+    CHECK_EQ(learner.total_observations(), expected_observations);
+    CHECK_NEAR(
+        learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
+        expected_floor,
+        0.001f);
+    CHECK_EQ(learner.last_load_report().retained_records, 0u);
+    CHECK_EQ(learner.last_load_report().rejected_records, 2u);
 }
 
 TEST_CASE(adaptive_learner_observation_duration_scales_with_elapsed_time)
@@ -9405,6 +9522,92 @@ TEST_CASE(truck_knowledge_rejects_corrupt_catalog_without_destroying_existing_ca
     CHECK_EQ(catalog.cards()[0].descriptor.identity, std::string("existing"));
 }
 
+
+TEST_CASE(truck_knowledge_recovers_valid_cards_and_skips_orphaned_dependent_rows)
+{
+    std::istringstream input(
+        "ECODRIVE_TRUCK_KNOWLEDGE 2\n"
+        "CARD \"broken-first\" \"\" \"\" 0 3.0 2300 0 0 0 0 0 0 0\n"
+        "CARD \"first\" \"Volvo\" \"FH\" 2 3.0 2300 0 0 300 10 0 1700000000 2 3.0 1.0\n"
+        "JOB 1 1 3 2 0.12\n"
+        "GEAR 1 2 1 2 4 0.5 1200 20 0.6 3.0\n"
+        "CARD \"broken-middle\" \"\" \"\" 2 3.0 2300 0 0 0 0 0 0 2 3.0\n"
+        "JOB 2 2 1 1 0.2\n"
+        "GEAR 2 1 2 0 5 0.5 1200 20 0.5 2.0\n"
+        "CARD \"second\" \"Scania\" \"R\" 2 3.2 2400 0 0 120 4 1 1700000100 2 3.2 1.1\n"
+        "JOB 3 5 1 0 0\n"
+        "GEAR 3 1 0 1 10 -0.2 1100 15 0.3 -2.0\n"
+        "CARD \"first\" \"Volvo\" \"FH\" 2 3.0 2300 0 0 300 10 0 1700000000 2 3.0 1.0\n"
+        "JOB 4 1 1 1 0.15\n"
+        "GEAR 4 1 1 0 1 0.5 1200 20 0.5 2.0\n"
+        "JOB 99 0 1 1 0.1\n"
+        "JOB 1 1 4 2 0.15\n"
+        "FUTURE 1 2 3\n"
+        "GEAR 3 2\n");
+
+    TruckKnowledgeCatalog catalog;
+    CHECK(catalog.load_from_stream(input));
+    CHECK_EQ(catalog.cards().size(), 2u);
+    CHECK_EQ(catalog.cards()[0].descriptor.identity, std::string("first"));
+    CHECK_EQ(catalog.cards()[1].descriptor.identity, std::string("second"));
+    CHECK_EQ(catalog.cards()[0].load_history[1].jobs, 3u);
+    CHECK_EQ(catalog.cards()[0].load_history[1].observations, 2u);
+    CHECK_NEAR(
+        catalog.cards()[0].load_history[1].average_speed_loss, 0.12f, 0.0001f);
+    CHECK_EQ(catalog.total_gear_observations(0), 4u);
+    CHECK_EQ(catalog.cards()[0].gear_performance[1][1][2].samples, 4u);
+    CHECK_EQ(catalog.cards()[1].load_history[5].jobs, 1u);
+    CHECK_EQ(catalog.total_gear_observations(1), 10u);
+
+    const auto& report = catalog.last_load_report();
+    CHECK(report.header_valid);
+    CHECK_EQ(report.rows_seen, 17u);
+    CHECK_EQ(report.retained_records, 6u);
+    CHECK_EQ(report.rejected_records, 11u);
+    CHECK_EQ(report.skipped_dependent_records, 5u);
+    CHECK(report.needs_sanitization());
+
+    // Saving a recovered catalogue compacts the surviving cards and rewrites
+    // all dependent row indices; a second load must preserve both cards.
+    std::stringstream sanitized;
+    CHECK(catalog.save_to_stream(sanitized));
+    CHECK(sanitized.str().find("JOB 1 5 1 0 0") != std::string::npos);
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(sanitized));
+    CHECK_EQ(restored.cards().size(), 2u);
+    CHECK_EQ(restored.cards()[0].load_history[1].jobs, 3u);
+    CHECK_EQ(restored.cards()[1].load_history[5].jobs, 1u);
+    CHECK_EQ(restored.total_gear_observations(0), 4u);
+    CHECK_EQ(restored.total_gear_observations(1), 10u);
+    CHECK_EQ(restored.last_load_report().rejected_records, 0u);
+}
+
+TEST_CASE(truck_knowledge_all_invalid_rows_preserve_existing_catalogue)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "existing";
+    descriptor.forward_gears = 1;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.forward_ratios = {3.0f};
+    CHECK(catalog.upsert(descriptor) != TruckKnowledgeCatalog::invalid_index());
+
+    std::istringstream invalid_header(
+        "ECODRIVE_TRUCK_KNOWLEDGE 99\n");
+    CHECK(!catalog.load_from_stream(invalid_header));
+    CHECK(!catalog.last_load_report().header_valid);
+    CHECK_EQ(catalog.cards().size(), 1u);
+
+    std::istringstream all_invalid(
+        "ECODRIVE_TRUCK_KNOWLEDGE 2\n"
+        "CARD \"broken\" \"\" \"\" 0 3.0 2300 0 0 0 0 0 0 0\n"
+        "UNKNOWN 1 2 3\n");
+    CHECK(!catalog.load_from_stream(all_invalid));
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.cards()[0].descriptor.identity, std::string("existing"));
+    CHECK_EQ(catalog.last_load_report().retained_records, 0u);
+    CHECK_EQ(catalog.last_load_report().rejected_records, 2u);
+}
 
 TEST_CASE(adaptive_learner_reports_total_observations_without_losing_session_history)
 {
