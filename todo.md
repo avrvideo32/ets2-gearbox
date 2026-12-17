@@ -445,7 +445,7 @@ This section supersedes the older suggested work order above. It was initially b
 
 ### P1 follow-on — deterministic replay engine remains open
 
-- [x] Extract the stateful shift/coasting arbitration into `ShiftControlProcessor`. Live telemetry calls this exact processor; `from_trace_frame` reconstructs the same decision-frame inputs from the JSONL capture, including throttle debounce state and minimum-gear lock.
+- [x] Extract the stateful shift/coasting arbitration into `ShiftControlProcessor`. Live telemetry calls this exact processor; `from_trace_frame` reconstructs the same decision-frame inputs from the JSONL capture, including throttle debounce state and minimum-gear lock. `is_replayable_frame` blocks paused, stale, incomplete and input-inactive snapshots.
 - [x] Keep the processor independent of SCS registration: it uses the ordinary `InputDevice` command queue, so replay/tests can poll generated semantic input events without calling the SCS API.
 - [ ] Extract the upstream sampling, `Shifter` RPM/brake/speed/gear acknowledgement updates, coasting observations, and learning lifecycle from `Telemetry::on_frame_end()` so recorded frames reproduce the complete state entering `ShiftControlProcessor`.
 - [ ] Add a schema/build-validating JSONL reader and reject unsupported schemas, truncated records, non-finite decision values, and non-active/incomplete frames.
