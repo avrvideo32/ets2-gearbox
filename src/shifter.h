@@ -2,6 +2,7 @@
 #include "shift_types.h"
 #include "config.h"
 #include "input_device.h"
+#include "time_source.h"
 #include <chrono>
 #include <functional>
 
@@ -16,6 +17,10 @@ class Shifter
 {
 public:
     Shifter() = default;
+    void set_time_source(std::shared_ptr<const TimeSource> time_source)
+    {
+        time_source_ = time_source ? time_source : default_time_source();
+    }
 
     void on_rpm_tick(float elapsed_updates = 1.0f);
 
@@ -198,6 +203,7 @@ private:
     float uphill_bad_upshift_cooldown_updates_ = 0.0f;
 
     float post_shift_drive_grace_updates_ = 0.0f;
+    std::shared_ptr<const TimeSource> time_source_ = default_time_source();
 };
 
 }

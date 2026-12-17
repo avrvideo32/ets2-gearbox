@@ -10,6 +10,7 @@
 #include "telemetry_registration.h"
 #include "telemetry.h"
 #include "telemetry_trace.h"
+#include "time_source.h"
 #include "scssdk_input.h"
 #include "scssdk_telemetry.h"
 #include "common/scssdk_telemetry_common_configs.h"
@@ -25,6 +26,7 @@
 #include <exception>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <streambuf>
 #include <stdexcept>
@@ -138,6 +140,37 @@ inline int run_all()
 namespace
 {
 using namespace ecodrive;
+
+class ManualTimeSource final : public TimeSource
+{
+public:
+    ManualTimeSource()
+        : monotonic_(std::chrono::seconds(1000)),
+          wall_(std::chrono::seconds(1800000000))
+    {
+    }
+
+    std::chrono::steady_clock::time_point monotonic_now() const override
+    {
+        return monotonic_;
+    }
+
+    std::chrono::system_clock::time_point wall_now() const override
+    {
+        return wall_;
+    }
+
+    void advance(std::chrono::steady_clock::duration elapsed)
+    {
+        monotonic_ += elapsed;
+        wall_ += std::chrono::duration_cast<std::chrono::system_clock::duration>(
+            elapsed);
+    }
+
+private:
+    std::chrono::steady_clock::time_point monotonic_;
+    std::chrono::system_clock::time_point wall_;
+};
 
 void quiet_log(const char*)
 {
@@ -594,13 +627,18 @@ struct TelemetryIntegrationFixture
     FakeSCSHost host;
     FakeSCSInputHost input_host;
     InputDevice input;
+    std::shared_ptr<const TimeSource> time_source;
     Telemetry telemetry;
     scs_result_t initialization_result = SCS_RESULT_generic_error;
 
     explicit TelemetryIntegrationFixture(
         const std::string& failed_channel = {},
-        const std::string& config_path = {})
-        : telemetry(input, config_path)
+        const std::string& config_path = {},
+        std::shared_ptr<const TimeSource> injected_time_source = {})
+        : time_source(injected_time_source
+              ? injected_time_source
+              : default_time_source()),
+          telemetry(input, config_path, time_source)
     {
         host.fail_channel_name = failed_channel;
         g_fake_scs_host = &host;
@@ -10173,4 +10211,142 @@ TEST_CASE(adaptive_learning_failed_acknowledgements_reduce_confidence)
     CHECK_NEAR(
         learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f),
         1100.0f, 0.001f);
+}
+
+
+TEST_CASE(input_device_cruise_resume_retry_uses_injected_monotonic_clock)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    InputDevice input;
+    input.set_time_source(clock);
+
+    CHECK(input.request_command(InputDevice::Command::cruise_resume));
+    scs_input_event_t event{};
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+
+    // The first poll arms the delayed retry. Only the injected monotonic clock
+    // can make it eligible; wall-clock scheduling is not involved.
+    CHECK_EQ(input.handle_event(&event, first), SCS_RESULT_not_found);
+    clock->advance(std::chrono::milliseconds(16));
+    CHECK_EQ(input.handle_event(&event, first), SCS_RESULT_not_found);
+    clock->advance(std::chrono::milliseconds(1));
+    CHECK_EQ(input.handle_event(&event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK(event.value_bool.value != 0);
+
+    // Every emitted press still receives its normal release.
+    CHECK_EQ(input.handle_event(&event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+TEST_CASE(shifter_automatic_cooldown_uses_injected_monotonic_clock)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    InputDevice input;
+    input.set_time_source(clock);
+    Shifter shifter;
+    shifter.set_time_source(clock);
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    Config config;
+    config.multi_upshift_enabled = false;
+    config.cruise_economy_enabled = false;
+    config.load_adaptive_shifting_enabled = false;
+    config.grade_detection_enabled = false;
+    config.speed_limit_awareness_enabled = false;
+    config.automatic_shift_cooldown_ms = 250;
+    const PowertrainContext context = standard_powertrain();
+
+    shifter.update_automatic_shifter(
+        input, 4, 1230.0f, 15.0f, 0.0f, 0.25f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
+
+    scs_input_event_t event{};
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+    CHECK_EQ(input.handle_event(&event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(input.handle_event(&event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Telemetry confirms the requested intermediate gear. The next upshift
+    // observes the same 250 ms cooldown as production.
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 15.0f, context);
+    CHECK(!shifter.is_shift_in_progress());
+    shifter.on_rpm_tick(100.0f);
+
+    shifter.update_automatic_shifter(
+        input, 5, 1230.0f, 16.0f, 0.0f, 0.25f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+
+    clock->advance(std::chrono::milliseconds(249));
+    shifter.update_automatic_shifter(
+        input, 5, 1230.0f, 16.0f, 0.0f, 0.25f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+
+    clock->advance(std::chrono::milliseconds(1));
+    shifter.update_automatic_shifter(
+        input, 5, 1230.0f, 16.0f, 0.0f, 0.25f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
+}
+
+TEST_CASE(adaptive_learning_timestamps_use_injected_wall_clock)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    AdaptiveLearner learner;
+    learner.set_time_source(clock);
+
+    learner.start_observation(5, 6, 40.0f, 0.50f, -0.02f);
+    learner.finish_observation(39.6f, 1300.0f, false, false, {});
+    const auto expected_first = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(
+            clock->wall_now().time_since_epoch()).count());
+    CHECK_EQ(
+        learner.learning_for(5, 6, 0.50f, -0.02f).last_updated_unix_seconds,
+        expected_first);
+
+    clock->advance(std::chrono::hours(24));
+    learner.start_observation(5, 6, 40.0f, 0.50f, -0.02f);
+    learner.finish_observation(39.6f, 1310.0f, false, false, {});
+    CHECK_EQ(
+        learner.learning_for(5, 6, 0.50f, -0.02f).last_updated_unix_seconds,
+        expected_first + 24ull * 60ull * 60ull);
+}
+
+TEST_CASE(telemetry_channel_freshness_uses_injected_monotonic_clock)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    TelemetryIntegrationFixture fixture({}, {}, clock);
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    fixture.emit_required_samples(
+        1400.0f, 15.0f, 0.0f, 0.0f, 0.0f, 5, 0.0f);
+    CHECK(fixture.host.emit_frame_end());
+
+    clock->advance(std::chrono::milliseconds(2001));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(),
+        fixture.host.log_messages.end(),
+        [](const std::string& message)
+        {
+            return message.find(
+                "required telemetry is missing or stale") != std::string::npos;
+        }));
 }

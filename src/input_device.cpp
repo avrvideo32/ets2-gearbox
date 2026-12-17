@@ -11,11 +11,6 @@ namespace ecodrive
         constexpr std::int64_t CRUISE_RESUME_INITIAL_DELAY_NS = 16500000LL;
         constexpr std::int64_t CRUISE_RESUME_RETRY_COOLDOWN_NS = 34000000LL;
 
-        std::int64_t monotonic_time_ns()
-        {
-            return std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-        }
     }
 
     InputDevice::InputDevice()
@@ -242,6 +237,13 @@ namespace ecodrive
         // aligned with the coasting controller's preserved handoff state. A
         // true lifecycle reset explicitly opts out and drops unsent inputs.
         set_clutch_hold(false);
+    }
+
+    void InputDevice::set_time_source(
+        std::shared_ptr<const TimeSource> time_source)
+    {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        time_source_ = time_source ? time_source : default_time_source();
     }
 
     void InputDevice::set_logger(std::function<void(const char*)> logger)
@@ -493,7 +495,7 @@ namespace ecodrive
         {
             cruise_resume_attempts_left_.store(CRUISE_RESUME_MAX_ATTEMPTS, std::memory_order_release);
             cruise_resume_next_attempt_ns_.store(
-                monotonic_time_ns() + CRUISE_RESUME_INITIAL_DELAY_NS,
+                monotonic_time_ns(*time_source_) + CRUISE_RESUME_INITIAL_DELAY_NS,
                 std::memory_order_release);
             log_message("EcoDrive: cruise resume queued; protected recovery started.");
         }
@@ -501,7 +503,7 @@ namespace ecodrive
         unsigned attempts_left = cruise_resume_attempts_left_.load(std::memory_order_acquire);
         if (attempts_left > 0)
         {
-            const std::int64_t current_time_ns = monotonic_time_ns();
+            const std::int64_t current_time_ns = monotonic_time_ns(*time_source_);
             const std::int64_t next_attempt_ns =
                 cruise_resume_next_attempt_ns_.load(std::memory_order_acquire);
             if (next_attempt_ns > 0 && current_time_ns < next_attempt_ns)

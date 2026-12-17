@@ -1051,7 +1051,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         g >= effective_max_gear ||
         !context.has_ratio_for_gear(g + 1) ||
         context.calculate_engine_rpm(g + 1, s) >= 850.0f;
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = time_source_->monotonic_now();
     const auto elapsed_shift_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_automatic_shift_time_).count();
     const bool normal_upshift_allowed =
         (!cruise || !config.cruise_economy_enabled) &&

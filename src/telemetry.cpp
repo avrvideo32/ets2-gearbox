@@ -54,12 +54,6 @@ constexpr float MAX_ELAPSED_TIMER_SECONDS = 0.25f;
 constexpr float GRADE_EMA_TIME_CONSTANT_SECONDS = 0.1582f;
 constexpr std::int64_t REQUIRED_TELEMETRY_STALE_NS = 2000000000LL;
 
-std::int64_t monotonic_time_ns()
-{
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
 std::string current_module_path()
 {
     // Resolve the module containing this code rather than relying on the DLL
@@ -155,7 +149,7 @@ bool write_learning_snapshot_atomically(
 } // namespace
 
 Telemetry::Telemetry(InputDevice& input_device)
-    : input_device_(input_device)
+    : Telemetry(input_device, {}, default_time_source())
 {
 }
 
@@ -179,9 +173,21 @@ float update_grade_ema(
 }
 
 Telemetry::Telemetry(InputDevice& input_device, std::string config_path)
-    : input_device_(input_device),
-      config_path_(std::move(config_path))
+    : Telemetry(input_device, std::move(config_path), default_time_source())
 {
+}
+
+Telemetry::Telemetry(
+    InputDevice& input_device,
+    std::string config_path,
+    std::shared_ptr<const TimeSource> time_source)
+    : input_device_(input_device),
+      config_path_(std::move(config_path)),
+      time_source_(time_source ? time_source : default_time_source())
+{
+    input_device_.set_time_source(time_source_);
+    shifter_.set_time_source(time_source_);
+    adaptive_learner_.set_time_source(time_source_);
 }
 
 void Telemetry::reset_control_state_after_input_inactivity()
@@ -498,7 +504,7 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
     if (!name || !value)
         return;
 
-    const std::int64_t stamp = monotonic_time_ns();
+    const std::int64_t stamp = monotonic_time_ns(*time_source_);
     if (std::strcmp(name, CHANNEL_RPM) == 0 && value->type == SCS_VALUE_TYPE_float)
     {
         const float sample = value->value_float.value;
@@ -1328,7 +1334,7 @@ void Telemetry::record_trace_frame(
         log("EcoDrive: bounded telemetry trace started at ecodrive-trace.jsonl; the previous capture, if any, was rotated to ecodrive-trace.jsonl.previous.");
     }
 
-    const std::int64_t now_ns = monotonic_time_ns();
+    const std::int64_t now_ns = monotonic_time_ns(*time_source_);
     const auto fresh = [now_ns](const std::atomic<std::int64_t>& updated)
     {
         const std::int64_t stamp = updated.load(std::memory_order_relaxed);
@@ -1539,7 +1545,7 @@ void Telemetry::record_trace_frame(
 
 void Telemetry::on_frame_end()
 {
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = time_source_->monotonic_now();
     retry_pending_learning_saves();
     float dt = 0.0f;
     if (last_frame_time_.time_since_epoch().count() > 0)
@@ -1604,7 +1610,7 @@ void Telemetry::on_frame_end()
         input_inactive_warning_active_ = false;
     }
 
-    const std::int64_t now_ns = monotonic_time_ns();
+    const std::int64_t now_ns = monotonic_time_ns(*time_source_);
     const auto fresh = [now_ns](const std::atomic<std::int64_t>& updated)
     {
         const std::int64_t stamp = updated.load(std::memory_order_relaxed);
@@ -1990,7 +1996,7 @@ void Telemetry::on_frame_end()
         }
         truck_knowledge_catalog_.cards()[active_truck_card_index_]
             .last_used_unix_seconds =
-                static_cast<std::uint64_t>(std::max<std::time_t>(0, std::time(nullptr)));
+                static_cast<std::uint64_t>(std::max<std::time_t>(0, std::chrono::system_clock::to_time_t(time_source_->wall_now())));
         save_truck_knowledge_catalog();
     }
 
@@ -2147,7 +2153,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
 
     save_learning_for_current_truck();
     adaptive_learner_.reset();
-    last_learning_save_time_ = std::chrono::steady_clock::now();
+    last_learning_save_time_ = time_source_->monotonic_now();
     learning_truck_id_ = truck_id;
     learning_file_path_ = learning_path_for_id(truck_id);
 
@@ -2277,13 +2283,13 @@ void Telemetry::save_learning_for_current_truck()
     std::ostringstream serialized;
     if (!adaptive_learner_.save_to_stream(serialized))
     {
-        last_learning_save_time_ = std::chrono::steady_clock::now();
+        last_learning_save_time_ = time_source_->monotonic_now();
         log("EcoDrive: failed to serialize adaptive learning data.");
         return;
     }
 
     const std::string snapshot = serialized.str();
-    last_learning_save_time_ = std::chrono::steady_clock::now();
+    last_learning_save_time_ = time_source_->monotonic_now();
     if (!write_learning_snapshot_atomically(learning_file_path_, snapshot))
     {
         pending_learning_saves_.remember(learning_file_path_, snapshot);
@@ -2300,7 +2306,7 @@ void Telemetry::retry_pending_learning_saves(bool force)
     if (pending_learning_saves_.empty())
         return;
 
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = time_source_->monotonic_now();
     if (!force &&
         last_pending_learning_retry_time_.time_since_epoch().count() != 0 &&
         now - last_pending_learning_retry_time_ < std::chrono::minutes(1))
@@ -2451,7 +2457,7 @@ void Telemetry::flush_active_truck_card()
     truck_knowledge_catalog_.cards()[active_truck_card_index_]
         .last_used_unix_seconds =
             static_cast<std::uint64_t>(
-                std::max<std::time_t>(0, std::time(nullptr)));
+                std::max<std::time_t>(0, std::chrono::system_clock::to_time_t(time_source_->wall_now())));
     save_truck_knowledge_catalog();
 }
 
@@ -2472,7 +2478,7 @@ void Telemetry::save_truck_knowledge_catalog()
     }
 
     const std::string snapshot = serialized.str();
-    last_catalog_save_time_ = std::chrono::steady_clock::now();
+    last_catalog_save_time_ = time_source_->monotonic_now();
     if (!write_learning_snapshot_atomically(
             truck_knowledge_file_path_, snapshot))
     {

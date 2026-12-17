@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scssdk_input_device.h"
+#include "time_source.h"
 
 #include <atomic>
 #include <array>
@@ -57,6 +58,7 @@ namespace ecodrive
         }
 
         void set_logger(std::function<void(const char*)> logger);
+        void set_time_source(std::shared_ptr<const TimeSource> time_source);
         void set_clutch_hold(bool hold);
         bool is_clutch_held() const;
         Command pending_command() const
@@ -121,6 +123,8 @@ namespace ecodrive
         static constexpr unsigned INPUT_GEARBOX_MODE_TOGGLE = 5;
         static constexpr unsigned INPUT_GEAR_DRIVE = 6;
         static constexpr unsigned INPUT_COUNT = 7;
+
+        std::shared_ptr<const TimeSource> time_source_ = default_time_source();
 
         scs_input_device_input_t inputs_[INPUT_COUNT]{};
         scs_input_device_t device_{};

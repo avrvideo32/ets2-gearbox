@@ -1,9 +1,9 @@
 # EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-17  
-Current source reviewed: `main` at `a30d22a1853c2d9be44bda45b806a4de6cb6b841` (PRs #42, #43 and #44 merged).  
+Current source reviewed: `main` at `8dc4fccaa3043127b997ee16a1ce718f6457a773` (PRs #42–#45 merged).  
 Latest log reviewed: `ecodrive7.log` (5,594 lines; uploaded 2026-12-16; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
-Open change: [PR #45](https://github.com/avrvideo32/ets2-gearbox/pull/45) adds opt-in bounded telemetry trace capture; Debug/Release CI run [#50054157654](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50054157654) passed on head `9aa0ce15`. Deterministic decision replay remains a follow-on. Case 39 persistence recovery (PR #44) is merged.  
+PR #45 is merged; its trace-capture CI run [#50054157654](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50054157654) passed, and the merge commit's push workflow #622 passed. PR #46 introduces the injectable-clock prerequisite for deterministic replay; the JSONL replay runner remains open. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 Older log reviews and implementation history below are retained as historical evidence. Current priorities from the December 17 codebase audit are recorded at the end. Passing CI does not validate SCS input behavior in ETS2/ATS.
@@ -435,7 +435,7 @@ This section supersedes the older suggested work order above. It was initially b
   - **Automated proof complete:** Debug/Release build and CTest plus Release DLL upload passed in workflow #50043715864 on head `9350b751`. Cases cover mixed corruption, duplicate IDs, dependent/orphan rows, unknown records, truncated rows, invalid headers, all-invalid files, adaptive schema v3 recovery and sanitized round-trips.
   - **Merged:** PR #44 was merged on 2026-12-17 as `a30d22a`; `main` now includes the recovery fix and corrected TODO.
 
-- [x] **P1 — Add an opt-in bounded telemetry trace capture foundation (PR #45 ready for review).** This is the data-capture prerequisite for deterministic replay, not the replay engine itself.
+- [x] **P1 — Add an opt-in bounded telemetry trace capture foundation (PR #45 merged).** This is the data-capture prerequisite for deterministic replay, not the replay engine itself.
   - Capture is off by default. `telemetry_trace_enabled` and `telemetry_trace_max_file_mb` are live-reloadable; the configured file cap is clamped to 1–64 MB (default 16 MB).
   - JSONL session records include the build identifier; frame index/status/elapsed updates; truck identity and reported gearbox ratios; differential, RPM limit, wheel-radius calibration, load, grade, retarder/motor-brake and speed-limit context; telemetry values; per-channel availability and freshness; controller/handoff/shift state; pending commands and input-device inactivity generation; and a full configuration snapshot.
   - SCS input callback records actual emitted press/release edges in a fixed 64-event ring, including sequence numbers and overflow count. Queued commands are kept separate from events that actually reached SCS.
@@ -444,6 +444,13 @@ This section supersedes the older suggested work order above. It was initially b
   - In-game validation still needed to inspect generated `ecodrive-trace.jsonl`, confirm its file placement/size/rotation, and verify trace capture has no perceptible driving-frame impact.
 
 ### P1 follow-on — deterministic replay engine remains open
+
+- [x] **P1 — Add a shared injectable time source (PR #46).** `Telemetry` owns one source and passes it to input retries, automatic shift cooldowns, and adaptive-learning timestamps/confidence decay.
+  - Production constructors retain the real steady/system clock by default. Test/replay code can inject one manually advanced source.
+  - Monotonic time now drives telemetry freshness, frame elapsed time, automatic-shift cooldowns, and delayed cruise-resume retries. Wall time drives adaptive sample timestamps and confidence decay.
+  - **Automated proof:** fixed 16.5 ms cruise-resume retry boundary, 250 ms automatic upshift cooldown boundary, deterministic persisted adaptive timestamps, and telemetry staleness at the injected-time threshold.
+  - **CI validation complete:** Windows Debug/Release builds, both CTest suites, and Release DLL artifact upload passed in workflow [#623](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50060883849) on PR head `ec6636a6`.
+  - This is a prerequisite only; no trace has been parsed or replayed yet.
 
 - [ ] Extract the stateful frame-sampling and decision/acknowledgement pipeline from `Telemetry::on_frame_end()` behind a reusable frame-processing interface.
 - [ ] Add a trace reader that validates schema/build metadata and feeds recorded telemetry/configuration frames through that exact runtime decision code.
@@ -460,7 +467,7 @@ Perform the outstanding M14/M22–M26 in-game checks, especially input deactivat
   - Continue treating per-gear observations as diagnostic only until the validation in the per-gear pipeline section passes and a separate controlled recommendation design is approved.
   - **Automated proof:** outlier rejection, stable versus noisy samples, count/variance persistence, legacy catalogue migration, and proof that diagnostic profiles do not influence shifting.
 
-- [ ] **P2 — Reconcile README, architecture, configuration and manual-validation documentation with current code.** PR #41 is now merged and PR #42 updates the inactivity contract in the README, architecture notes and M14/M24 manual checks. After PR #42 is merged, recheck all four documents together for any remaining drift: saved-target crossing must not be described as a recovery trigger, emitted mode toggles must not be described as confirmed game-mode readback, and truck warm-up wording must consistently state the current 300-second requirement.
+- [ ] **P2 — Reconcile README, architecture, configuration and manual-validation documentation with current code.** PRs #41–#45 are merged and PR #42 updates the inactivity contract in the README, architecture notes and M14/M24 manual checks. Recheck all four documents together for any remaining drift: saved-target crossing must not be described as a recovery trigger, emitted mode toggles must not be described as confirmed game-mode readback, and truck warm-up wording must consistently state the current 300-second requirement.
   - Keep the current distinction between active-input telemetry pauses (which may preserve a handoff) and actual input-device inactivity (which abandons it).
   - Update M1/M13/M14/M22–M26 expectations only when the implementation contract is settled. Do not describe an emitted mode toggle as confirmed game-mode readback.
 - [ ] **P2 — Rename misleading ratio-availability helper.** `PowertrainContext::has_exact_ratios()` currently returns true when at least one usable ratio exists, not when every forward gear has an exact ratio. Rename it to communicate that it means usable ratio data (or change the semantics only after auditing all callers), and keep complete/contiguous-ratio checks explicit where multi-step calculations require them.
@@ -476,9 +483,9 @@ The following useful features are already tracked in **Future improvements — s
 - Gradual, explainable learned adjustments with confidence gates and rollback.
 
 ### Current execution order
-1. Complete PR #42 and PR #43 review/merge, then perform the outstanding M14/M23/M24/M26 in-game validation.
-2. Implement partial-corruption persistence recovery (Case 39).
-3. Build opt-in telemetry trace capture and deterministic replay.
-4. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
-5. Reconcile all documentation and finish the corresponding manual checks.
-6. Return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
+1. Complete the deterministic trace reader/replay driver on top of the merged trace recorder and injectable clock.
+2. Preserve and compare requested command intents, actually emitted input edges, and telemetry gear acknowledgements as separate replay outputs.
+3. Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity.
+4. Perform the outstanding M14/M22–M26 in-game validation and inspect a real trace capture for file placement, completeness and frame impact.
+5. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
+6. Reconcile remaining documentation and return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.

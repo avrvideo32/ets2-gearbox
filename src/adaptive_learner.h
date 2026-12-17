@@ -1,5 +1,6 @@
 #pragma once
 #include "learning_storage.h"
+#include "time_source.h"
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -69,6 +70,10 @@ public:
         LEARNING_SPEED_TREND_BANDS;
 
     AdaptiveLearner() : shift_learning_(LEARNING_BUCKET_COUNT) {}
+    void set_time_source(std::shared_ptr<const TimeSource> time_source)
+    {
+        time_source_ = time_source ? time_source : default_time_source();
+    }
 
     void start_observation(
         int from_gear,
@@ -182,6 +187,7 @@ private:
     unsigned learning_post_speed_delta_samples_ = 0;
     float learning_minimum_rpm_after_ = 0.0f;
     float learning_peak_rpm_after_ = 0.0f;
+    std::shared_ptr<const TimeSource> time_source_ = default_time_source();
 };
 
 }
