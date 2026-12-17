@@ -25,10 +25,18 @@ The latest committed run contains 5,594 lines from a 12-forward-gear Mercedes-Be
 
 - **Startup and telemetry:** required telemetry is initially reported missing/stale, then control resumes when current samples arrive. The optional retarder channel remains unavailable and is correctly reported as `N/A`.
 - **Cruise sailing:** two Neutral-sailing cycles are recorded. Both confirm Neutral, enter the Automatic handoff, receive a safe game-selected gear 12 (predicted landing RPM approximately 1,050 and 1,043), emit the return-to-Sequential toggle, and queue cruise resume. No neutral-restore timeout appears in this run.
-- **In-gear coasting:** 46 coast-downshift requests appear. Review the acknowledgement sequence and the live RPM recheck in the next run; PR #41 proposes to make the calculated multi-gear coast target progress as one acknowledged sequence.
+- **In-gear coasting:** 46 coast-downshift requests appear. PR #41 changes the calculated multi-gear coast target into one telemetry-acknowledged sequence: each adjacent downshift waits for the actual gear readback, and the next step is rechecked against current-speed landing RPM.
 - **Multi-upshift:** no `MULTI UPSHIFT` diagnostic appears. A dedicated acceleration run is still needed for M1; absence from this log is not proof that the feature is broken.
 - **Fuel:** the largest visible `FuelMinuteSamples` value is 31. This confirms that minute checkpoints are being counted, not that the resulting fuel-consumption magnitude is accurate. Keep the dashboard comparison open.
 - **Cruise-economy rejections:** six rejected upshifts are recorded. Continue the heavy-cargo hill validation in M2/M25 and check that protective downshifts remain available.
+### PR #41 — branch changes and validation status
+
+- **Cruise-sailing entry:** the branch removes the ordinary 60-update in-gear coast debounce from cruise sailing. With physical and effective throttle released, it starts on the first eligible frame at least 0.25 m/s above the cruise target; the +2.5 m/s overspeed exit remains a separate safety limit.
+- **Cruise-economy anti-hunting:** when the next gear ratio is available, the branch requires predicted landing RPM to meet the adaptive economy floor. It also delays economy upshifts until road speed is within 0.5 m/s of the cruise target. Protective load downshifts remain available, and the existing behavior is retained when ratio data are unavailable.
+- **Sequential input research:** [Supric's public AT-plugin notes](https://forum.scssoft.com/viewtopic.php?start=110&t=49772) describe simulated sequential key presses and throttle-adaptive timing; they do not establish a universal safe fixed delay. EcoDrive advances its coasting sequence on gear-telemetry acknowledgement instead. [SCS's Smart Sequential documentation](https://blog.scssoft.com/2022/05/euro-truck-simulator-2-144-update.html) should be included in manual checks with the option both enabled and disabled.
+- **Automated coverage added in the branch:** immediate cruise-sailing entry, acknowledged two-step coasting, changed-speed landing-RPM rejection, and the landing-RPM / cruise-target economy-upshift guards.
+- **Validation remains open:** PR #41 still needs its own Windows Debug/Release CI and CTest results, followed by focused in-game checks. The existing `ecodrive7.log` predates the branch and is not evidence that these changes work in ETS2.
+
 
 ## Historical block review: `ecodrive6.log`
 

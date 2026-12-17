@@ -41,6 +41,7 @@ constexpr float CRUISE_SPEED_LOSS_TO_REJECT = 0.15f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_DELTA = 0.003f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED = 12.0f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED = 18.0f;
+constexpr float CRUISE_ECONOMY_TARGET_TOLERANCE_MPS = 0.5f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_GAIN_MPS = 0.15f;
 constexpr float NEUTRAL_RECOVERY_UPSHIFT_RPM = 1800.0f;
 constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
@@ -1112,6 +1113,18 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (config.adaptive_learning_enabled) adaptive_floor = learner.calculate_cruise_rpm_floor(g, speed_delta, t, config.cruise_economy_min_rpm);
     const bool failed_gear_blocked =
         cruise_block_updates_ > 0 && cruise_blocked_upshift_gear_ == g + 1;
+    const float next_economy_landing_rpm =
+        context.has_ratio_for_gear(g + 1)
+            ? context.calculate_engine_rpm(g + 1, s)
+            : 0.0f;
+    const bool economy_landing_ok =
+        !context.has_ratio_for_gear(g + 1) ||
+        (std::isfinite(next_economy_landing_rpm) &&
+         next_economy_landing_rpm >= adaptive_floor);
+    const bool cruise_speed_close_enough =
+        std::isfinite(cruise_target) &&
+        cruise_target > 0.1f &&
+        s >= cruise_target - CRUISE_ECONOMY_TARGET_TOLERANCE_MPS;
     const bool economy_allowed =
         config.cruise_economy_enabled &&
         cruise &&
@@ -1125,6 +1138,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         speed_delta > -CRUISE_ECONOMY_SPEED_LOSS_DELTA &&
         load_downshift_upshift_block_updates_ == 0 &&
         exact_landing_ok &&
+        economy_landing_ok &&
+        cruise_speed_close_enough &&
         r >= adaptive_floor &&
         cruise_economy_cooldown_updates_ == 0 &&
         !failed_gear_blocked;
@@ -1281,6 +1296,50 @@ void Shifter::on_gear_update(
 
         if (multi_shift_progress)
         {
+            // Road speed may change during the first acknowledged step. Recheck
+            // the next adjacent coast ratio before sending another gear-down pulse.
+            if (cancelled_purpose == ShiftPurpose::coast_downshift)
+            {
+                const int next_gear = g - 1;
+                const float rpm_limit =
+                    std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+                        ? context.rpm_limit
+                        : 2300.0f;
+                const float safe_landing_rpm_limit =
+                    std::max(800.0f, rpm_limit - 200.0f);
+                const float landing_rpm =
+                    context.calculate_engine_rpm(next_gear, current_speed);
+                if (!context.has_ratio_for_gear(next_gear) ||
+                    !std::isfinite(landing_rpm) ||
+                    landing_rpm <= 0.0f ||
+                    landing_rpm > safe_landing_rpm_limit)
+                {
+                    if (config.shift_logging && logger)
+                    {
+                        char message[220];
+                        std::snprintf(
+                            message, sizeof(message),
+                            "EcoDrive: COAST multi-step stopped at gear %d; next gear %d is no longer RPM-safe at %.2f m/s.",
+                            g, next_gear, std::fabs(current_speed));
+                        logger(message);
+                    }
+                    tracker.on_shift_confirmed(
+                        cancelled_purpose, multi_shift_start_gear_, g);
+                    post_shift_drive_grace_updates_ =
+                        POST_SHIFT_DRIVE_GRACE_UPDATES;
+                    input.cancel_gear_command();
+                    shift_in_progress_ = false;
+                    requested_gear_ = 0;
+                    shift_purpose_ = ShiftPurpose::none;
+                    shift_wait_updates_ = 0.0f;
+                    set_multi_shift_active(false, 0);
+                    coasting.stop_gear_coasting();
+                    coasting.set_remembered_gear(g);
+                    learner.cancel_observation();
+                    return;
+                }
+            }
+
             const bool shifting_up = requested_gear_ > multi_shift_start_gear_;
             const InputDevice::Command next_command = shifting_up
                 ? InputDevice::Command::gear_up

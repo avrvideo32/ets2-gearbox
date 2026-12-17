@@ -969,13 +969,23 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
     ShiftPurpose purpose = shifter_.shift_purpose();
     float wait_updates = shifter_.shift_wait_updates();
 
+    const bool coast_shift_in_progress =
+        shift_prog && purpose == ShiftPurpose::coast_downshift;
     if (coasting_.is_in_gear_coasting() &&
         (driver_throttle > THROTTLE_RELEASE_THRESHOLD ||
-         sim_throttle > THROTTLE_RELEASE_THRESHOLD ||
+         (!coast_shift_in_progress &&
+          sim_throttle > THROTTLE_RELEASE_THRESHOLD) ||
          cruise_active() ||
          shifter_.is_brake_active()))
     {
         coasting_.stop_gear_coasting();
+        if (coast_shift_in_progress)
+        {
+            // Let any delivered pulse release normally, but do not continue
+            // the remaining sequence after the driver or brakes intervene.
+            input_device_.cancel_gear_command();
+            shifter_.set_multi_shift_active(false, 0);
+        }
     }
 
     if (driver_throttle_available &&
@@ -1007,6 +1017,7 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
 
     if (coasting_.is_in_gear_coasting())
     {
+        const bool coast_shift_was_active = shift_prog;
         coasting_.update_gear_coasting(
             input_device_,
             current_gear,
@@ -1023,6 +1034,21 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             wait_updates,
             context,
             elapsed_updates);
+        if (!coast_shift_was_active && shift_prog &&
+            purpose == ShiftPurpose::coast_downshift)
+        {
+            const bool multi_step = req_gear < current_gear - 1;
+            shifter_.set_multi_shift_active(multi_step, current_gear);
+            if (multi_step && config_.shift_logging)
+            {
+                char message[200];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: COAST multi-step downshift %d -> %d armed; next pulse waits for gear telemetry.",
+                    current_gear, req_gear);
+                logger(message);
+            }
+        }
         shifter_.set_shift_in_progress(shift_prog);
         shifter_.set_requested_gear(req_gear);
         shifter_.set_shift_purpose(purpose);

@@ -89,6 +89,9 @@ public:
     void observe_cruise_state(bool cruise_active);
     void on_neutralize_failed(InputDevice& input);
     static constexpr float CRUISE_SAILING_MAX_OVERSPEED_MPS = 2.5f;
+    // Start near the cruise set speed while filtering only small telemetry noise.
+    static constexpr float CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS = 0.25f;
+    static constexpr float CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS = 2.0f;
 
     // FIX: added optional force_restore for safety restoration from neutral.
     bool should_restore_from_neutral(
