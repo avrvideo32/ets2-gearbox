@@ -11,6 +11,15 @@
 namespace ecodrive
 {
 
+bool ShiftControlProcessor::is_replayable_frame(
+    const TelemetryTraceFrame& frame) noexcept
+{
+    return frame.status == "active" &&
+           frame.required_telemetry_ready &&
+           frame.truck_configuration_complete &&
+           frame.input_device_active;
+}
+
 ShiftControlFrame ShiftControlProcessor::from_trace_frame(
     const TelemetryTraceFrame& trace)
 {
