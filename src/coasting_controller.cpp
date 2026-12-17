@@ -643,10 +643,10 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
         {
             if (force_restore)
                 reason = "forced safety restore";
-            else if (cruise_restore_needed)
-                reason = "saved cruise speed threshold";
-            else if (driver_restore_needed || standstill_takeoff_request)
-                reason = "driver/cruise drive request";
+            else if (driver_restore_needed)
+                reason = "driver/power request";
+            else if (standstill_takeoff_request)
+                reason = "standstill takeoff request";
             else
                 reason = "low-speed safety restore";
         }
