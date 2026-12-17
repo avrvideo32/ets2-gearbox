@@ -1735,47 +1735,6 @@ void Telemetry::on_frame_end()
         : 0.0f;
     previous_speed_ = speed_abs;
 
-    // Apply learned guidance only for a warmed-up exact truck card and fresh,
-    // steady, powered telemetry. Cargo and grade are matched to the same bands
-    // used by observation collection; missing context simply falls back.
-    if (config_.adaptive_learning_enabled &&
-        config_.grade_detection_enabled &&
-        active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
-        truck_knowledge_catalog_.training_complete(active_truck_card_index_) &&
-        grade_fresh && acceleration_fresh &&
-        gear_stable_for_learning && current_gear > 1 &&
-        current_gear <= effective_max_gear() &&
-        speed_abs >= 5.0f && sim_throttle >= 0.10f &&
-        clutch <= 0.05f && brake <= 0.02f &&
-        !shifter_.is_shift_in_progress() &&
-        !coasting_.is_cruise_sailing() &&
-        !context.motor_brake_active && context.retarder_level == 0)
-    {
-        const float lower_landing_rpm =
-            context.has_ratio_for_gear(current_gear - 1)
-                ? context.calculate_engine_rpm(current_gear - 1, speed_abs)
-                : 0.0f;
-        const float higher_landing_rpm =
-            context.has_ratio_for_gear(current_gear + 1)
-                ? context.calculate_engine_rpm(current_gear + 1, speed_abs)
-                : 0.0f;
-        const TruckGearShiftAdjustment learned =
-            truck_knowledge_catalog_.estimate_shift_adjustment(
-                active_truck_card_index_, current_gear,
-                context.cargo_mass_kg, context.grade_percent,
-                sim_throttle, rpm, lower_landing_rpm, higher_landing_rpm,
-                longitudinal_acceleration, speed_delta_);
-        context.learned_upshift_rpm_bias = learned.upshift_rpm_bias;
-        context.learned_load_downshift_rpm_bias =
-            learned.load_downshift_rpm_bias;
-        context.learned_upshift_confidence = learned.upshift_confidence;
-        context.learned_downshift_confidence = learned.downshift_confidence;
-        context.learned_upshift_samples =
-            static_cast<std::uint64_t>(learned.upshift_samples);
-        context.learned_downshift_samples =
-            static_cast<std::uint64_t>(learned.downshift_samples);
-    }
-
     const bool engine_was_running = engine_running_;
     engine_running_ = rpm >= ENGINE_RUNNING_RPM_THRESHOLD;
 
@@ -1837,9 +1796,56 @@ void Telemetry::on_frame_end()
 
     const int min_gear = minimum_gear_.load(std::memory_order_relaxed);
     PowertrainContext context;
+    bool grade_fresh = false;
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         context = powertrain_context_;
+        const std::int64_t grade_stamp = last_world_placement_update_ns_;
+        const std::int64_t current_stamp = monotonic_time_ns(*time_source_);
+        grade_fresh =
+            grade_stamp > 0 && current_stamp >= grade_stamp &&
+            current_stamp - grade_stamp <= REQUIRED_TELEMETRY_STALE_NS;
+    }
+
+    // Apply learned guidance only for a warmed-up exact truck card and fresh,
+    // steady, powered telemetry. Cargo and grade are matched to the same bands
+    // used by observation collection; missing context simply falls back.
+    if (config_.adaptive_learning_enabled &&
+        config_.grade_detection_enabled &&
+        active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
+        truck_knowledge_catalog_.training_complete(active_truck_card_index_) &&
+        grade_fresh && acceleration_fresh &&
+        gear_stable_for_learning && current_gear > 1 &&
+        current_gear <= effective_max_gear() &&
+        speed_abs >= 5.0f && sim_throttle >= 0.10f &&
+        clutch <= 0.05f && brake <= 0.02f &&
+        !shifter_.is_shift_in_progress() &&
+        !coasting_.is_cruise_sailing() &&
+        !context.motor_brake_active && context.retarder_level == 0)
+    {
+        const float lower_landing_rpm =
+            context.has_ratio_for_gear(current_gear - 1)
+                ? context.calculate_engine_rpm(current_gear - 1, speed_abs)
+                : 0.0f;
+        const float higher_landing_rpm =
+            context.has_ratio_for_gear(current_gear + 1)
+                ? context.calculate_engine_rpm(current_gear + 1, speed_abs)
+                : 0.0f;
+        const TruckGearShiftAdjustment learned =
+            truck_knowledge_catalog_.estimate_shift_adjustment(
+                active_truck_card_index_, current_gear,
+                context.cargo_mass_kg, context.grade_percent,
+                sim_throttle, rpm, lower_landing_rpm, higher_landing_rpm,
+                longitudinal_acceleration, speed_delta_);
+        context.learned_upshift_rpm_bias = learned.upshift_rpm_bias;
+        context.learned_load_downshift_rpm_bias =
+            learned.load_downshift_rpm_bias;
+        context.learned_upshift_confidence = learned.upshift_confidence;
+        context.learned_downshift_confidence = learned.downshift_confidence;
+        context.learned_upshift_samples =
+            static_cast<std::uint64_t>(learned.upshift_samples);
+        context.learned_downshift_samples =
+            static_cast<std::uint64_t>(learned.downshift_samples);
     }
 
     // Observe real gear changes, including driver-selected shifts. These samples
