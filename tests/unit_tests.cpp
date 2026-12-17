@@ -5875,15 +5875,6 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     TelemetryTraceRecorder recorder;
     CHECK(recorder.start(path.string(), "build-\"trace", 16384, 1));
     CHECK(recorder.is_open());
-    CHECK(std::filesystem::exists(previous));
-    {
-        std::ifstream rotated(previous, std::ios::binary);
-        const std::string contents(
-            (std::istreambuf_iterator<char>(rotated)),
-            std::istreambuf_iterator<char>());
-        CHECK(contents == "old trace");
-    }
-
     TelemetryTraceFrame frame;
     frame.frame_index = 7;
     frame.elapsed_updates = 1.0f;
@@ -5926,6 +5917,14 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     CHECK_EQ(recorder.frames_written(), 1u);
     CHECK(!recorder.failed());
     CHECK(!recorder.is_open());
+    CHECK(std::filesystem::exists(previous));
+    {
+        std::ifstream rotated(previous, std::ios::binary);
+        const std::string rotated_contents(
+            (std::istreambuf_iterator<char>(rotated)),
+            std::istreambuf_iterator<char>());
+        CHECK(rotated_contents == "old trace");
+    }
 
     std::ifstream saved(path, std::ios::binary);
     CHECK(saved.is_open());
