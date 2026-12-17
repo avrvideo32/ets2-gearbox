@@ -7928,7 +7928,8 @@ TEST_CASE(shifter_corrects_stopped_high_gear_one_acknowledged_step_at_a_time)
     const auto update = [&](int gear, float elapsed)
     {
         shifter.update_automatic_shifter(input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, elapsed);
+            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log,
+            context, elapsed, -1.0f, 2);
     };
     const auto ack = [&](int from, int to)
     {
@@ -7980,7 +7981,8 @@ TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
     const auto update = [&](int gear, float speed, float elapsed)
     {
         shifter.update_automatic_shifter(input, gear, 900.0f, speed, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, elapsed);
+            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log,
+            context, elapsed, -1.0f, 2);
     };
     update(5, 0.51f, 30.0f); update(5, 0.60f, 30.0f);
     CHECK(!shifter.is_shift_in_progress());
@@ -8014,7 +8016,7 @@ TEST_CASE(shifter_standstill_takeoff_respects_clutch_and_existing_shift_interloc
         shifter.update_automatic_shifter(
             input, 5, 900.0f, 0.0f, 0.0f, 0.8f, effective_clutch,
             false, 0.0f, true, 5, true, 6, config, coasting, learner,
-            quiet_log, context, 6.0f, driver_clutch_input);
+            quiet_log, context, 6.0f, driver_clutch_input, 2);
     };
     // If player-input telemetry is unavailable, the effective clutch remains
     // the conservative fallback and suppresses correction.
@@ -8033,10 +8035,9 @@ TEST_CASE(shifter_standstill_takeoff_respects_clutch_and_existing_shift_interloc
     CHECK_EQ(event.input_index, 1u);
 }
 
-TEST_CASE(shifter_standstill_takeoff_upshifts_to_configured_gear_one_acknowledged_step_at_a_time)
+TEST_CASE(shifter_standstill_takeoff_uses_game_selected_start_gear_one_acknowledged_step_at_a_time)
 {
     Config config;
-    config.takeoff_gear = 3;
     Shifter shifter;
     InputDevice input;
     CoastingController coasting;
@@ -8050,7 +8051,7 @@ TEST_CASE(shifter_standstill_takeoff_upshifts_to_configured_gear_one_acknowledge
         shifter.update_automatic_shifter(
             input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
             false, 0.0f, false, 1, false, 6, config, coasting,
-            learner, quiet_log, context, 6.0f);
+            learner, quiet_log, context, 6.0f, -1.0f, 3);
     };
     const auto acknowledge = [&](int from, int to)
     {
@@ -8100,7 +8101,8 @@ TEST_CASE(shifter_standstill_takeoff_does_not_override_neutral_reverse_or_pendin
     const auto update = [&](int gear)
     {
         shifter.update_automatic_shifter(input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+            false, 0.0f, false, 1, false, 6, config, coasting, learner,
+            quiet_log, context, 6.0f, -1.0f, 2);
     };
     update(0); update(-1);
     CHECK(!shifter.is_shift_in_progress());
@@ -8120,12 +8122,14 @@ TEST_CASE(shifter_standstill_takeoff_waits_until_protected_recovery_ends)
     scs_input_event_t event{};
     coasting.set_restore_in_progress(true);
     shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-        false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+        false, 0.0f, false, 1, false, 6, config, coasting, learner,
+        quiet_log, context, 6.0f, -1.0f, 2);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
     coasting.set_restore_in_progress(false);
     shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-        false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+        false, 0.0f, false, 1, false, 6, config, coasting, learner,
+        quiet_log, context, 6.0f, -1.0f, 2);
     CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 4);
 }
 
