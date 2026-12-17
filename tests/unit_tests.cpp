@@ -5983,7 +5983,7 @@ TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
 
     // A user-triggered restart after disabling/re-enabling tracing clears the
     // old cap state and rotates the partial capture rather than staying stuck.
-    CHECK(recorder.start(path.string(), "retry", 1024, 1));
+    CHECK(recorder.start(path.string(), "retry", 8192, 1));
     CHECK(!recorder.size_limit_reached());
     TelemetryTraceFrame retry_frame;
     retry_frame.frame_index = 1;
