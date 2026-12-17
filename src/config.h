@@ -63,6 +63,8 @@ public:
     bool telemetry_logging;
     bool shift_logging;
     unsigned trip_summary_interval_minutes;
+    bool telemetry_trace_enabled;
+    unsigned telemetry_trace_max_file_mb;
 
 private:
     void set_defaults();
