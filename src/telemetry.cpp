@@ -254,6 +254,7 @@ void Telemetry::reset_runtime_state()
     input_throttle_channel_available_.store(false, std::memory_order_release);
     input_clutch_channel_available_.store(false, std::memory_order_release);
     speed_limit_channel_available_.store(false, std::memory_order_release);
+    world_placement_channel_available_.store(false, std::memory_order_release);
     active_job_cargo_mass_kg_ = 0.0f;
     active_job_valid_ = false;
     truck_brand_.clear();
@@ -399,6 +400,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     const bool motor_brake_registered = channel_registered(CHANNEL_MOTOR_BRAKE);
     const bool fuel_registered = channel_registered(CHANNEL_FUEL);
     const bool speed_limit_registered = channel_registered(CHANNEL_SPEED_LIMIT);
+    const bool world_placement_registered = channel_registered(CHANNEL_WORLD_PLACEMENT);
     const bool acceleration_registered = channel_registered(CHANNEL_LOCAL_ACCELERATION);
     acceleration_channel_available_.store(acceleration_registered, std::memory_order_release);
     const bool input_throttle_registered = channel_registered(CHANNEL_INPUT_THROTTLE);
@@ -417,6 +419,8 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         input_clutch_registered, std::memory_order_release);
     speed_limit_channel_available_.store(
         speed_limit_registered, std::memory_order_release);
+    world_placement_channel_available_.store(
+        world_placement_registered, std::memory_order_release);
     if (!input_clutch_registered)
         log("EcoDrive: player clutch-input telemetry unavailable; neutral recovery diagnostics cannot compare commanded input with effective clutch.");
     if (!retarder_registered)
@@ -1370,8 +1374,13 @@ void Telemetry::record_trace_frame(
     frame.status = status ? status : "unknown";
 
     PowertrainContext context;
+    bool grade_fresh = false;
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
+        const std::int64_t grade_stamp = last_world_placement_update_ns_;
+        grade_fresh =
+            grade_stamp > 0 && now_ns >= grade_stamp &&
+            now_ns - grade_stamp <= REQUIRED_TELEMETRY_STALE_NS;
         context = powertrain_context_;
         frame.truck_brand = truck_brand_;
         frame.truck_name = truck_name_;
@@ -1442,6 +1451,9 @@ void Telemetry::record_trace_frame(
     frame.speed_limit_available =
         speed_limit_channel_available_.load(std::memory_order_acquire);
     frame.speed_limit_fresh = speed_limit_fresh;
+    frame.grade_available =
+        world_placement_channel_available_.load(std::memory_order_acquire);
+    frame.grade_fresh = frame.grade_available && grade_fresh;
     frame.retarder_available =
         retarder_channel_available_.load(std::memory_order_acquire);
     frame.retarder_fresh = retarder_fresh;
