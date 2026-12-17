@@ -187,6 +187,7 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
         << ",\"fuel\":" << (frame.fuel_available ? "true" : "false")
         << ",\"acceleration\":" << (frame.acceleration_available ? "true" : "false")
         << ",\"cruise\":" << (frame.cruise_available ? "true" : "false")
+        << ",\"speed_limit\":" << (frame.speed_limit_available ? "true" : "false")
         << ",\"retarder\":" << (frame.retarder_available ? "true" : "false")
         << ",\"motor_brake\":" << (frame.motor_brake_available ? "true" : "false")
         << ",\"truck_configuration_complete\":" << (frame.truck_configuration_complete ? "true" : "false")
@@ -220,6 +221,7 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
         << ",\"in_gear_coasting\":" << (frame.in_gear_coasting ? "true" : "false")
         << ",\"coast_target_gear\":" << frame.coast_target_gear
         << ",\"cruise_sailing\":" << (frame.cruise_sailing ? "true" : "false")
+        << ",\"cruise_sailing_pending\":" << (frame.cruise_sailing_pending ? "true" : "false")
         << ",\"restore_in_progress\":" << (frame.restore_in_progress ? "true" : "false")
         << ",\"automatic_gearbox_handoff\":" << (frame.automatic_gearbox_handoff ? "true" : "false")
         << ",\"post_neutral_recovery\":" << (frame.post_neutral_recovery ? "true" : "false")
@@ -232,6 +234,9 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
         << ",\"gearbox_mode_toggle_pending\":" << (frame.gearbox_mode_toggle_pending ? "true" : "false")
         << ",\"gear_drive_pending\":" << (frame.gear_drive_pending ? "true" : "false")
         << ",\"clutch_hold_requested\":" << (frame.clutch_hold_requested ? "true" : "false")
+        << ",\"cruise_resume_pending\":" << (frame.cruise_resume_pending ? "true" : "false")
+        << ",\"gearbox_mode_toggle_press_count\":" << frame.gearbox_mode_toggle_press_count
+        << ",\"gear_drive_press_count\":" << frame.gear_drive_press_count
         << ",\"inactivity_generation\":" << frame.inactivity_generation
         << '}';
 
