@@ -3,6 +3,8 @@
 #include "scssdk_input_device.h"
 
 #include <atomic>
+#include <array>
+#include <cstddef>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -10,6 +12,13 @@
 
 namespace ecodrive
 {
+    struct InputEventRecord
+    {
+        std::uint64_t sequence = 0;
+        unsigned input_index = 0;
+        bool pressed = false;
+    };
+
     class InputDevice
     {
     public:
@@ -50,6 +59,24 @@ namespace ecodrive
         void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);
         bool is_clutch_held() const;
+        Command pending_command() const
+        {
+            return static_cast<Command>(
+                pending_command_.load(std::memory_order_acquire));
+        }
+        Command priority_gear_command() const
+        {
+            return static_cast<Command>(
+                priority_gear_command_.load(std::memory_order_acquire));
+        }
+        bool cruise_resume_pending() const
+        {
+            return cruise_resume_pending_.load(std::memory_order_acquire);
+        }
+        std::size_t drain_emitted_events(
+            InputEventRecord* destination,
+            std::size_t capacity,
+            std::uint64_t& dropped_since_last_drain);
         std::uint64_t gearbox_mode_toggle_press_count() const
         {
             return gearbox_mode_toggle_press_count_.load(std::memory_order_acquire);
@@ -73,7 +100,8 @@ namespace ecodrive
 
     private:
         void log_message(const char* message) const;
-        void log_input_event(unsigned input_index, bool pressed) const;
+        void log_input_event(unsigned input_index, bool pressed);
+        void record_emitted_event(unsigned input_index, bool pressed);
         void on_active(scs_u8_t active);
 
         static SCSAPI_VOID input_active_callback(
@@ -130,6 +158,13 @@ namespace ecodrive
 
         bool registered_ = false;
         mutable std::mutex event_mutex_;
+        static constexpr std::size_t EMITTED_EVENT_CAPACITY = 64;
+        std::array<InputEventRecord, EMITTED_EVENT_CAPACITY> emitted_event_ring_{};
+        std::uint64_t emitted_event_read_ = 0;
+        std::uint64_t emitted_event_write_ = 0;
+        std::uint64_t emitted_event_sequence_ = 0;
+        std::uint64_t emitted_event_dropped_ = 0;
+        std::uint64_t emitted_event_dropped_reported_ = 0;
         mutable std::mutex logger_mutex_;
         std::function<void(const char*)> logger_;
     };
