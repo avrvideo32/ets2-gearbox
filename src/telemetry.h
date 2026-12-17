@@ -186,6 +186,7 @@ private:
     std::atomic<bool> cruise_channel_available_{false};
     std::atomic<bool> motor_brake_channel_available_{false};
     std::atomic<bool> fuel_channel_available_{false};
+    std::atomic<bool> input_throttle_channel_available_{false};
     std::atomic<bool> input_clutch_channel_available_{false};
     std::atomic<bool> speed_limit_channel_available_{false};
 
