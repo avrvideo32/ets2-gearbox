@@ -1059,8 +1059,7 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             {
                 const bool resume_cruise =
                     !driver_exit && !brake_exit && !cruise_cancel_exit &&
-                    (overspeed_exit ||
-                     speed_abs <= cruise_target + CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS);
+                    overspeed_exit;
                 const bool force_restore =
                     driver_exit || brake_exit || cruise_demand_exit ||
                     cruise_cancel_exit || overspeed_exit;
@@ -1076,10 +1075,8 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
                     restore_reason = "cruise control cancelled";
                 else if (overspeed_exit)
                     restore_reason = "cruise overspeed safety threshold";
-                else if (speed_abs <= cruise_target + CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS)
-                    restore_reason = "saved cruise-speed recovery threshold";
                 else
-                    restore_reason = "low-speed safety threshold";
+                    restore_reason = "effective-torque or low-speed safety request";
 
                 coasting_.start_restore_if_needed(
                     input_device_, current_gear, speed_abs, driver_throttle,
