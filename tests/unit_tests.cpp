@@ -3341,7 +3341,7 @@ TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
         SCS_RESULT_not_found);
 }
 
-TEST_CASE(cruise_sailing_waits_until_near_saved_target_and_honors_safety_exits)
+TEST_CASE(cruise_sailing_waits_for_driver_input_and_honors_safety_exits)
 {
     Config config;
     InputDevice input;
@@ -3352,12 +3352,20 @@ TEST_CASE(cruise_sailing_waits_until_near_saved_target_and_honors_safety_exits)
         input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
     coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
 
+    // Crossing the saved set speed is not a request to re-engage.
     CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 21.2f, 0.0f, 0.0f, false, false, false, context));
-    CHECK(coasting.should_restore_from_cruise_sailing(
+    CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 20.9f, 0.0f, 0.0f, false, false, false, context));
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 20.0f, 0.0f, 0.0f, false, false, false, context));
+
+    // The hard overspeed and low-speed limits remain automatic safety exits.
     CHECK(coasting.should_restore_from_cruise_sailing(
         0, 22.6f, 0.0f, 0.0f, false, false, false, context));
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 2.0f, 0.0f, 0.0f, false, false, false, context));
+
     CHECK(coasting.should_restore_from_cruise_sailing(
         0, 21.5f, 0.2f, 0.0f, false, false, false, context));
     CHECK(coasting.should_restore_from_cruise_sailing(
@@ -3366,6 +3374,12 @@ TEST_CASE(cruise_sailing_waits_until_near_saved_target_and_honors_safety_exits)
         0, 21.5f, 0.0f, 0.0f, true, false, false, context));
     CHECK(coasting.should_restore_from_cruise_sailing(
         0, 21.5f, 0.0f, 0.0f, false, false, true, context));
+
+    // Direct restore calls must not reintroduce the removed saved-speed exit.
+    coasting.start_restore_if_needed(
+        input, 0, 20.9f, 0.0f, false, false, false,
+        1, 16, config, quiet_log, context);
+    CHECK(!coasting.is_restore_in_progress());
 
     coasting.observe_cruise_state(true);
     CHECK(coasting.cruise_was_active_during_sailing());
@@ -3855,7 +3869,7 @@ TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cr
     CHECK(event.value_bool.value != 0);
 }
 
-TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
+TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_on_pedal_without_resuming_cruise)
 {
     Config config;
     InputDevice input;
@@ -3867,9 +3881,9 @@ TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
     coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
 
     CHECK(coasting.should_restore_from_cruise_sailing(
-        0, 20.9f, 0.0f, 0.0f, false, false, false, context));
+        0, 20.9f, 0.2f, 0.0f, true, false, false, context));
     coasting.start_restore_if_needed(
-        input, 0, 20.9f, 0.0f, false, false, false,
+        input, 0, 20.9f, 0.2f, false, true, false,
         1, 16, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -3882,11 +3896,11 @@ TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_then_resumes_cruise)
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
 
+    // A pedal request restores the drivetrain but does not silently re-enable cruise.
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 3u);
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
 TEST_CASE(cruise_sailing_does_not_resume_cruise_if_it_is_still_active)
