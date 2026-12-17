@@ -5,14 +5,11 @@
 #include "shifter.h"
 #include "telemetry_trace.h"
 
+#include <algorithm>
+
 namespace ecodrive
 {
-namespace
-{
-constexpr float THROTTLE_RELEASE_THRESHOLD = 0.02f;
-constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
-}
- 
+
 ShiftControlFrame ShiftControlProcessor::from_trace_frame(
     const TelemetryTraceFrame& trace)
 {
@@ -60,25 +57,6 @@ void ShiftControlProcessor::update(
     const ShiftControlFrame& frame,
     const std::function<void(const char*)>& logger)
 {
-    const int current_gear = frame.current_gear;
-    const float rpm = frame.rpm;
-    const float speed_abs = frame.speed;
-    const float speed_delta = frame.speed_delta;
-    const float clutch = frame.clutch;
-    const float driver_throttle = frame.driver_throttle;
-    const float sim_throttle = frame.sim_throttle;
-    const bool driver_throttle_available = frame.driver_throttle_available;
-    const bool throttle_active = frame.throttle_active;
-    const bool minimum_gear_locked = frame.minimum_gear_locked;
-    const float cruise = frame.cruise;
-    const int min_gear = frame.min_gear;
-    const int max_gear = frame.max_gear;
-    const float elapsed_updates = frame.elapsed_updates;
-    const float player_clutch_input = frame.player_clutch_input;
-    const PowertrainContext& context = frame.context;
-    const bool cruise_active = cruise > CRUISE_ACTIVE_SPEED_THRESHOLD;
-    const bool driver_wants_drive = throttle_active || cruise_active;
-    const bool manual_driver_wants_drive = throttle_active;
 
     const int current_gear = frame.current_gear;
     const float rpm = frame.rpm;
@@ -96,10 +74,13 @@ void ShiftControlProcessor::update(
     const float elapsed_updates = frame.elapsed_updates;
     const float player_clutch_input = frame.player_clutch_input;
     const PowertrainContext& context = frame.context;
-    const auto write_log = [&write_log](const char* message)
+    const bool cruise_active = cruise > 0.10f;
+    const bool driver_wants_drive = throttle_active || cruise_active;
+    const bool manual_driver_wants_drive = throttle_active;
+    const auto write_log = [&logger](const char* message)
     {
-        if (write_log)
-            write_log(message);
+        if (logger)
+            logger(message);
     };
 
     bool shift_prog = shifter.is_shift_in_progress();
@@ -284,5 +265,6 @@ void ShiftControlProcessor::update(
             context, elapsed_updates, player_clutch_input);
     }
 
+}
 
 } // namespace ecodrive
