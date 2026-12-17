@@ -233,6 +233,10 @@ private:
 
     std::atomic<std::int64_t> last_rpm_update_ns_{0};
     std::atomic<std::int64_t> last_speed_update_ns_{0};
+    std::atomic<std::int64_t> last_cruise_update_ns_{0};
+    std::atomic<std::int64_t> last_speed_limit_update_ns_{0};
+    std::atomic<std::int64_t> last_retarder_update_ns_{0};
+    std::atomic<std::int64_t> last_motor_brake_update_ns_{0};
     std::atomic<std::int64_t> last_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_input_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_brake_update_ns_{0};
