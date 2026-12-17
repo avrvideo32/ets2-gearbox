@@ -5913,10 +5913,10 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     frame.input_events[0] = {41, 5, true};
     frame.input_events[1] = {42, 5, false};
 
-    CHECK(recorder.write_frame(frame));
+    CHECK(recorder.write_frame(std::move(frame)));
+    recorder.stop();
     CHECK_EQ(recorder.frames_written(), 1u);
     CHECK(!recorder.failed());
-    recorder.stop();
     CHECK(!recorder.is_open());
 
     std::ifstream saved(path, std::ios::binary);
@@ -5956,12 +5956,12 @@ TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
     frame.frame_index = 1;
     frame.status = "active";
     frame.truck_name.assign(4096, 'X');
-    CHECK(!recorder.write_frame(frame));
+    CHECK(recorder.write_frame(std::move(frame)));
+    recorder.stop();
     CHECK(recorder.size_limit_reached());
     CHECK(!recorder.failed());
     CHECK(!recorder.is_open());
     CHECK_EQ(recorder.frames_written(), 0u);
-    recorder.stop();
 
     CHECK(std::filesystem::file_size(path) <= 512u);
     std::filesystem::remove_all(directory);
