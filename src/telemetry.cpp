@@ -1791,6 +1791,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
             return;
         }
         invalid_file_found = true;
+        pending_learning_saves_.discard(learning_file_path_);
         adaptive_learner_.reset();
     }
 
@@ -1947,6 +1948,9 @@ void Telemetry::load_truck_knowledge_catalog()
                 log("EcoDrive: restored deferred truck knowledge catalogue.");
             return;
         }
+        // Never allow an invalid deferred snapshot to be retried later over a
+        // good on-disk catalogue. Fall back to the last atomic disk snapshot.
+        pending_learning_saves_.discard(truck_knowledge_file_path_);
     }
 
     std::ifstream input(truck_knowledge_file_path_, std::ios::in | std::ios::binary);
