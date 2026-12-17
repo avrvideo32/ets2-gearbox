@@ -3,7 +3,7 @@
 Audit date: 2026-12-17  
 Current source reviewed: `main` at `a30d22a1853c2d9be44bda45b806a4de6cb6b841` (PRs #42, #43 and #44 merged).  
 Latest log reviewed: `ecodrive7.log` (5,594 lines; uploaded 2026-12-16; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
-Open change: opt-in telemetry trace capture is being implemented on `feature/telemetry-trace-replay`; Debug/Release CI is pending. Case 39 persistence recovery (PR #44) is already merged.  
+Open change: [PR #45](https://github.com/avrvideo32/ets2-gearbox/pull/45) adds opt-in bounded telemetry trace capture; Debug/Release CI run [#50054157654](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50054157654) passed on head `9aa0ce15`. Deterministic decision replay remains a follow-on. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 Older log reviews and implementation history below are retained as historical evidence. Current priorities from the December 17 codebase audit are recorded at the end. Passing CI does not validate SCS input behavior in ETS2/ATS.
@@ -435,12 +435,12 @@ This section supersedes the older suggested work order above. It was initially b
   - **Automated proof complete:** Debug/Release build and CTest plus Release DLL upload passed in workflow #50043715864 on head `9350b751`. Cases cover mixed corruption, duplicate IDs, dependent/orphan rows, unknown records, truncated rows, invalid headers, all-invalid files, adaptive schema v3 recovery and sanitized round-trips.
   - **Merged:** PR #44 was merged on 2026-12-17 as `a30d22a`; `main` now includes the recovery fix and corrected TODO.
 
-- [ ] **P1 — Add an opt-in bounded telemetry trace capture foundation (implementation in progress on `feature/telemetry-trace-replay`).** This is the data-capture prerequisite for deterministic replay, not the replay engine itself.
+- [x] **P1 — Add an opt-in bounded telemetry trace capture foundation (PR #45 ready for review).** This is the data-capture prerequisite for deterministic replay, not the replay engine itself.
   - Capture is off by default. `telemetry_trace_enabled` and `telemetry_trace_max_file_mb` are live-reloadable; the configured file cap is clamped to 1–64 MB (default 16 MB).
   - JSONL session records include the build identifier; frame index/status/elapsed updates; truck identity and reported gearbox ratios; differential, RPM limit, wheel-radius calibration, load, grade, retarder/motor-brake and speed-limit context; telemetry values; per-channel availability and freshness; controller/handoff/shift state; pending commands and input-device inactivity generation; and a full configuration snapshot.
   - SCS input callback records actual emitted press/release edges in a fixed 64-event ring, including sequence numbers and overflow count. Queued commands are kept separate from events that actually reached SCS.
   - A bounded 120-frame queue and background writer keep JSON serialization and filesystem work off the frame callback. The writer flushes every 60 frames. File rotation preserves one `.previous` capture. Size-cap, queue-overflow and I/O failures stop capture instead of silently dropping trace frames; a new attempt requires cycling the config switch.
-  - **Automated tests added, awaiting CI:** JSON escaping and frame/schema fields, file rotation, size-cap enforcement, configuration defaults/clamping, optional channel freshness, and emitted input event ordering/overflow.
+  - **Automated proof complete:** Windows Debug/Release builds, both CTest suites, and Release DLL artifact upload passed in workflow [#50054157654](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50054157654) on head `9aa0ce15`. Tests cover JSON escaping/frame fields, file rotation, size-cap enforcement and re-arm, configuration defaults/clamping, optional channel freshness, and emitted input event ordering/overflow.
   - In-game validation still needed to inspect generated `ecodrive-trace.jsonl`, confirm its file placement/size/rotation, and verify trace capture has no perceptible driving-frame impact.
 
 ### P1 follow-on — deterministic replay engine remains open
