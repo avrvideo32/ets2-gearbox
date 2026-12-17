@@ -149,6 +149,11 @@ public:
     bool is_open() const { return accepting_frames_.load(std::memory_order_acquire); }
     bool size_limit_reached() const { return size_limit_reached_.load(std::memory_order_acquire); }
     bool failed() const { return failed_.load(std::memory_order_acquire); }
+    bool is_flushing() const
+    {
+        return writer_thread_.joinable() &&
+               !worker_finished_.load(std::memory_order_acquire);
+    }
     std::uint64_t frames_written() const { return frames_written_.load(std::memory_order_acquire); }
     std::uint64_t bytes_written() const { return bytes_written_.load(std::memory_order_acquire); }
     std::string last_error() const;
@@ -171,6 +176,7 @@ private:
     std::atomic<bool> accepting_frames_{false};
     std::atomic<bool> size_limit_reached_{false};
     std::atomic<bool> failed_{false};
+    std::atomic<bool> worker_finished_{true};
     std::atomic<std::uint64_t> maximum_bytes_{0};
     std::atomic<std::uint64_t> bytes_written_{0};
     std::atomic<std::uint64_t> frames_written_{0};
