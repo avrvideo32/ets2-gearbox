@@ -1565,7 +1565,10 @@ void Telemetry::on_frame_end()
     // Observe the disabled state even when the writer has already stopped
     // asynchronously but the frame callback has not seen its failure yet.
     // This makes one explicit off/on cycle sufficient to re-arm capture.
-    if (!config_.telemetry_trace_enabled && !trace_restart_authorized_)
+    if (!config_.telemetry_trace_enabled &&
+        (trace_recorder_.is_open() ||
+         trace_suppressed_until_disabled_ ||
+         !trace_restart_authorized_))
         stop_trace_recording();
 
     // The callback generation catches a brief deactivate/reactivate cycle
