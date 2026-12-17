@@ -599,7 +599,7 @@ public:
         return result;
     }
 
-    std::uint64_t total_gear_observations`    std::uint64_t total_gear_observations(std::size_t index) const
+    std::uint64_t total_gear_observations(std::size_t index) const
     {
         if (index >= cards_.size())
             return 0;
