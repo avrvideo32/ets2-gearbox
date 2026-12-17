@@ -14,8 +14,6 @@ class CoastingController;
 class AdaptiveLearner;
 struct TelemetryTraceFrame;
 
-// Inputs to the stateful shift/coasting decision stage. The live telemetry path
-// and trace-replay path both construct this exact frame type.
 struct ShiftControlFrame
 {
     int current_gear = 0;
@@ -39,12 +37,8 @@ struct ShiftControlFrame
 class ShiftControlProcessor
 {
 public:
-    // Reconstruct the controller inputs from a captured trace record.
     static ShiftControlFrame from_trace_frame(const TelemetryTraceFrame& frame);
 
-    // Runs the same stateful arbitration for live telemetry and replay.
-    // Persistent controller instances are supplied by the caller so a replay
-    // can process a sequence of frames without resetting state between them.
     static void update(
         InputDevice& input_device,
         Shifter& shifter,
