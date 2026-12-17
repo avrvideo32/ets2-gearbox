@@ -147,7 +147,7 @@ void AdaptiveLearner::record_shift_acknowledgement_failure()
         std::min(1.0f, attempts / ADAPTIVE_CONFIDENCE_SAMPLE_TARGET) *
             learning.sample_quality,
         0.0f, 1.0f);
-    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const auto now = time_source_->wall_now().time_since_epoch();
     learning.last_updated_unix_seconds = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::seconds>(now).count());
 }
@@ -371,7 +371,7 @@ void AdaptiveLearner::finish_observation(
                            ADAPTIVE_CONFIDENCE_SAMPLE_TARGET) *
             learning.sample_quality,
         0.0f, 1.0f);
-    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const auto now = time_source_->wall_now().time_since_epoch();
     learning.last_updated_unix_seconds = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::seconds>(now).count());
 
@@ -437,7 +437,7 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
     {
         const std::size_t bucket = learning_bucket_index(current_gear, current_gear + 1, throttle, speed_delta);
         const ShiftLearning& learning = shift_learning_[bucket];
-        const auto now = std::chrono::system_clock::now().time_since_epoch();
+        const auto now = time_source_->wall_now().time_since_epoch();
         const auto now_seconds = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::seconds>(now).count());
         if (learning.attempts >= ADAPTIVE_MIN_OBSERVATIONS &&
