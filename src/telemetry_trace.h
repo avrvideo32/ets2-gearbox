@@ -131,8 +131,8 @@ public:
         std::uint64_t maximum_bytes,
         unsigned flush_interval_frames = 60);
 
-    // Returns false after the size cap or an I/O failure. The recorder closes
-    // itself in either case and does not silently start a replacement file.
+    // Returns false when capture cannot continue (size cap, I/O failure, or
+    // bounded-queue overflow). It never silently drops a trace frame.
     // Frames are moved into a bounded queue; the writer thread owns JSON
     // serialization and disk I/O. A full queue stops capture rather than
     // silently dropping a frame that would make replay misleading.
