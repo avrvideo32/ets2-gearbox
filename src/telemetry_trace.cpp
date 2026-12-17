@@ -206,6 +206,10 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
         << ",\"gear\":" << (frame.gear_fresh ? "true" : "false")
         << ",\"fuel\":" << (frame.fuel_fresh ? "true" : "false")
         << ",\"acceleration\":" << (frame.acceleration_fresh ? "true" : "false")
+        << ",\"cruise\":" << (frame.cruise_fresh ? "true" : "false")
+        << ",\"speed_limit\":" << (frame.speed_limit_fresh ? "true" : "false")
+        << ",\"retarder\":" << (frame.retarder_fresh ? "true" : "false")
+        << ",\"motor_brake\":" << (frame.motor_brake_fresh ? "true" : "false")
         << ",\"required_ready\":" << (frame.required_telemetry_ready ? "true" : "false")
         << '}';
 
