@@ -225,6 +225,7 @@ void Telemetry::reset_runtime_state()
     trace_recorder_.stop();
     trace_frame_index_ = 0;
     trace_suppressed_until_disabled_ = false;
+    trace_restart_authorized_ = false;
     trace_start_warning_logged_ = false;
     trace_stop_warning_logged_ = false;
 
@@ -1222,6 +1223,7 @@ void Telemetry::stop_trace_recording()
     trace_recorder_.request_stop();
     trace_frame_index_ = 0;
     trace_suppressed_until_disabled_ = false;
+    trace_restart_authorized_ = true;
     trace_start_warning_logged_ = false;
     if (was_open && !trace_stop_warning_logged_)
     {
@@ -1241,7 +1243,8 @@ void Telemetry::record_trace_frame(
     // not rotate the partial capture and silently restart on the next frame;
     // require the user to cycle the config switch before another attempt.
     if (!trace_recorder_.is_open() &&
-        (trace_recorder_.size_limit_reached() || trace_recorder_.failed()))
+        (trace_recorder_.size_limit_reached() || trace_recorder_.failed()) &&
+        !trace_restart_authorized_)
     {
         trace_suppressed_until_disabled_ = true;
         if (!trace_stop_warning_logged_)
@@ -1312,6 +1315,7 @@ void Telemetry::record_trace_frame(
         }
 
         trace_frame_index_ = 0;
+        trace_restart_authorized_ = false;
         trace_stop_warning_logged_ = false;
 
         // Start a new capture boundary. Do not mix input pulses emitted before
