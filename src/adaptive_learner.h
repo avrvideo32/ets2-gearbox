@@ -1,4 +1,5 @@
 #pragma once
+#include "learning_storage.h"
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -130,6 +131,10 @@ public:
         std::uint64_t now_unix_seconds) const;
 
     bool load_from_stream(std::istream& stream);
+    const PersistenceLoadReport& last_load_report() const
+    {
+        return last_load_report_;
+    }
     bool save_to_stream(std::ostream& stream) const;
     bool has_data() const;
     std::uint64_t total_observations() const;
@@ -155,6 +160,7 @@ private:
     // intentionally heap-backed to remain safe in telemetry/test call stacks.
     std::vector<ShiftLearning> shift_learning_;
     std::vector<CompletedObservation> completed_observations_;
+    PersistenceLoadReport last_load_report_{};
 
     bool recommendations_enabled_ = true;
     bool learning_observation_pending_ = false;
