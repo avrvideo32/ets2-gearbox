@@ -449,6 +449,58 @@ void TelemetryTraceRecorder::request_stop()
 
 void TelemetryTraceRecorder::writer_loop()
 {
+    // All filesystem activity belongs to this worker, never the SCS frame
+    // callback. Keep the previous completed/partial capture as one backup.
+    const std::string previous_path = path_ + ".previous";
+    std::remove(previous_path.c_str());
+    {
+        std::ifstream existing(path_, std::ios::binary);
+        if (existing.good())
+        {
+            existing.close();
+            if (std::rename(path_.c_str(), previous_path.c_str()) != 0)
+            {
+                failed_.store(true, std::memory_order_release);
+                accepting_frames_.store(false, std::memory_order_release);
+                set_error("could not rotate previous trace file");
+            }
+        }
+    }
+
+    if (!failed_.load(std::memory_order_acquire))
+    {
+        output_.open(path_, std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!output_.is_open())
+        {
+            failed_.store(true, std::memory_order_release);
+            accepting_frames_.store(false, std::memory_order_release);
+            set_error("could not open trace file");
+        }
+    }
+
+    if (output_.is_open() && !failed_.load(std::memory_order_acquire))
+    {
+        std::ostringstream header;
+        header << "{\\"type\\":\\"session\\",\\"schema\\":1,\\"build_id\\":";
+        write_json_string(header, build_id_);
+        header << ",\\"format\\":\\"jsonl\\",\\"max_bytes\\":"
+            << maximum_bytes_.load(std::memory_order_acquire) << '}';
+        if (!write_line(header.str()))
+        {
+            accepting_frames_.store(false, std::memory_order_release);
+        }
+        else
+        {
+            output_.flush();
+            if (!output_.good())
+            {
+                failed_.store(true, std::memory_order_release);
+                accepting_frames_.store(false, std::memory_order_release);
+                set_error("failed to flush trace session header");
+            }
+        }
+    }
+
     unsigned frames_since_flush = 0;
     for (;;)
     {
