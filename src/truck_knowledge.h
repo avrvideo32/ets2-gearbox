@@ -465,23 +465,38 @@ public:
 
     bool load_from_stream(std::istream& stream)
     {
+        last_load_report_ = {};
+
         std::string header;
         if (!std::getline(stream, header) ||
             (header != "ECODRIVE_TRUCK_KNOWLEDGE 1" &&
              header != "ECODRIVE_TRUCK_KNOWLEDGE 2"))
             return false;
-        const bool has_gear_performance = header == "ECODRIVE_TRUCK_KNOWLEDGE 2";
+        last_load_report_.header_valid = true;
+        const bool has_gear_performance =
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 2";
 
+        constexpr std::size_t INVALID_CARD_INDEX =
+            std::numeric_limits<std::size_t>::max();
         std::vector<TruckKnowledgeCard> loaded;
+        // File references use the original CARD-row ordinal. Keep a mapping
+        // even for rejected cards so a later valid card's JOB/GEAR rows cannot
+        // accidentally attach to the wrong compacted in-memory index.
+        std::vector<std::size_t> source_to_loaded;
         std::string line;
         while (std::getline(stream, line))
         {
             if (line.find_first_not_of(" \t\r\n") == std::string::npos)
                 continue;
+
+            ++last_load_report_.rows_seen;
             std::istringstream row(line);
             std::string type;
             if (!(row >> type))
-                return false;
+            {
+                ++last_load_report_.rejected_records;
+                continue;
+            }
 
             if (type == "CARD")
             {
@@ -490,118 +505,224 @@ public:
                 std::string trailing;
                 std::size_t ratio_count = 0;
                 int warmup_complete = 0;
-                if (!(row >> std::quoted(d.identity) >> std::quoted(d.brand) >>
-                      std::quoted(d.name) >> d.forward_gears >>
-                      d.differential_ratio >> d.rpm_limit >>
-                      card.calibrated_wheel_radius >> card.wheel_radius_samples >>
-                      card.valid_driving_seconds >> card.accepted_observations >>
-                      warmup_complete >> card.last_used_unix_seconds >>
-                      ratio_count) || warmup_complete < 0 ||
-                    warmup_complete > 1 ||
-                    ratio_count > 32 || ratio_count >
-                        static_cast<std::size_t>(std::max(0, d.forward_gears)) ||
-                    d.identity.empty() ||
-                    d.forward_gears < 1 || d.forward_gears > 32 ||
-                    !std::isfinite(d.differential_ratio) ||
-                    d.differential_ratio < 0.0f || d.differential_ratio > 20.0f ||
-                    (d.differential_ratio > 0.0f &&
-                     d.differential_ratio <= 0.01f) ||
-                    !std::isfinite(d.rpm_limit) ||
-                    d.rpm_limit < 500.0f || d.rpm_limit > 20000.0f ||
-                    (card.wheel_radius_samples > 0 &&
-                     (!std::isfinite(card.calibrated_wheel_radius) ||
-                      card.calibrated_wheel_radius < 0.35f ||
-                      card.calibrated_wheel_radius > 0.70f)) ||
-                    (card.wheel_radius_samples == 0 &&
-                     card.calibrated_wheel_radius != 0.0f))
-                    return false;
+                bool valid =
+                    static_cast<bool>(
+                        row >> std::quoted(d.identity) >> std::quoted(d.brand) >>
+                        std::quoted(d.name) >> d.forward_gears >>
+                        d.differential_ratio >> d.rpm_limit >>
+                        card.calibrated_wheel_radius >> card.wheel_radius_samples >>
+                        card.valid_driving_seconds >> card.accepted_observations >>
+                        warmup_complete >> card.last_used_unix_seconds >>
+                        ratio_count);
+
+                if (valid)
+                {
+                    valid =
+                        warmup_complete >= 0 && warmup_complete <= 1 &&
+                        ratio_count <= 32 &&
+                        ratio_count <= static_cast<std::size_t>(
+                            std::max(0, d.forward_gears)) &&
+                        !d.identity.empty() &&
+                        d.forward_gears >= 1 && d.forward_gears <= 32 &&
+                        std::isfinite(d.differential_ratio) &&
+                        d.differential_ratio >= 0.0f &&
+                        d.differential_ratio <= 20.0f &&
+                        (d.differential_ratio == 0.0f ||
+                         d.differential_ratio > 0.01f) &&
+                        std::isfinite(d.rpm_limit) &&
+                        d.rpm_limit >= 500.0f && d.rpm_limit <= 20000.0f &&
+                        (card.wheel_radius_samples == 0
+                            ? card.calibrated_wheel_radius == 0.0f
+                            : std::isfinite(card.calibrated_wheel_radius) &&
+                              card.calibrated_wheel_radius >= 0.35f &&
+                              card.calibrated_wheel_radius <= 0.70f);
+                }
+
                 card.warmup_complete = warmup_complete != 0;
                 // In schema v1 this counter represented adaptive shift outcomes.
                 // Schema v2 uses it for steady-gear samples, so do not treat old
                 // cruise-shift counts as evidence for the new warm-up requirement.
                 if (!has_gear_performance)
                     card.accepted_observations = 0;
-                for (std::size_t i = 0; i < ratio_count; ++i)
+
+                for (std::size_t i = 0; valid && i < ratio_count; ++i)
                 {
                     float ratio = 0.0f;
                     if (!(row >> ratio) || !std::isfinite(ratio) ||
                         ratio < 0.0f || ratio > 30.0f ||
                         (ratio > 0.0f && ratio <= 0.001f))
-                        return false;
+                    {
+                        valid = false;
+                        break;
+                    }
                     d.forward_ratios.push_back(ratio);
                 }
-                if (row >> trailing || !valid_descriptor(d))
-                    return false;
-                if (std::any_of(loaded.begin(), loaded.end(),
-                    [&d](const TruckKnowledgeCard& existing) {
+
+                if (valid && (row >> trailing))
+                    valid = false;
+                if (valid && !valid_descriptor(d))
+                    valid = false;
+
+                if (valid && std::any_of(
+                    loaded.begin(), loaded.end(),
+                    [&d](const TruckKnowledgeCard& existing)
+                    {
                         return existing.descriptor.identity == d.identity &&
-                               compare(existing.descriptor, d) == TruckKnowledgeMatch::exact;
+                               compare(existing.descriptor, d) ==
+                                   TruckKnowledgeMatch::exact;
                     }))
-                    return false;
+                    valid = false;
+
+                if (!valid)
+                {
+                    source_to_loaded.push_back(INVALID_CARD_INDEX);
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
+                source_to_loaded.push_back(loaded.size());
                 loaded.push_back(std::move(card));
+                ++last_load_report_.retained_records;
             }
             else if (type == "JOB")
             {
+                std::size_t source_card_index = 0;
+                if (!(row >> source_card_index))
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+                if (source_card_index >= source_to_loaded.size() ||
+                    source_to_loaded[source_card_index] == INVALID_CARD_INDEX)
+                {
+                    ++last_load_report_.rejected_records;
+                    ++last_load_report_.skipped_dependent_records;
+                    continue;
+                }
+
                 std::string trailing;
-                std::size_t card_index = 0;
                 std::size_t band = 0;
                 TruckJobKnowledge job;
-                if (!(row >> card_index >> band >> job.jobs >>
-                      job.observations >> job.average_speed_loss) ||
-                    card_index >= loaded.size() || band >= 6 ||
-                    (job.observations == 0 &&
-                     job.average_speed_loss != 0.0f) ||
-                    !std::isfinite(job.average_speed_loss) ||
-                    job.average_speed_loss < 0.0f ||
-                    job.average_speed_loss > 200.0f ||
-                    (row >> trailing))
-                    return false;
-                TruckKnowledgeCard& card = loaded[card_index];
+                const bool valid =
+                    static_cast<bool>(
+                        row >> band >> job.jobs >> job.observations >>
+                        job.average_speed_loss) &&
+                    band < 6 &&
+                    (job.jobs != 0 || job.observations != 0) &&
+                    !(job.observations == 0 &&
+                      job.average_speed_loss != 0.0f) &&
+                    std::isfinite(job.average_speed_loss) &&
+                    job.average_speed_loss >= 0.0f &&
+                    job.average_speed_loss <= 200.0f &&
+                    !(row >> trailing);
+                if (!valid)
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
+                TruckKnowledgeCard& card =
+                    loaded[source_to_loaded[source_card_index]];
                 if (card.load_history[band].jobs != 0 ||
                     card.load_history[band].observations != 0)
-                    return false;
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
                 card.load_history[band] = job;
+                ++last_load_report_.retained_records;
             }
             else if (type == "GEAR" && has_gear_performance)
             {
+                std::size_t source_card_index = 0;
+                if (!(row >> source_card_index))
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+                if (source_card_index >= source_to_loaded.size() ||
+                    source_to_loaded[source_card_index] == INVALID_CARD_INDEX)
+                {
+                    ++last_load_report_.rejected_records;
+                    ++last_load_report_.skipped_dependent_records;
+                    continue;
+                }
+
                 std::string trailing;
-                std::size_t card_index = 0;
                 std::size_t gear = 0;
                 std::size_t load = 0;
                 std::size_t grade = 0;
                 TruckGearPerformance performance;
-                if (!(row >> card_index >> gear >> load >> grade >>
-                      performance.samples >> performance.average_acceleration_mps2 >>
-                      performance.average_rpm >> performance.average_speed_mps >>
-                      performance.average_throttle >> performance.average_grade_percent) ||
-                    card_index >= loaded.size() || gear < 1 ||
-                    gear > static_cast<std::size_t>(loaded[card_index].descriptor.forward_gears) ||
-                    load >= 6 || grade >= 3 || performance.samples == 0 ||
-                    performance.samples > 1000000 ||
-                    !std::isfinite(performance.average_acceleration_mps2) ||
-                    std::fabs(performance.average_acceleration_mps2) > 30.0f ||
-                    !std::isfinite(performance.average_rpm) ||
-                    performance.average_rpm < 0.0f || performance.average_rpm > 20000.0f ||
-                    !std::isfinite(performance.average_speed_mps) ||
-                    performance.average_speed_mps < 0.0f || performance.average_speed_mps > 200.0f ||
-                    !std::isfinite(performance.average_throttle) ||
-                    performance.average_throttle < 0.0f || performance.average_throttle > 1.0f ||
-                    !std::isfinite(performance.average_grade_percent) ||
-                    performance.average_grade_percent < -100.0f ||
-                    performance.average_grade_percent > 100.0f ||
-                    (row >> trailing))
-                    return false;
-                auto& existing = loaded[card_index].gear_performance[gear - 1][load][grade];
+                const std::size_t loaded_card_index =
+                    source_to_loaded[source_card_index];
+                const bool valid =
+                    static_cast<bool>(
+                        row >> gear >> load >> grade >> performance.samples >>
+                        performance.average_acceleration_mps2 >>
+                        performance.average_rpm >> performance.average_speed_mps >>
+                        performance.average_throttle >>
+                        performance.average_grade_percent) &&
+                    gear >= 1 &&
+                    gear <= static_cast<std::size_t>(
+                        loaded[loaded_card_index].descriptor.forward_gears) &&
+                    load < 6 && grade < 3 &&
+                    performance.samples > 0 &&
+                    performance.samples <= 1000000 &&
+                    std::isfinite(performance.average_acceleration_mps2) &&
+                    std::fabs(performance.average_acceleration_mps2) <= 30.0f &&
+                    std::isfinite(performance.average_rpm) &&
+                    performance.average_rpm >= 0.0f &&
+                    performance.average_rpm <= 20000.0f &&
+                    std::isfinite(performance.average_speed_mps) &&
+                    performance.average_speed_mps >= 0.0f &&
+                    performance.average_speed_mps <= 200.0f &&
+                    std::isfinite(performance.average_throttle) &&
+                    performance.average_throttle >= 0.0f &&
+                    performance.average_throttle <= 1.0f &&
+                    std::isfinite(performance.average_grade_percent) &&
+                    performance.average_grade_percent >= -100.0f &&
+                    performance.average_grade_percent <= 100.0f &&
+                    !(row >> trailing);
+                if (!valid)
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
+                auto& existing =
+                    loaded[loaded_card_index]
+                        .gear_performance[gear - 1][load][grade];
                 if (existing.samples != 0)
-                    return false;
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
                 existing = performance;
+                ++last_load_report_.retained_records;
             }
             else
-                return false;
+            {
+                // Unknown row types (and GEAR rows in schema v1) are
+                // independent records: skip them without losing valid cards.
+                ++last_load_report_.rejected_records;
+            }
         }
 
         if (stream.bad())
+        {
+            last_load_report_.stream_error = true;
             return false;
+        }
+
+        // A header-only file is a valid empty snapshot. A file containing
+        // records but no valid record is not: preserve the caller's catalogue
+        // rather than replacing it with an empty state after broad corruption.
+        if (last_load_report_.rows_seen > 0 &&
+            last_load_report_.retained_records == 0)
+            return false;
+
         cards_ = std::move(loaded);
         return true;
     }
