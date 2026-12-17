@@ -47,9 +47,17 @@ namespace ecodrive
         {
             return gearbox_mode_toggle_press_count_.load(std::memory_order_acquire);
         }
+        bool is_gearbox_mode_toggle_pending() const
+        {
+            return gearbox_mode_toggle_pending_.load(std::memory_order_acquire);
+        }
         std::uint64_t gear_drive_press_count() const
         {
             return gear_drive_press_count_.load(std::memory_order_acquire);
+        }
+        bool is_gear_drive_pending() const
+        {
+            return gear_drive_pending_.load(std::memory_order_acquire);
         }
 
         scs_result_t handle_event(
