@@ -3482,10 +3482,14 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_are_rate_limited_and_distinguis
             return message.find("Automatic handoff still waiting") != std::string::npos;
         });
     CHECK(status != messages.end());
-    CHECK(status->find("phase=waiting_transemi") != std::string::npos);
-    CHECK(status->find("transemi=queued") != std::string::npos);
-    CHECK(status->find("geardrive=not requested") != std::string::npos);
-    CHECK(status->find("mode readback") != std::string::npos);
+    if (status != messages.end())
+        CHECK(status->find("phase=waiting_transemi") != std::string::npos);
+    if (status != messages.end())
+        CHECK(status->find("transemi=queued") != std::string::npos);
+    if (status != messages.end())
+        CHECK(status->find("geardrive=not requested") != std::string::npos);
+    if (status != messages.end())
+        CHECK(status->find("mode readback") != std::string::npos);
 
     // Once the mode key is actually emitted, the next report must say so.
     CHECK_EQ(
@@ -3511,8 +3515,10 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_are_rate_limited_and_distinguis
             return message.find("Automatic handoff still waiting") != std::string::npos;
         });
     CHECK(status != messages.end());
-    CHECK(status->find("phase=waiting_safe_gear") != std::string::npos);
-    CHECK(status->find("transemi=emitted") != std::string::npos);
+    if (status != messages.end())
+        CHECK(status->find("phase=waiting_safe_gear") != std::string::npos);
+    if (status != messages.end())
+        CHECK(status->find("transemi=emitted") != std::string::npos);
 }
 
 TEST_CASE(coasting_automatic_handoff_diagnostics_report_drive_stage_and_rejection_reason)
@@ -3550,9 +3556,10 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_report_drive_stage_and_rejectio
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
 
-    // The ratio exists, but gear 2 exceeds the safe predicted-RPM range.
+    // Gear 5 is above the rolling floor at this speed, but its predicted
+    // landing RPM is higher than this truck's configured safe range.
     CHECK(!coasting.accept_automatic_gear_selection(
-        input, 2, 6, 18.14f, context, config, logger));
+        input, 5, 6, 18.14f, context, config, logger));
     CHECK(coasting.is_automatic_gearbox_handoff());
 
     for (int i = 0; i < 300; ++i)
@@ -3566,8 +3573,27 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_report_drive_stage_and_rejectio
             return message.find("Automatic handoff still waiting") != std::string::npos;
         });
     CHECK(rpm_status != messages.end());
-    CHECK(rpm_status->find("last rejected=2 (predicted RPM out of range)") != std::string::npos);
+    if (rpm_status != messages.end())
+        CHECK(rpm_status->find("last rejected=5 (predicted RPM out of range)") != std::string::npos);
     CHECK(!input.is_clutch_held());
+
+    // A gear below the rolling minimum reports that separate rejection cause.
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 3, 6, 18.14f, context, config, logger));
+    const std::size_t before_floor_status = messages.size();
+    for (int i = 0; i < 300; ++i)
+        coasting.update_automatic_handoff_diagnostics(
+            input, 0, 18.14f, 1.0f, config, logger);
+    const auto floor_status = std::find_if(
+        messages.begin() + static_cast<std::ptrdiff_t>(before_floor_status),
+        messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        });
+    CHECK(floor_status != messages.end());
+    if (floor_status != messages.end())
+        CHECK(floor_status->find("last rejected=3 (below rolling floor)") != std::string::npos);
 
     // A separate restore request requires a distinct, emitted geardrive key.
     coasting.start_restore_if_needed(
@@ -3597,8 +3623,10 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_report_drive_stage_and_rejectio
             return message.find("Automatic handoff still waiting") != std::string::npos;
         });
     CHECK(drive_status != messages.end());
-    CHECK(drive_status->find("phase=waiting_geardrive") != std::string::npos);
-    CHECK(drive_status->find("geardrive=queued") != std::string::npos);
+    if (drive_status != messages.end())
+        CHECK(drive_status->find("phase=waiting_geardrive") != std::string::npos);
+    if (drive_status != messages.end())
+        CHECK(drive_status->find("geardrive=queued") != std::string::npos);
 
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
@@ -3624,8 +3652,10 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_report_drive_stage_and_rejectio
             return message.find("Automatic handoff still waiting") != std::string::npos;
         });
     CHECK(drive_status != messages.end());
-    CHECK(drive_status->find("phase=waiting_safe_gear") != std::string::npos);
-    CHECK(drive_status->find("geardrive=emitted") != std::string::npos);
+    if (drive_status != messages.end())
+        CHECK(drive_status->find("phase=waiting_safe_gear") != std::string::npos);
+    if (drive_status != messages.end())
+        CHECK(drive_status->find("geardrive=emitted") != std::string::npos);
 
     // Diagnostic time never triggers a mode toggle, gear pulse or clutch hold.
     CHECK(coasting.is_automatic_gearbox_handoff());
