@@ -3635,6 +3635,80 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_report_drive_stage_and_rejectio
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(coasting_automatic_handoff_diagnostics_report_blocked_toggle_and_retry_after_reactivation)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    Config config;
+    config.shift_logging = true;
+    CoastingController coasting;
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, logger));
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Inactivity before the mode key is queued must not be mistaken for an
+    // emitted toggle. The controller simply retries when SCS reactivates.
+    host.set_active(false);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, logger);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!input.is_gearbox_mode_toggle_pending());
+    coasting.update_automatic_gearbox_mode(input, config, logger);
+
+    for (int i = 0; i < 300; ++i)
+        coasting.update_automatic_handoff_diagnostics(
+            input, 0, 22.0f, 1.0f, config, logger);
+    auto blocked_status = std::find_if(
+        messages.begin(), messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        });
+    CHECK(blocked_status != messages.end());
+    CHECK(blocked_status->find("transemi=not queued") != std::string::npos);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    host.set_active(true);
+    coasting.update_automatic_gearbox_mode(input, config, logger);
+    CHECK(input.is_gearbox_mode_toggle_pending());
+
+    const std::size_t before_retry_status = messages.size();
+    for (int i = 0; i < 300; ++i)
+        coasting.update_automatic_handoff_diagnostics(
+            input, 0, 22.0f, 1.0f, config, logger);
+    const auto retry_status = std::find_if(
+        messages.begin() + static_cast<std::ptrdiff_t>(before_retry_status),
+        messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        });
+    CHECK(retry_status != messages.end());
+    CHECK(retry_status->find("transemi=queued") != std::string::npos);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
 TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_gear)
 {
     Config config;
