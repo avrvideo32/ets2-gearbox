@@ -220,7 +220,9 @@ void Telemetry::on_input_device_shutdown()
 
 void Telemetry::reset_runtime_state()
 {
-    trace_recorder_.request_stop();
+    // This method is called only from telemetry initialization/shutdown,
+    // never from the per-frame callback, so it can join an outstanding writer.
+    trace_recorder_.stop();
     trace_frame_index_ = 0;
     trace_suppressed_until_disabled_ = false;
     trace_start_warning_logged_ = false;
@@ -1264,6 +1266,12 @@ void Telemetry::record_trace_frame(
 
     if (!trace_recorder_.is_open())
     {
+        // The previous capture may still be draining after a live config
+        // toggle. Let the writer finish in the background; do not join it or
+        // rotate its file from the telemetry callback.
+        if (trace_recorder_.is_flushing())
+            return;
+
         const std::string module_path = current_module_path();
         const std::size_t separator = module_path.find_last_of("\\/");
         if (separator == std::string::npos)
