@@ -158,6 +158,27 @@ The component suite covers calculations and state transitions, but some behavior
 3. Confirm saved learning is reloaded for the same truck/transmission and stays separate when transmission ratios change.
 4. Continue checking grade estimation, safe landing-RPM calculations, brake signals and retarder signals across representative trucks and transmissions.
 
+## Injectable clocks and deterministic replay
+
+Runtime timing now flows through a shared `TimeSource` interface. Production
+uses the real steady and system clocks. Tests and a future trace replay runner
+can inject a manually advanced source and supply the original elapsed time
+without depending on machine speed or wall-clock scheduling.
+
+The same source is passed from `Telemetry` to `InputDevice`, `Shifter`,
+and `AdaptiveLearner`. Monotonic time controls telemetry freshness, frame
+elapsed time, automatic-shift cooldowns, and delayed cruise-resume retries.
+Wall time controls persisted adaptive-observation timestamps and confidence
+decay. Existing constructors keep the production clock by default.
+
+The unit tests verify the delayed input retry boundary, the exact automatic
+shift-cooldown boundary, adaptive timestamps, and telemetry freshness with a
+manually advanced clock. This is the deterministic-clock prerequisite only:
+the JSONL trace reader, per-frame configuration/state restoration, replay
+driver, and golden trace comparisons are still follow-up work. Replay must
+continue to treat requested commands, emitted SCS input edges, and telemetry
+gear acknowledgements as separate events.
+
 ## Build and CI
 
 The CMake project uses C++17 and builds the `ecodrive` shared library. With `BUILD_TESTING=ON`, it also builds `ecodrive_unit_tests` and registers it with CTest. The Windows GitHub Actions workflow builds Debug and Release, runs CTest in both configurations, and uploads the Release DLL. GitHub Releases are published only from explicit `v*` version tags, so merging a pull request cannot overwrite an existing release tag.
