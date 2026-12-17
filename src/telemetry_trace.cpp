@@ -291,9 +291,8 @@ bool TelemetryTraceRecorder::start(
     std::uint64_t maximum_bytes,
     unsigned flush_interval_frames)
 {
-    // Joining an active writer here could block the SCS frame-end callback.
-    // The telemetry layer waits until the previous worker has finished; only
-    // then do we reap the completed thread and begin another session.
+    // Do not block a telemetry callback waiting for a previous writer. The
+    // caller checks is_flushing(); this guard also protects direct callers.
     if (writer_thread_.joinable())
     {
         if (!worker_finished_.load(std::memory_order_acquire))
@@ -303,6 +302,7 @@ bool TelemetryTraceRecorder::start(
         }
         writer_thread_.join();
     }
+
     if (output_.is_open())
     {
         output_.flush();
@@ -310,6 +310,7 @@ bool TelemetryTraceRecorder::start(
     }
 
     path_ = path;
+    build_id_ = build_id.empty() ? "unknown" : build_id;
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         pending_frames_.clear();
@@ -324,85 +325,41 @@ bool TelemetryTraceRecorder::start(
     bytes_written_.store(0, std::memory_order_release);
     frames_written_.store(0, std::memory_order_release);
     maximum_bytes_.store(maximum_bytes, std::memory_order_release);
-    worker_finished_.store(false, std::memory_order_release);
     flush_interval_frames_ = std::max(1u, flush_interval_frames);
 
     if (path_.empty() || maximum_bytes == 0)
     {
         failed_.store(true, std::memory_order_release);
+        worker_finished_.store(true, std::memory_order_release);
         set_error("trace path or maximum file size is invalid");
         return false;
     }
 
-    const std::string previous_path = path_ + ".previous";
-    std::remove(previous_path.c_str());
-    {
-        std::ifstream existing(path_, std::ios::binary);
-        if (existing.good())
-        {
-            existing.close();
-            if (std::rename(path_.c_str(), previous_path.c_str()) != 0)
-            {
-                failed_.store(true, std::memory_order_release);
-                set_error("could not rotate previous trace file");
-                return false;
-            }
-        }
-    }
-
-    output_.open(path_, std::ios::out | std::ios::trunc | std::ios::binary);
-    if (!output_.is_open())
-    {
-        failed_.store(true, std::memory_order_release);
-        set_error("could not open trace file");
-        return false;
-    }
-
-    std::ostringstream header;
-    header << "{\"type\":\"session\",\"schema\":1,\"build_id\":";
-    write_json_string(header, build_id.empty() ? "unknown" : build_id);
-    header << ",\"format\":\"jsonl\",\"max_bytes\":" << maximum_bytes << '}';
-    if (!write_line(header.str()))
-    {
-        output_.close();
-        return false;
-    }
-
-    output_.flush();
-    if (!output_.good())
-    {
-        failed_.store(true, std::memory_order_release);
-        set_error("failed to flush trace session header");
-        output_.close();
-        return false;
-    }
-
+    // File rotation, opening and session-header I/O are all done by the
+    // worker. The frame-end callback only starts the worker and enqueues frames.
+    worker_finished_.store(false, std::memory_order_release);
+    accepting_frames_.store(true, std::memory_order_release);
     try
     {
-        {
-            std::lock_guard<std::mutex> lock(queue_mutex_);
-            stop_requested_ = false;
-        }
         writer_thread_ = std::thread(&TelemetryTraceRecorder::writer_loop, this);
     }
     catch (const std::exception& error)
     {
+        accepting_frames_.store(false, std::memory_order_release);
         failed_.store(true, std::memory_order_release);
-        set_error(std::string("could not start trace writer thread: ") + error.what());
-        output_.close();
         worker_finished_.store(true, std::memory_order_release);
+        set_error(std::string("could not start trace writer thread: ") + error.what());
         return false;
     }
     catch (...)
     {
+        accepting_frames_.store(false, std::memory_order_release);
         failed_.store(true, std::memory_order_release);
-        set_error("could not start trace writer thread");
-        output_.close();
         worker_finished_.store(true, std::memory_order_release);
+        set_error("could not start trace writer thread");
         return false;
     }
 
-    accepting_frames_.store(true, std::memory_order_release);
     return true;
 }
 
