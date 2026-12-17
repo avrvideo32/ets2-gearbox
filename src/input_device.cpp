@@ -269,14 +269,13 @@ namespace ecodrive
 
         if (!is_active)
         {
-            // A device can become inactive after a command was queued or a
-            // button was pressed. Clear ordinary commands and desired clutch
-            // state, but preserve mode/Drive handoff requests plus
-            // release_pending_/clutch_applied_: if SCS activates the device
-            // again, it can finish the same transaction and release any
-            // button that had already been delivered as pressed.
-            cancel_pending_commands();
-            log_message("EcoDrive: SCS semantic input device INACTIVE; pending commands cancelled.");
+            // Abandon every command that has not yet reached SCS, including
+            // transemi and geardrive. Keep only release_pending_ / the
+            // applied clutch state so a press already delivered to SCS can
+            // still be released after the device becomes active again.
+            inactivity_generation_.fetch_add(1, std::memory_order_acq_rel);
+            cancel_pending_commands(false, false);
+            log_message("EcoDrive: SCS semantic input device INACTIVE; unsent commands and handoff inputs discarded.");
             return;
         }
 
