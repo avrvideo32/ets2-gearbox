@@ -57,6 +57,8 @@ struct TelemetryTraceFrame
     int maximum_gear = 1;
     float throttle_active_updates = 0.0f;
     float throttle_inactive_updates = 0.0f;
+    bool throttle_active = false;
+    bool minimum_gear_locked = false;
     std::uint64_t clutch_sample_sequence = 0;
 
     bool rpm_fresh = false;
