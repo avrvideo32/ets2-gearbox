@@ -189,6 +189,7 @@ private:
     std::atomic<bool> input_throttle_channel_available_{false};
     std::atomic<bool> input_clutch_channel_available_{false};
     std::atomic<bool> speed_limit_channel_available_{false};
+    std::atomic<bool> world_placement_channel_available_{false};
 
     mutable std::mutex state_mutex_;
 
