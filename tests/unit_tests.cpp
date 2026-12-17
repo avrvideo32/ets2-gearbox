@@ -5980,6 +5980,20 @@ TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
     CHECK_EQ(recorder.frames_written(), 0u);
 
     CHECK(std::filesystem::file_size(path) <= 512u);
+
+    // A user-triggered restart after disabling/re-enabling tracing clears the
+    // old cap state and rotates the partial capture rather than staying stuck.
+    CHECK(recorder.start(path.string(), "retry", 1024, 1));
+    CHECK(!recorder.size_limit_reached());
+    TelemetryTraceFrame retry_frame;
+    retry_frame.frame_index = 1;
+    retry_frame.status = "retry";
+    CHECK(recorder.write_frame(std::move(retry_frame)));
+    recorder.stop();
+    CHECK_EQ(recorder.frames_written(), 1u);
+    CHECK(!recorder.failed());
+    CHECK(std::filesystem::exists(path.string() + ".previous"));
+
     std::filesystem::remove_all(directory);
 }
 
