@@ -8,7 +8,7 @@ Values are clamped when the file is loaded. Unknown keys and malformed values ar
 
 | Key | Default | Accepted values / range | Current behavior |
 | --- | --- | --- | --- |
-| `logging_level` | `shifts` | `off`, `shifts`, `verbose` | `off` disables both logging modes; `shifts` enables shift logs; `verbose` enables shift logs and periodic telemetry snapshots. |
+| `logging_level` | `shifts` | `off`, `shifts`, `verbose` | `off` disables both logging modes; `shifts` enables shift logs; `verbose` enables shift logs and periodic telemetry snapshots (one snapshot every 300 telemetry frames, approximately every 5 seconds at 60 FPS). Shift, safety, and state-transition messages remain event-driven and are not delayed by this interval. |
 | `telemetry_logging` | `false` | Boolean | Enables telemetry snapshots when no valid `logging_level` has already been parsed. |
 | `shift_logging` | `true` | Boolean | Enables shift and decision logging when no valid `logging_level` has already been parsed. |
 | `trip_summary_interval_minutes` | `5` | 0–120 | Periodic efficiency-report interval. Set to `0` to disable periodic reports. |
