@@ -10232,6 +10232,15 @@ TEST_CASE(truck_knowledge_learned_shift_adjustments_match_truck_load_grade_and_r
     CHECK_EQ(learned.upshift_samples, 20u);
     CHECK_EQ(learned.downshift_samples, 20u);
 
+    // First gear has no lower-gear comparison, but may still learn the
+    // 1 -> 2 upshift from its own and second-gear observations.
+    const TruckGearShiftAdjustment first_gear =
+        catalog.estimate_shift_adjustment(
+            card, 1, 20000.0f, 3.0f, 0.70f, 1500.0f,
+            0.0f, 1200.0f, 0.80f, 0.02f);
+    CHECK(first_gear.upshift_rpm_bias > 0.0f);
+    CHECK_NEAR(first_gear.load_downshift_rpm_bias, 0.0f, 0.001f);
+
     // Different cargo band, slope direction, throttle demand or landing RPM
     // must not reuse this profile as though it described the current situation.
     const TruckGearShiftAdjustment wrong_load =
