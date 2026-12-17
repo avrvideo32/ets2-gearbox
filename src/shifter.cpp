@@ -770,10 +770,17 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         (!uphill_speed_stable || r < UPHILL_HOLD_UPSHIFT_MAX_RPM);
     const float early_load_response_rpm =
         std::max(effective_hillclimb_rpm, UPHILL_EARLY_DOWNSHIFT_MIN_RPM);
+    // Preserve the established sustained-load response even when grade
+    // telemetry is level or unavailable. A verified steep uphill permits the
+    // higher early-response RPM; otherwise retain the original hill/load RPM.
+    const float required_early_load_rpm =
+        uphill_power_demand
+            ? early_load_response_rpm
+            : effective_hillclimb_rpm;
     const bool early_load_response =
         config.hillclimb_downshift_enabled &&
-        uphill_power_demand &&
-        r <= early_load_response_rpm &&
+        t >= effective_hillclimb_throttle &&
+        r <= required_early_load_rpm &&
         load_downshift_stable_updates_ >=
             LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED &&
         accumulated_load_speed_loss >=
@@ -966,11 +973,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !engine_brake_active &&
         load_downshift_cooldown_updates_ == 0)
     {
-        const float target_rpm = early_load_response
-            ? std::max(
-                  UPHILL_DOWNSHIFT_LANDING_RPM,
-                  effective_hillclimb_rpm + 150.0f)
-            : std::max(1000.0f, effective_load_downshift_rpm + 200.0f);
+        const float target_rpm =
+            early_load_response && uphill_power_demand
+                ? std::max(
+                      UPHILL_DOWNSHIFT_LANDING_RPM,
+                      effective_hillclimb_rpm + 150.0f)
+                : std::max(1000.0f, effective_load_downshift_rpm + 200.0f);
         const int target = find_safe_downshift_target(g, s, r, target_rpm, context);
         if (target > 0 &&
             begin_downshift(target, ShiftPurpose::load_downshift, "LOAD",
