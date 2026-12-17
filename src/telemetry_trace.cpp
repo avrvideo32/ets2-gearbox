@@ -291,7 +291,24 @@ bool TelemetryTraceRecorder::start(
     std::uint64_t maximum_bytes,
     unsigned flush_interval_frames)
 {
-    stop();
+    // Joining an active writer here could block the SCS frame-end callback.
+    // The telemetry layer waits until the previous worker has finished; only
+    // then do we reap the completed thread and begin another session.
+    if (writer_thread_.joinable())
+    {
+        if (!worker_finished_.load(std::memory_order_acquire))
+        {
+            set_error("previous trace capture is still flushing");
+            return false;
+        }
+        writer_thread_.join();
+    }
+    if (output_.is_open())
+    {
+        output_.flush();
+        output_.close();
+    }
+
     path_ = path;
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -307,6 +324,7 @@ bool TelemetryTraceRecorder::start(
     bytes_written_.store(0, std::memory_order_release);
     frames_written_.store(0, std::memory_order_release);
     maximum_bytes_.store(maximum_bytes, std::memory_order_release);
+    worker_finished_.store(false, std::memory_order_release);
     flush_interval_frames_ = std::max(1u, flush_interval_frames);
 
     if (path_.empty() || maximum_bytes == 0)
@@ -372,6 +390,7 @@ bool TelemetryTraceRecorder::start(
         failed_.store(true, std::memory_order_release);
         set_error(std::string("could not start trace writer thread: ") + error.what());
         output_.close();
+        worker_finished_.store(true, std::memory_order_release);
         return false;
     }
     catch (...)
@@ -379,6 +398,7 @@ bool TelemetryTraceRecorder::start(
         failed_.store(true, std::memory_order_release);
         set_error("could not start trace writer thread");
         output_.close();
+        worker_finished_.store(true, std::memory_order_release);
         return false;
     }
 
@@ -552,6 +572,7 @@ void TelemetryTraceRecorder::writer_loop()
         output_.close();
     }
     accepting_frames_.store(false, std::memory_order_release);
+    worker_finished_.store(true, std::memory_order_release);
 }
 
 void TelemetryTraceRecorder::stop()
