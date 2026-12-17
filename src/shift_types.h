@@ -1,6 +1,7 @@
 #pragma once
 #include <vector>
 #include <cmath>
+#include <cstdint>
 
 namespace ecodrive
 {
@@ -44,6 +45,15 @@ struct PowertrainContext
 
     // Engine RPM Limit
     float rpm_limit{2300.0f};
+
+    // Context-specific learned guidance from this exact truck/gearbox card.
+    // These are bounded threshold adjustments, never direct shift commands.
+    float learned_upshift_rpm_bias{0.0f};
+    float learned_load_downshift_rpm_bias{0.0f};
+    float learned_upshift_confidence{0.0f};
+    float learned_downshift_confidence{0.0f};
+    std::uint64_t learned_upshift_samples{0};
+    std::uint64_t learned_downshift_samples{0};
 
     bool has_valid_differential_ratio() const
     {

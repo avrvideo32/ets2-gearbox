@@ -52,6 +52,22 @@ struct TruckGearPerformance
     float average_speed_mps = 0.0f;
     float average_throttle = 0.0f;
     float average_grade_percent = 0.0f;
+
+    // Quality stats are accumulated independently from legacy schema-v2
+    // means. Migrated profiles must gather fresh samples before steering.
+    std::uint64_t quality_samples = 0;
+    float quality_mean_acceleration_mps2 = 0.0f;
+    float acceleration_variance = 0.0f;
+};
+
+struct TruckGearShiftAdjustment
+{
+    float upshift_rpm_bias = 0.0f;
+    float load_downshift_rpm_bias = 0.0f;
+    float upshift_confidence = 0.0f;
+    float downshift_confidence = 0.0f;
+    std::uint64_t upshift_samples = 0;
+    std::uint64_t downshift_samples = 0;
 };
 
 struct TruckKnowledgeCard
@@ -96,7 +112,7 @@ struct TruckKnowledgeSelection
 class TruckKnowledgeCatalog
 {
 public:
-    static constexpr unsigned SCHEMA_VERSION = 2;
+    static constexpr unsigned SCHEMA_VERSION = 3;
     // Five minutes of reliable in-gear driving, plus at least 30 steady-gear samples.
     static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 300;
     static constexpr std::uint64_t NEW_TRUCK_MIN_OBSERVATIONS = 30;
@@ -361,12 +377,12 @@ public:
             !std::isfinite(cargo_mass_kg) || cargo_mass_kg < 0.0f ||
             cargo_mass_kg > 1000000.0f ||
             !std::isfinite(acceleration_mps2) ||
-            std::fabs(acceleration_mps2) > 30.0f ||
-            !std::isfinite(rpm) || rpm < 0.0f || rpm > 20000.0f ||
-            !std::isfinite(speed_mps) || speed_mps < 0.0f || speed_mps > 200.0f ||
-            !std::isfinite(throttle) || throttle < 0.0f || throttle > 1.0f ||
-            !std::isfinite(grade_percent) || grade_percent < -100.0f ||
-            grade_percent > 100.0f)
+            std::fabs(acceleration_mps2) > 8.0f ||
+            !std::isfinite(rpm) || rpm < 500.0f ||
+            rpm > cards_[index].descriptor.rpm_limit + 100.0f ||
+            !std::isfinite(speed_mps) || speed_mps < 5.0f || speed_mps > 200.0f ||
+            !std::isfinite(throttle) || throttle < 0.10f || throttle > 1.0f ||
+            !std::isfinite(grade_percent) || std::fabs(grade_percent) > 25.0f)
             return false;
 
         const std::size_t load = load_band(cargo_mass_kg);
@@ -374,6 +390,21 @@ public:
             : (grade_percent > 1.0f ? 2u : 1u);
         TruckGearPerformance& performance =
             cards_[index].gear_performance[static_cast<std::size_t>(gear - 1)][load][grade];
+
+        // Reject isolated acceleration spikes after a small fresh baseline has
+        // formed. Schema-v2 profiles have no quality history, so they gather
+        // their own baseline instead of treating old means as verified variance.
+        if (performance.quality_samples >= 8)
+        {
+            const float deviation = std::sqrt(std::max(
+                0.0f, performance.acceleration_variance));
+            const float outlier_limit = std::max(0.75f, deviation * 4.0f);
+            if (std::fabs(
+                    acceleration_mps2 -
+                    performance.quality_mean_acceleration_mps2) > outlier_limit)
+                return false;
+        }
+
         if (performance.samples >= 1000000)
         {
             performance.average_acceleration_mps2 =
@@ -382,21 +413,190 @@ public:
             performance.average_speed_mps = performance.average_speed_mps * 0.98f + speed_mps * 0.02f;
             performance.average_throttle = performance.average_throttle * 0.98f + throttle * 0.02f;
             performance.average_grade_percent = performance.average_grade_percent * 0.98f + grade_percent * 0.02f;
-            return true;
+        }
+        else
+        {
+            const float next_count = static_cast<float>(performance.samples + 1);
+            const auto update = [next_count](float& average, float sample)
+            {
+                average += (sample - average) / next_count;
+            };
+            update(performance.average_acceleration_mps2, acceleration_mps2);
+            update(performance.average_rpm, rpm);
+            update(performance.average_speed_mps, speed_mps);
+            update(performance.average_throttle, throttle);
+            update(performance.average_grade_percent, grade_percent);
+            ++performance.samples;
         }
 
-        const float next_count = static_cast<float>(performance.samples + 1);
-        const auto update = [next_count](float& average, float sample)
+        // Welford variance over fresh quality samples (separate from migrated
+        // legacy means). Keep this bounded with a slow EWMA after one million.
+        if (performance.quality_samples < 1000000)
         {
-            average += (sample - average) / next_count;
-        };
-        update(performance.average_acceleration_mps2, acceleration_mps2);
-        update(performance.average_rpm, rpm);
-        update(performance.average_speed_mps, speed_mps);
-        update(performance.average_throttle, throttle);
-        update(performance.average_grade_percent, grade_percent);
-        ++performance.samples;
+            const std::uint64_t old_count = performance.quality_samples;
+            const float delta =
+                acceleration_mps2 - performance.quality_mean_acceleration_mps2;
+            const std::uint64_t new_count = old_count + 1;
+            performance.quality_mean_acceleration_mps2 +=
+                delta / static_cast<float>(new_count);
+            if (old_count > 0)
+            {
+                performance.acceleration_variance =
+                    (static_cast<float>(old_count - 1) *
+                         performance.acceleration_variance +
+                     delta * (acceleration_mps2 -
+                              performance.quality_mean_acceleration_mps2)) /
+                    static_cast<float>(old_count);
+            }
+            else
+                performance.acceleration_variance = 0.0f;
+            performance.quality_samples = new_count;
+        }
+        else
+        {
+            const float delta =
+                acceleration_mps2 - performance.quality_mean_acceleration_mps2;
+            performance.quality_mean_acceleration_mps2 += delta * 0.001f;
+            performance.acceleration_variance =
+                performance.acceleration_variance * 0.999f +
+                delta * (acceleration_mps2 -
+                         performance.quality_mean_acceleration_mps2) * 0.001f;
+        }
         return true;
+    }
+
+    // Compare adjacent gears only within the active truck card, cargo band,
+    // grade band, throttle range and expected RPM range. The returned biases
+    // are deliberately small: live safety and anti-hunting gates stay in charge.
+    TruckGearShiftAdjustment estimate_shift_adjustment(
+        std::size_t index,
+        int current_gear,
+        float cargo_mass_kg,
+        float grade_percent,
+        float throttle,
+        float current_rpm,
+        float lower_gear_landing_rpm,
+        float higher_gear_landing_rpm,
+        float observed_acceleration_mps2,
+        float speed_delta_mps) const
+    {
+        TruckGearShiftAdjustment result;
+        if (index >= cards_.size() ||
+            current_gear < 1 ||
+            current_gear > cards_[index].descriptor.forward_gears ||
+            !std::isfinite(cargo_mass_kg) || cargo_mass_kg < 0.0f ||
+            !std::isfinite(grade_percent) || std::fabs(grade_percent) > 25.0f ||
+            !std::isfinite(throttle) || throttle < 0.0f || throttle > 1.0f ||
+            !std::isfinite(current_rpm) || current_rpm < 500.0f ||
+            !std::isfinite(observed_acceleration_mps2) ||
+            !std::isfinite(speed_delta_mps))
+            return result;
+
+        const std::size_t load = load_band(cargo_mass_kg);
+        const std::size_t grade = grade_percent < -1.0f ? 0u
+            : (grade_percent > 1.0f ? 2u : 1u);
+        const auto& card = cards_[index];
+        const TruckGearPerformance& current =
+            card.gear_performance[static_cast<std::size_t>(current_gear - 1)][load][grade];
+
+        const auto confidence = [](const TruckGearPerformance& performance)
+        {
+            constexpr std::uint64_t MIN_QUALITY_SAMPLES = 15;
+            constexpr float QUALITY_SAMPLE_TARGET = 30.0f;
+            constexpr float ACCELERATION_STABILITY_SCALE = 0.75f;
+            if (performance.samples < MIN_QUALITY_SAMPLES ||
+                performance.quality_samples < MIN_QUALITY_SAMPLES ||
+                !std::isfinite(performance.acceleration_variance) ||
+                performance.acceleration_variance < 0.0f)
+                return 0.0f;
+            const float sample_factor = std::min(
+                1.0f,
+                static_cast<float>(performance.quality_samples) /
+                    QUALITY_SAMPLE_TARGET);
+            const float deviation = std::sqrt(
+                std::max(0.0f, performance.acceleration_variance));
+            return std::clamp(
+                sample_factor /
+                    (1.0f + deviation / ACCELERATION_STABILITY_SCALE),
+                0.0f, 1.0f);
+        };
+        const auto matches_context = [throttle, grade_percent](
+            const TruckGearPerformance& performance,
+            float reference_rpm)
+        {
+            constexpr float THROTTLE_TOLERANCE = 0.20f;
+            constexpr float GRADE_TOLERANCE_PERCENT = 2.5f;
+            constexpr float RPM_TOLERANCE = 350.0f;
+            return std::isfinite(reference_rpm) &&
+                reference_rpm >= 500.0f &&
+                std::fabs(performance.average_throttle - throttle) <=
+                    THROTTLE_TOLERANCE &&
+                std::fabs(performance.average_grade_percent - grade_percent) <=
+                    GRADE_TOLERANCE_PERCENT &&
+                std::fabs(performance.average_rpm - reference_rpm) <=
+                    RPM_TOLERANCE;
+        };
+
+        // Upshift evidence: the next ratio has repeatedly delivered comparable
+        // acceleration at the RPM it would actually land at now.
+        if (current_gear < card.descriptor.forward_gears &&
+            higher_gear_landing_rpm > 0.0f)
+        {
+            const TruckGearPerformance& higher =
+                card.gear_performance[static_cast<std::size_t>(current_gear)][load][grade];
+            const float joint_confidence =
+                std::min(confidence(current), confidence(higher));
+            if (joint_confidence >= 0.35f &&
+                matches_context(current, current_rpm) &&
+                matches_context(higher, higher_gear_landing_rpm))
+            {
+                const float acceleration_advantage =
+                    higher.quality_mean_acceleration_mps2 -
+                    current.quality_mean_acceleration_mps2;
+                result.upshift_rpm_bias = std::clamp(
+                    -acceleration_advantage * 120.0f, -75.0f, 75.0f);
+                result.upshift_confidence = joint_confidence;
+                result.upshift_samples =
+                    std::min(current.quality_samples, higher.quality_samples);
+            }
+        }
+
+        // Downshift evidence is used only when the current gear is struggling:
+        // high demand, falling speed, and worse-than-usual observed acceleration.
+        if (current_gear > 1 &&
+            throttle >= 0.55f &&
+            speed_delta_mps < -0.005f &&
+            lower_gear_landing_rpm > 0.0f)
+        {
+            const TruckGearPerformance& lower =
+                card.gear_performance[static_cast<std::size_t>(current_gear - 2)][load][grade];
+            const float joint_confidence =
+                std::min(confidence(current), confidence(lower));
+            const bool current_gear_underperforming =
+                observed_acceleration_mps2 <
+                current.quality_mean_acceleration_mps2 - 0.20f;
+            if (joint_confidence >= 0.35f &&
+                current_gear_underperforming &&
+                matches_context(current, current_rpm) &&
+                matches_context(lower, lower_gear_landing_rpm))
+            {
+                const float lower_gear_advantage =
+                    lower.quality_mean_acceleration_mps2 -
+                    current.quality_mean_acceleration_mps2;
+                if (lower_gear_advantage > 0.10f)
+                {
+                    result.load_downshift_rpm_bias = std::clamp(
+                        lower_gear_advantage * 100.0f +
+                            (current.quality_mean_acceleration_mps2 -
+                             observed_acceleration_mps2) * 50.0f,
+                        0.0f, 100.0f);
+                    result.downshift_confidence = joint_confidence;
+                    result.downshift_samples =
+                        std::min(current.quality_samples, lower.quality_samples);
+                }
+            }
+        }
+        return result;
     }
 
     std::uint64_t total_gear_observations(std::size_t index) const
@@ -461,7 +661,10 @@ public:
                                << performance.average_rpm << ' '
                                << performance.average_speed_mps << ' '
                                << performance.average_throttle << ' '
-                               << performance.average_grade_percent << '\n';
+                               << performance.average_grade_percent << ' '
+                               << performance.quality_samples << ' '
+                               << performance.quality_mean_acceleration_mps2 << ' '
+                               << performance.acceleration_variance << '\n';
                     }
                 }
             }
@@ -476,11 +679,15 @@ public:
         std::string header;
         if (!std::getline(stream, header) ||
             (header != "ECODRIVE_TRUCK_KNOWLEDGE 1" &&
-             header != "ECODRIVE_TRUCK_KNOWLEDGE 2"))
+             header != "ECODRIVE_TRUCK_KNOWLEDGE 2" &&
+             header != "ECODRIVE_TRUCK_KNOWLEDGE 3"))
             return false;
         last_load_report_.header_valid = true;
         const bool has_gear_performance =
-            header == "ECODRIVE_TRUCK_KNOWLEDGE 2";
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 2" ||
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 3";
+        const bool has_quality_statistics =
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 3";
 
         constexpr std::size_t INVALID_CARD_INDEX =
             std::numeric_limits<std::size_t>::max();
@@ -669,6 +876,11 @@ public:
                         performance.average_rpm >> performance.average_speed_mps >>
                         performance.average_throttle >>
                         performance.average_grade_percent) &&
+                    (!has_quality_statistics ||
+                     static_cast<bool>(
+                         row >> performance.quality_samples >>
+                         performance.quality_mean_acceleration_mps2 >>
+                         performance.acceleration_variance)) &&
                     gear >= 1 &&
                     gear <= static_cast<std::size_t>(
                         loaded[loaded_card_index].descriptor.forward_gears) &&
@@ -689,6 +901,15 @@ public:
                     std::isfinite(performance.average_grade_percent) &&
                     performance.average_grade_percent >= -100.0f &&
                     performance.average_grade_percent <= 100.0f &&
+                    performance.quality_samples <= performance.samples &&
+                    std::isfinite(performance.quality_mean_acceleration_mps2) &&
+                    std::fabs(performance.quality_mean_acceleration_mps2) <= 8.0f &&
+                    std::isfinite(performance.acceleration_variance) &&
+                    performance.acceleration_variance >= 0.0f &&
+                    performance.acceleration_variance <= 64.0f &&
+                    (performance.quality_samples != 0 ||
+                     (performance.quality_mean_acceleration_mps2 == 0.0f &&
+                      performance.acceleration_variance == 0.0f)) &&
                     !(row >> trailing);
                 if (!valid)
                 {

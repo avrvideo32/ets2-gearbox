@@ -1796,9 +1796,56 @@ void Telemetry::on_frame_end()
 
     const int min_gear = minimum_gear_.load(std::memory_order_relaxed);
     PowertrainContext context;
+    bool grade_fresh = false;
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         context = powertrain_context_;
+        const std::int64_t grade_stamp = last_world_placement_update_ns_;
+        const std::int64_t current_stamp = monotonic_time_ns(*time_source_);
+        grade_fresh =
+            grade_stamp > 0 && current_stamp >= grade_stamp &&
+            current_stamp - grade_stamp <= REQUIRED_TELEMETRY_STALE_NS;
+    }
+
+    // Apply learned guidance only for a warmed-up exact truck card and fresh,
+    // steady, powered telemetry. Cargo and grade are matched to the same bands
+    // used by observation collection; missing context simply falls back.
+    if (config_.adaptive_learning_enabled &&
+        config_.grade_detection_enabled &&
+        active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
+        truck_knowledge_catalog_.training_complete(active_truck_card_index_) &&
+        grade_fresh && acceleration_fresh &&
+        gear_stable_for_learning && current_gear >= 1 &&
+        current_gear <= effective_max_gear() &&
+        speed_abs >= 5.0f && sim_throttle >= 0.10f &&
+        clutch <= 0.05f && brake <= 0.02f &&
+        !shifter_.is_shift_in_progress() &&
+        !coasting_.is_cruise_sailing() &&
+        !context.motor_brake_active && context.retarder_level == 0)
+    {
+        const float lower_landing_rpm =
+            context.has_ratio_for_gear(current_gear - 1)
+                ? context.calculate_engine_rpm(current_gear - 1, speed_abs)
+                : 0.0f;
+        const float higher_landing_rpm =
+            context.has_ratio_for_gear(current_gear + 1)
+                ? context.calculate_engine_rpm(current_gear + 1, speed_abs)
+                : 0.0f;
+        const TruckGearShiftAdjustment learned =
+            truck_knowledge_catalog_.estimate_shift_adjustment(
+                active_truck_card_index_, current_gear,
+                context.cargo_mass_kg, context.grade_percent,
+                sim_throttle, rpm, lower_landing_rpm, higher_landing_rpm,
+                longitudinal_acceleration, speed_delta_);
+        context.learned_upshift_rpm_bias = learned.upshift_rpm_bias;
+        context.learned_load_downshift_rpm_bias =
+            learned.load_downshift_rpm_bias;
+        context.learned_upshift_confidence = learned.upshift_confidence;
+        context.learned_downshift_confidence = learned.downshift_confidence;
+        context.learned_upshift_samples =
+            static_cast<std::uint64_t>(learned.upshift_samples);
+        context.learned_downshift_samples =
+            static_cast<std::uint64_t>(learned.downshift_samples);
     }
 
     // Observe real gear changes, including driver-selected shifts. These samples
@@ -1981,7 +2028,8 @@ void Telemetry::on_frame_end()
     // alter shift decisions.
     const bool valid_gear_observation =
         active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
-        acceleration_fresh && current_gear > 0 && gear_stable_for_learning &&
+        grade_fresh && acceleration_fresh &&
+        current_gear > 0 && gear_stable_for_learning &&
         speed_abs >= 5.0f && sim_throttle >= 0.10f &&
         clutch <= 0.05f && brake <= 0.02f &&
         !context.motor_brake_active && context.retarder_level == 0 &&
@@ -2028,7 +2076,7 @@ void Telemetry::on_frame_end()
         else if (cruise_active()) mode = "CRUISE_ECO";
         else if (coast_state) mode = "COAST";
 
-        char b[760];
+        char b[1024];
         char driver_throttle_text[40];
         char input_clutch_text[40];
         char cruise_target_text[40];
@@ -2058,6 +2106,16 @@ void Telemetry::on_frame_end()
         }
         else
             std::snprintf(gear_learning_text, sizeof(gear_learning_text), "N/A");
+        char learned_shift_text[144];
+        std::snprintf(
+            learned_shift_text, sizeof(learned_shift_text),
+            "up %+0f rpm (%.2f/%llu) down +%.0f rpm (%.2f/%llu)",
+            context.learned_upshift_rpm_bias,
+            context.learned_upshift_confidence,
+            static_cast<unsigned long long>(context.learned_upshift_samples),
+            context.learned_load_downshift_rpm_bias,
+            context.learned_downshift_confidence,
+            static_cast<unsigned long long>(context.learned_downshift_samples));
         unsigned long long fuel_samples = 0;
         if (driver_throttle_available)
             std::snprintf(
@@ -2114,8 +2172,8 @@ void Telemetry::on_frame_end()
         }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | AccelForward %s | GearLearning %s | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
-            mode, rpm, speed_abs, speed_delta_, acceleration_text, gear_learning_text, sim_throttle,
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | AccelForward %s | GearLearning %s | LearnedShift %s | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
+            mode, rpm, speed_abs, speed_delta_, acceleration_text, gear_learning_text, learned_shift_text, sim_throttle,
             driver_throttle_text, brake, clutch, input_clutch_text, current_gear,
             cruise_target_text, context.grade_percent, motor_brake_text,
             retarder_text, fuel_amount_text, fuel_delta_text,
