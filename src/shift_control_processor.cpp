@@ -6,6 +6,7 @@
 #include "telemetry_trace.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace ecodrive
 {
