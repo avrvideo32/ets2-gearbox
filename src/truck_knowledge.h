@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "learning_storage.h"
 
 namespace ecodrive
 {
@@ -410,6 +411,11 @@ public:
         return total;
     }
 
+    const PersistenceLoadReport& last_load_report() const
+    {
+        return last_load_report_;
+    }
+
     bool save_to_stream(std::ostream& stream) const
     {
         stream << "ECODRIVE_TRUCK_KNOWLEDGE " << SCHEMA_VERSION << '\n';
@@ -733,6 +739,8 @@ public:
     }
 
 private:
+    PersistenceLoadReport last_load_report_{};
+
     static std::uint64_t saturating_add(
         std::uint64_t left, std::uint64_t right)
     {
