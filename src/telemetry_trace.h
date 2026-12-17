@@ -163,6 +163,7 @@ private:
     std::deque<TelemetryTraceFrame> pending_frames_;
     std::thread writer_thread_;
     bool stop_requested_ = false;
+    bool queue_overflow_ = false;
     std::atomic<bool> accepting_frames_{false};
     std::atomic<bool> size_limit_reached_{false};
     std::atomic<bool> failed_{false};
