@@ -1,12 +1,21 @@
 # EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-17  
-Current source reviewed: `main` at `a963c799cc7d26bb781c76f750d54ad112dfdc49` (PRs #42–#46 merged; latest log upload included).  
-Latest log reviewed: `ecodrive8.log` (5,810 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
+Current source reviewed: `main` at `8ca641e9c39cf8eb374f990ab2abba27cb9e013a` (PRs #42–#47 merged).  
+Latest log reviewed: `ecodrive10.log` (3,858 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
 PR #45 trace capture and PR #46 injectable clocks are merged; their Debug/Release CI checks passed. The JSONL replay reader/driver remains open. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 Older log reviews and implementation history below are retained as historical evidence. Current priorities from the December 17 codebase audit are recorded at the end. Passing CI does not validate SCS input behavior in ETS2/ATS.
+
+## Latest block review: `ecodrive10.log` — RPM and loaded uphill recovery
+
+- **RPM survey:** 253 telemetry snapshots were parsed. First-gear launch briefly reached 2,022 RPM at very low speed; outside takeoff, the highest observed sample was 1,753 RPM in 9th. The loaded 10th-gear samples ranged from 1,014 to 1,681 RPM, with the most important late-climb stretch sitting around 1,014–1,035 RPM.
+- **Late uphill lugging:** after cruise sailing, the truck returned to gear 12 and lost road speed on a sustained 5–7.6% climb. The recovery selector repeatedly reported that no gear was safe at both current speed and the saved cruise target. When the game subsequently reported gear 10, the same post-neutral recovery branch continued returning before ordinary load-downshift logic could run. Effective throttle stayed at 1.00 while RPM fell to about 1,014 at 5.5% grade. This is a control-flow regression: the recovery upshift gate unintentionally suppressed protective load downshifts.
+- **High-RPM cruise pulls:** the supplied downhill snippet shows `CRUISE acceleration upshift` decisions at approximately 1,750 RPM. Main had added a 400 RPM strong-acceleration bias (with a 2,000 RPM cap) and required 150 RPM of extra next-gear landing headroom. The upshift was delayed by those controls; it was not an RPM telemetry glitch.
+- **Proposed correction:** run brake, low-RPM and sustained-load downshift decisions before the post-neutral recovery upshift gate, while retaining the recovery gate for ordinary upshifts. Reduce the strong-acceleration allowance to 150 RPM, restore the 1,550 RPM effective ceiling, and reduce the early-cruise landing reserve to 75 RPM.
+- **Regression coverage in the follow-up PR:** a sustained loaded climb during post-neutral cruise recovery must still request a safe load downshift; strong acceleration must use the bounded RPM threshold; and an early cruise upshift must still reject a landing that is less than 75 RPM above the adaptive economy floor.
+- **In-game validation still required:** repeat a loaded uphill cruise-sailing/recovery run and a downhill acceleration run. Check that the climb downshifts before RPM collapses and that early upshifts occur without lugging or gear hunting.
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
 
@@ -491,10 +500,10 @@ The following useful features are already tracked in **Future improvements — s
   - The separate late-log braking sequence (`8 -> 5` request followed by a Neutral readback and protected restore) is not changed by this PR and remains a separate investigation.
 
 ### Current execution order
-1. Merge PR #47 and retest the cruise-pull upshift in-game, especially on a rising-speed downhill pull and during a falling-speed uphill pull.
-2. Complete the deterministic trace reader/replay driver on top of the merged trace recorder and injectable clock.
-3. Preserve and compare requested command intents, actually emitted input edges, and telemetry gear acknowledgements as separate replay outputs.
-4. Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity.
-5. Perform the outstanding M14/M22–M26 in-game validation and inspect a real trace capture for file placement, completeness and frame impact.
-6. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
-7. Reconcile remaining documentation and return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
+1. Review and merge the RPM / post-neutral load-downshift regression PR after Windows Debug/Release CI and CTest pass.
+2. Retest a loaded uphill cruise-sailing recovery; verify a protective downshift occurs before engine speed collapses and that the recovery gate still blocks unsafe upshifts.
+3. Retest downhill strong-acceleration cruise shifts; verify the effective upshift threshold stays at or below 1,550 RPM and landing RPM remains at least 75 RPM above the adaptive floor.
+4. Complete the deterministic trace reader/replay driver on top of the merged trace recorder and injectable clock.
+5. Preserve and compare requested command intents, actually emitted input edges, and telemetry gear acknowledgements as separate replay outputs.
+6. Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity.
+7. Perform the outstanding M14/M22–M26 in-game validation, improve per-gear observation quality/outlier handling, and reconcile documentation before returning to the already-tracked learning and fuel-comparison features.
