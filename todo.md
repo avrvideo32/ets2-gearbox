@@ -1,9 +1,9 @@
 # EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-17  
-Current source reviewed: `main` at `40ef9f5f3af866f226799e67774db0da3d7ad75a` (PR #42 and PR #43 merged).  
+Current source reviewed: `main` at `a30d22a1853c2d9be44bda45b806a4de6cb6b841` (PRs #42, #43 and #44 merged).  
 Latest log reviewed: `ecodrive7.log` (5,594 lines; uploaded 2026-12-16; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
-Open change: [PR #44](https://github.com/avrvideo32/ets2-gearbox/pull/44) (`fix/case39-partial-persistence-recovery`) contains Case 39 record-level recovery; its latest head is undergoing Debug/Release CI. PR #41, #42 and #43 are already merged.  
+Open change: opt-in telemetry trace capture is being implemented on `feature/telemetry-trace-replay`; Debug/Release CI is pending. Case 39 persistence recovery (PR #44) is already merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 Older log reviews and implementation history below are retained as historical evidence. Current priorities from the December 17 codebase audit are recorded at the end. Passing CI does not validate SCS input behavior in ETS2/ATS.
@@ -426,20 +426,33 @@ This section supersedes the older suggested work order above. It was initially b
 - [x] **P1 — Make the Automatic handoff's mode assumption and stuck state observable (PR #43 merged).** The SDK has no reliable active-mode readback, so the no-timeout safety rule remains intact. PR #43 adds five-second diagnostics for handoff phase, elapsed wait, current gear/speed, queued-versus-emitted `transemi` and `geardrive` state, and the last rejected gear/reason. The message explicitly says that key emission is not game-mode confirmation. Diagnostics do not change modes, issue Sequential gear pulses or release a safety hold based on time.
   - **Merge:** `40ef9f5` on `main`. Debug/Release build and CTest passed in workflow #50042929280 on the synchronized PR head `d943c741`.
   - **In-game proof remains open:** M23, including extended Automatic waits, both original gearbox-mode assumptions and the documented stopped-vehicle manual recovery procedure. M22–M26 remain in-game validation.
-- [x] **P1 — Recover valid persistence records when one record is corrupt (Case 39; implemented in open PR #44).** Both loaders now parse into temporary state and recover complete valid records after a supported schema header.
+- [x] **P1 — Recover valid persistence records when one record is corrupt (Case 39; PR #44 merged).** Both loaders now parse into temporary state and recover complete valid records after a supported schema header.
   - Adaptive profiles skip malformed, truncated, out-of-range and duplicate bucket rows. The first occurrence owns a bucket index. A non-empty file with no valid bucket is rejected without changing the existing learner.
   - Truck catalogues retain valid CARD rows and preserve original CARD-row ordinals while compacting them. JOB/GEAR rows referencing a rejected, missing or duplicate card are discarded rather than attached to another truck. Duplicate JOB/GEAR slots and unknown row types are skipped and counted.
   - Invalid headers, stream I/O errors and all-invalid non-empty files fail closed. Header-only files remain valid empty snapshots. No empty replacement is written after a parse error.
   - Load reports expose seen, retained and rejected rows; the catalogue also reports skipped dependent rows. Partial recovery is logged and rewritten through the existing atomic writer. Failed writes remain deferred for retry; invalid deferred snapshots are discarded before disk fallback.
   - **Automated proof added:** valid rows around corrupt first/middle/last rows, duplicate bucket/card IDs, orphan/dependent rows, unknown record types, truncated records, invalid headers, all-invalid files, schema v3 partial recovery and sanitized round-trips. Legacy schema migrations and existing atomic pending-save tests remain in the suite.
   - **Automated proof complete:** Debug/Release build and CTest plus Release DLL upload passed in workflow #50043715864 on head `9350b751`. Cases cover mixed corruption, duplicate IDs, dependent/orphan rows, unknown records, truncated rows, invalid headers, all-invalid files, adaptive schema v3 recovery and sanitized round-trips.
+  - **Merged:** PR #44 was merged on 2026-12-17 as `a30d22a`; `main` now includes the recovery fix and corrected TODO.
 
-### PR application order
+- [x] **P1 — Add an opt-in bounded telemetry trace capture foundation (implementation in progress on `feature/telemetry-trace-replay`).** This is the data-capture prerequisite for deterministic replay, not the replay engine itself.
+  - Capture is off by default. `telemetry_trace_enabled` and `telemetry_trace_max_file_mb` are live-reloadable; the configured file cap is clamped to 1–64 MB (default 16 MB).
+  - JSONL session records include the build identifier; frame index/status/elapsed updates; truck identity and reported gearbox ratios; differential, RPM limit, wheel-radius calibration, load, grade, retarder/motor-brake and speed-limit context; telemetry values; per-channel availability and freshness; controller/handoff/shift state; pending commands and input-device inactivity generation; and a full configuration snapshot.
+  - SCS input callback records actual emitted press/release edges in a fixed 64-event ring, including sequence numbers and overflow count. Queued commands are kept separate from events that actually reached SCS.
+  - A bounded 120-frame queue and background writer keep JSON serialization and filesystem work off the frame callback. The writer flushes every 60 frames. File rotation preserves one `.previous` capture. Size-cap, queue-overflow and I/O failures stop capture instead of silently dropping trace frames; a new attempt requires cycling the config switch.
+  - **Automated tests added, awaiting CI:** JSON escaping and frame/schema fields, file rotation, size-cap enforcement, configuration defaults/clamping, optional channel freshness, and emitted input event ordering/overflow.
+  - In-game validation still needed to inspect generated `ecodrive-trace.jsonl`, confirm its file placement/size/rotation, and verify trace capture has no perceptible driving-frame impact.
 
-1. **Apply PR #44 only** — Case 39 partial-persistence recovery. PR #42 and PR #43 are already merged into `main`; PR #44 includes PR #43's merge as an ancestor and is reported mergeable.
-2. Perform the outstanding M14/M22–M26 in-game checks, especially input deactivation and extended Automatic-handoff recovery.
+### P1 follow-on — deterministic replay engine remains open
 
-PR #44 is the only remaining code PR to apply. Its Case 39 implementation and automated validation are complete; merge PR #44 to bring the recovery fix and this TODO update into `main`.
+- [ ] Extract the stateful frame-sampling and decision/acknowledgement pipeline from `Telemetry::on_frame_end()` behind a reusable frame-processing interface.
+- [ ] Add a trace reader that validates schema/build metadata and feeds recorded telemetry/configuration frames through that exact runtime decision code.
+- [ ] Use a fake input sink to compare emitted command intents and actual input-event/gear-ack sequences. Never assign a requested gear as if it were a game acknowledgement.
+- [ ] Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity. Replays must be deterministic and must not invoke SCS APIs.
+
+### Remaining manual validation
+
+Perform the outstanding M14/M22–M26 in-game checks, especially input deactivation and extended Automatic-handoff recovery. Trace capture itself also needs an in-game file/impact check before it is treated as production-validated.
 ### P2 — Improve data quality and developer observability
 
 - [ ] **P2 — Add robust quality statistics and outlier handling to per-gear observations.** The current truck catalogue stores per-gear means for acceleration, RPM, speed, throttle and grade but does not store spread or sample-quality information for those observations. Add bounded variance/quality summaries and reject non-finite, stale, physically implausible or clearly isolated samples before they distort the profile.
