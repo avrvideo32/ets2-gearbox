@@ -76,6 +76,8 @@ struct TelemetryTraceFrame
     bool cruise_available = false;
     bool cruise_fresh = false;
     bool speed_limit_available = false;
+    bool grade_available = false;
+    bool grade_fresh = false;
     bool speed_limit_fresh = false;
     bool retarder_available = false;
     bool retarder_fresh = false;
