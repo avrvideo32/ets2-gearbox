@@ -10150,8 +10150,12 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
         CHECK_EQ(restored.cards()[1].load_history[5].observations, 2u);
         CHECK_EQ(restored.total_gear_observations(0), 3u);
         CHECK_EQ(restored.cards()[0].gear_performance[1][1][2].samples, 2u);
+        CHECK_EQ(restored.cards()[0].gear_performance[1][1][2].quality_samples, 2u);
         CHECK_NEAR(
             restored.cards()[0].gear_performance[1][1][2].average_acceleration_mps2,
+            0.50f, 0.0001f);
+        CHECK_NEAR(
+            restored.cards()[0].gear_performance[1][1][2].quality_mean_acceleration_mps2,
             0.50f, 0.0001f);
         CHECK_EQ(restored.cards()[0].gear_performance[1][1][0].samples, 1u);
     }
@@ -10254,6 +10258,27 @@ TEST_CASE(truck_knowledge_learned_shift_adjustments_match_truck_load_grade_and_r
             card, 2, 20000.0f, 3.0f, 0.70f, 1200.0f,
             1500.0f, 1500.0f, 0.10f, -0.02f);
     CHECK_NEAR(wrong_landing.upshift_rpm_bias, 0.0f, 0.001f);
+}
+
+TEST_CASE(truck_knowledge_v2_gear_profiles_migrate_without_untrusted_quality_data)
+{
+    std::istringstream legacy(
+        "ECODRIVE_TRUCK_KNOWLEDGE 2\n"
+        "CARD \"legacy-v2\" \"\" \"\" 2 3.0 2300 0 0 300 30 1 1700000000 2 3.0 1.0\n"
+        "GEAR 0 2 1 2 20 0.5 1200 20 0.7 3.0\n");
+    TruckKnowledgeCatalog catalog;
+    CHECK(catalog.load_from_stream(legacy));
+    CHECK_EQ(catalog.total_gear_observations(0), 20u);
+    CHECK_EQ(catalog.cards()[0].gear_performance[1][1][2].quality_samples, 0u);
+
+    std::stringstream migrated;
+    CHECK(catalog.save_to_stream(migrated));
+    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 3") == 0);
+
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(migrated));
+    CHECK_EQ(restored.total_gear_observations(0), 20u);
+    CHECK_EQ(restored.cards()[0].gear_performance[1][1][2].quality_samples, 0u);
 }
 
 TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
