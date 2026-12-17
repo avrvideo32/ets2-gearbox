@@ -170,6 +170,7 @@ private:
     TelemetryTraceRecorder trace_recorder_;
     std::uint64_t trace_frame_index_ = 0;
     bool trace_suppressed_until_disabled_ = false;
+    bool trace_restart_authorized_ = false;
     bool trace_start_warning_logged_ = false;
     bool trace_stop_warning_logged_ = false;
 
