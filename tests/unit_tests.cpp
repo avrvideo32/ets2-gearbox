@@ -2527,15 +2527,16 @@ TEST_CASE(adaptive_learner_recovers_valid_buckets_around_corrupt_and_duplicate_r
         "1 4 3 -0.1 1250\n"
         "2 3 2 0.2 1320\n"
         "2 9 8 0.3 1300\n"
-        "999999 3 2 0.1 1300\n");
+        "999999 3 2 0.1 1300\n"
+        "3 4 3 0.1\n");
 
     CHECK(learner.load_from_stream(input));
     CHECK(learner.has_data());
     CHECK_EQ(learner.total_observations(), 8u);
     CHECK(learner.last_load_report().header_valid);
-    CHECK_EQ(learner.last_load_report().rows_seen, 7u);
+    CHECK_EQ(learner.last_load_report().rows_seen, 8u);
     CHECK_EQ(learner.last_load_report().retained_records, 2u);
-    CHECK_EQ(learner.last_load_report().rejected_records, 5u);
+    CHECK_EQ(learner.last_load_report().rejected_records, 6u);
     CHECK(learner.last_load_report().needs_sanitization());
 
     std::stringstream sanitized;
@@ -2550,6 +2551,56 @@ TEST_CASE(adaptive_learner_recovers_valid_buckets_around_corrupt_and_duplicate_r
     CHECK(restored.load_from_stream(sanitized));
     CHECK_EQ(restored.total_observations(), 8u);
     CHECK_EQ(restored.last_load_report().retained_records, 2u);
+}
+
+TEST_CASE(adaptive_learner_recovers_mixed_v3_rows_without_losing_context_fields)
+{
+    AdaptiveLearner original;
+    AdaptiveLearner::ShiftContext context;
+    context.rpm_before = 1280.0f;
+    context.grade_percent = 3.5f;
+    context.cruise_target_mps = 22.0f;
+    context.brake = 0.0f;
+    context.clutch = 0.0f;
+    context.retarder_level = 1;
+
+    original.start_observation(2, 3, 30.0f, 0.5f, 0.0f, 12000.0f, context);
+    original.finish_observation(29.8f, 1320.0f, false, false, {});
+    original.start_observation(3, 4, 30.0f, 0.5f, 0.0f, 25000.0f, context);
+    original.finish_observation(29.6f, 1360.0f, false, false, {});
+
+    std::stringstream serialized;
+    CHECK(original.save_to_stream(serialized));
+    std::istringstream saved(serialized.str());
+    std::string header;
+    std::string first_bucket;
+    std::string second_bucket;
+    CHECK(static_cast<bool>(std::getline(saved, header)));
+    CHECK(static_cast<bool>(std::getline(saved, first_bucket)));
+    CHECK(static_cast<bool>(std::getline(saved, second_bucket)));
+    CHECK(header == "ECODRIVE_LEARNING 3");
+    CHECK(!first_bucket.empty());
+    CHECK(!second_bucket.empty());
+
+    std::stringstream mixed;
+    mixed << header << '\n'
+          << first_bucket << '\n'
+          << "truncated-v3-row 1 2\n"
+          << second_bucket << '\n';
+
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(mixed));
+    CHECK_EQ(restored.total_observations(), 2u);
+    CHECK_EQ(restored.last_load_report().rows_seen, 3u);
+    CHECK_EQ(restored.last_load_report().retained_records, 2u);
+    CHECK_EQ(restored.last_load_report().rejected_records, 1u);
+
+    std::stringstream sanitized;
+    CHECK(restored.save_to_stream(sanitized));
+    CHECK(sanitized.str().find("ECODRIVE_LEARNING 3") == 0);
+    AdaptiveLearner round_trip;
+    CHECK(round_trip.load_from_stream(sanitized));
+    CHECK_EQ(round_trip.total_observations(), 2u);
 }
 
 TEST_CASE(adaptive_learner_all_invalid_rows_preserve_existing_profile)
