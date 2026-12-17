@@ -762,7 +762,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         context.grade_percent >= UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD &&
         t >= effective_hillclimb_throttle;
     const bool uphill_speed_stable =
-        speed_delta >= -CRUISE_ECONOMY_SPEED_LOSS_DELTA;
+        speed_delta >= -CRUISE_SPEED_TOLERANCE;
     const bool uphill_hold_upshift =
         uphill_power_demand &&
         uphill_speed_stable &&
