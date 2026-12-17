@@ -10,6 +10,7 @@
 #include "telemetry_registration.h"
 #include "telemetry.h"
 #include "telemetry_trace.h"
+#include "shift_control_processor.h"
 #include "scssdk_input.h"
 #include "scssdk_telemetry.h"
 #include "common/scssdk_telemetry_common_configs.h"
@@ -5953,6 +5954,104 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     CHECK(contents.find("\"type\":\"end\",\"frames\":1") != std::string::npos);
 
     std::filesystem::remove_all(directory);
+}
+
+TEST_CASE(shift_control_frame_reconstructs_decision_inputs_from_a_trace_record)
+{
+    TelemetryTraceFrame trace;
+    trace.gear = 3;
+    trace.rpm = 1850.0f;
+    trace.speed_mps = 15.0f;
+    trace.speed_delta_mps = 0.10f;
+    trace.effective_clutch = 0.0f;
+    trace.driver_throttle = 0.65f;
+    trace.effective_throttle = 0.70f;
+    trace.driver_throttle_available = true;
+    trace.driver_throttle_fresh = true;
+    trace.throttle_active = true;
+    trace.minimum_gear_locked = true;
+    trace.cruise_target_mps = 22.0f;
+    trace.minimum_gear = 2;
+    trace.maximum_gear = 12;
+    trace.elapsed_updates = 1.5f;
+    trace.driver_clutch = 0.0f;
+    trace.differential_ratio = 3.4f;
+    trace.wheel_radius = 0.52f;
+    trace.wheel_radius_calibrated = true;
+    trace.grade_percent = 2.5f;
+    trace.cargo_mass_kg = 18000.0f;
+    trace.has_job = true;
+    trace.motor_brake_active = true;
+    trace.retarder_level = 2;
+    trace.speed_limit_mps = 25.0f;
+    trace.rpm_limit = 2200.0f;
+    trace.forward_ratio_count = 3;
+    trace.forward_ratios[0] = 4.0f;
+    trace.forward_ratios[1] = 3.0f;
+    trace.forward_ratios[2] = 2.2f;
+
+    const ShiftControlFrame frame =
+        ShiftControlProcessor::from_trace_frame(trace);
+    CHECK_EQ(frame.current_gear, 3);
+    CHECK_NEAR(frame.rpm, 1850.0f, 0.001f);
+    CHECK_NEAR(frame.speed, 15.0f, 0.001f);
+    CHECK_NEAR(frame.speed_delta, 0.10f, 0.001f);
+    CHECK_NEAR(frame.driver_throttle, 0.65f, 0.001f);
+    CHECK_NEAR(frame.sim_throttle, 0.70f, 0.001f);
+    CHECK(frame.driver_throttle_available);
+    CHECK(frame.throttle_active);
+    CHECK(frame.minimum_gear_locked);
+    CHECK_EQ(frame.min_gear, 2);
+    CHECK_EQ(frame.max_gear, 12);
+    CHECK_NEAR(frame.elapsed_updates, 1.5f, 0.001f);
+    CHECK_NEAR(frame.context.differential_ratio, 3.4f, 0.001f);
+    CHECK_NEAR(frame.context.get_ratio(3), 2.2f, 0.001f);
+    CHECK_NEAR(frame.context.grade_percent, 2.5f, 0.001f);
+    CHECK_NEAR(frame.context.cargo_mass_kg, 18000.0f, 0.001f);
+    CHECK(frame.context.has_job);
+    CHECK(frame.context.motor_brake_active);
+    CHECK_EQ(frame.context.retarder_level, 2);
+    CHECK_NEAR(frame.context.speed_limit_mps, 25.0f, 0.001f);
+    CHECK_NEAR(frame.context.rpm_limit, 2200.0f, 0.001f);
+}
+
+TEST_CASE(shift_control_processor_runs_the_same_automatic_multi_upshift_path_as_live_telemetry)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+
+    InputDevice input;
+    Shifter shifter;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    ShiftControlFrame frame;
+    frame.current_gear = 3;
+    frame.rpm = 1900.0f;
+    frame.speed = 15.0f;
+    frame.speed_delta = 0.10f;
+    frame.driver_throttle = 0.8f;
+    frame.sim_throttle = 0.8f;
+    frame.driver_throttle_available = true;
+    frame.throttle_active = true;
+    frame.min_gear = 1;
+    frame.max_gear = 6;
+    frame.elapsed_updates = 1.0f;
+    frame.context = standard_powertrain();
+
+    ShiftControlProcessor::update(
+        input, shifter, coasting, learner, config, frame, quiet_log);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::automatic);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
 }
 
 TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
