@@ -1777,6 +1777,16 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
     }
 
     bool invalid_file_found = false;
+    const auto log_recovered_records =
+        [this](const char* label, const PersistenceLoadReport& report)
+    {
+        char message[256];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: partially recovered %s | retained %zu records | rejected %zu rows; sanitized snapshot will be saved atomically.",
+            label, report.retained_records, report.rejected_records);
+        log(message);
+    };
     const auto discard_out_of_range_learning = [this]()
     {
         const std::size_t discarded =
@@ -1802,15 +1812,25 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
         if (adaptive_learner_.load_from_stream(input))
         {
             discard_out_of_range_learning();
-            log("EcoDrive: restored deferred adaptive learning for this truck.");
+            const PersistenceLoadReport report =
+                adaptive_learner_.last_load_report();
+            if (report.needs_sanitization())
+            {
+                log_recovered_records("deferred adaptive learning", report);
+                save_learning_for_current_truck();
+            }
+            else
+                log("EcoDrive: restored deferred adaptive learning for this truck.");
             return;
         }
         invalid_file_found = true;
+        pending_learning_saves_.discard(learning_file_path_);
         adaptive_learner_.reset();
     }
 
     const auto try_load = [
-        this, &invalid_file_found, &discard_out_of_range_learning](
+        this, &invalid_file_found, &discard_out_of_range_learning,
+        &log_recovered_records](
         const std::string& path, bool legacy) -> bool
     {
         if (path.empty())
@@ -1823,9 +1843,19 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
         if (adaptive_learner_.load_from_stream(input))
         {
             discard_out_of_range_learning();
-            log(legacy
-                ? "EcoDrive: loaded legacy adaptive learning data; it will be migrated to the plugin directory."
-                : "EcoDrive: loaded saved adaptive learning for this truck.");
+            const PersistenceLoadReport report =
+                adaptive_learner_.last_load_report();
+            if (report.needs_sanitization())
+            {
+                log_recovered_records(
+                    legacy ? "legacy adaptive learning" : "adaptive learning",
+                    report);
+                save_learning_for_current_truck();
+            }
+            else
+                log(legacy
+                    ? "EcoDrive: loaded legacy adaptive learning data; it will be migrated to the plugin directory."
+                    : "EcoDrive: loaded saved adaptive learning for this truck.");
             return true;
         }
 
@@ -1922,6 +1952,18 @@ void Telemetry::load_truck_knowledge_catalog()
         return;
     }
 
+    const auto log_recovered_catalogue =
+        [this](const PersistenceLoadReport& report)
+    {
+        char message[256];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: partially recovered truck knowledge catalogue | retained %zu records | rejected %zu rows (%zu dependent JOB/GEAR rows skipped); saving sanitized snapshot atomically.",
+            report.retained_records, report.rejected_records,
+            report.skipped_dependent_records);
+        log(message);
+    };
+
     if (const std::string* pending =
             pending_learning_saves_.find(truck_knowledge_file_path_))
     {
@@ -1929,9 +1971,20 @@ void Telemetry::load_truck_knowledge_catalog()
         if (truck_knowledge_catalog_.load_from_stream(input))
         {
             pending_learning_saves_.discard(truck_knowledge_file_path_);
-            log("EcoDrive: restored deferred truck knowledge catalogue.");
+            const PersistenceLoadReport report =
+                truck_knowledge_catalog_.last_load_report();
+            if (report.needs_sanitization())
+            {
+                log_recovered_catalogue(report);
+                save_truck_knowledge_catalog();
+            }
+            else
+                log("EcoDrive: restored deferred truck knowledge catalogue.");
             return;
         }
+        // Never allow an invalid deferred snapshot to be retried later over a
+        // good on-disk catalogue. Fall back to the last atomic disk snapshot.
+        pending_learning_saves_.discard(truck_knowledge_file_path_);
     }
 
     std::ifstream input(truck_knowledge_file_path_, std::ios::in | std::ios::binary);
@@ -1939,11 +1992,23 @@ void Telemetry::load_truck_knowledge_catalog()
         return;
     if (!truck_knowledge_catalog_.load_from_stream(input))
     {
-        truck_knowledge_catalog_ = TruckKnowledgeCatalog{};
-        log("EcoDrive: truck knowledge catalogue is invalid; existing adaptive profiles remain untouched.");
+        // load_from_stream is transactional. Keep any existing in-memory
+        // catalogue and never replace the on-disk file with an empty snapshot
+        // when the schema/header is invalid or no row can be recovered.
+        log("EcoDrive: truck knowledge catalogue could not be safely recovered; preserving in-memory data and leaving the source file untouched.");
     }
     else
-        log("EcoDrive: loaded persistent truck knowledge catalogue.");
+    {
+        const PersistenceLoadReport report =
+            truck_knowledge_catalog_.last_load_report();
+        if (report.needs_sanitization())
+        {
+            log_recovered_catalogue(report);
+            save_truck_knowledge_catalog();
+        }
+        else
+            log("EcoDrive: loaded persistent truck knowledge catalogue.");
+    }
 }
 
 void Telemetry::flush_active_truck_card()

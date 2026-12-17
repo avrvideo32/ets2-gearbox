@@ -458,12 +458,16 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
 
 bool AdaptiveLearner::load_from_stream(std::istream& stream)
 {
+    last_load_report_ = {};
+
     std::string header;
     if (!std::getline(stream, header) ||
         (header != "ECODRIVE_LEARNING 1" &&
          header != "ECODRIVE_LEARNING 2" &&
          header != "ECODRIVE_LEARNING 3"))
         return false;
+    last_load_report_.header_valid = true;
+
     const bool has_context_fields =
         header == "ECODRIVE_LEARNING 2" || header == "ECODRIVE_LEARNING 3";
     const bool has_confidence_fields = header == "ECODRIVE_LEARNING 3";
@@ -476,11 +480,23 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
         if (line.find_first_not_of(" \t\r\n") == std::string::npos)
             continue;
 
+        ++last_load_report_.rows_seen;
         std::istringstream row(line);
         std::size_t index = 0;
         ShiftLearning value{};
         std::string trailing;
-        if (!(row >> index >> value.attempts >> value.successful >>
+
+        // A bucket index is its stable record ID. Claim it before validating
+        // the rest of the row so a later duplicate cannot replace a damaged
+        // first occurrence with potentially ambiguous data.
+        if (!(row >> index) || index >= loaded.size() || seen[index])
+        {
+            ++last_load_report_.rejected_records;
+            continue;
+        }
+        seen[index] = true;
+
+        if (!(row >> value.attempts >> value.successful >>
               value.average_speed_loss >> value.average_rpm_after) ||
             (has_context_fields &&
              !(row >> value.average_rpm_before >>
@@ -488,7 +504,8 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
                value.average_cargo_mass_kg >> value.acknowledgement_failures >>
                value.average_grade_percent >> value.average_cruise_target_mps >>
                value.average_brake >> value.average_clutch >>
-               value.average_motor_brake_active >> value.average_retarder_level >> value.average_shift_ack_updates >>
+               value.average_motor_brake_active >> value.average_retarder_level >>
+               value.average_shift_ack_updates >>
                value.average_post_speed_delta >> value.minimum_rpm_after >>
                value.peak_rpm_after)) ||
             (has_confidence_fields &&
@@ -496,8 +513,6 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
                value.confidence >> value.sample_quality >>
                value.last_updated_unix_seconds)) ||
             (row >> trailing) ||
-            index >= loaded.size() ||
-            seen[index] ||
             (value.attempts == 0 && value.acknowledgement_failures == 0) ||
             value.attempts > 1000000u ||
             value.successful > value.attempts ||
@@ -544,9 +559,8 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
             value.confidence < 0.0f || value.confidence > 1.0f ||
             value.sample_quality < 0.0f || value.sample_quality > 1.0f)
         {
-            // Do not silently accept a partial/corrupt profile. Keep the
-            // caller's current learning state unchanged on any bad row.
-            return false;
+            ++last_load_report_.rejected_records;
+            continue;
         }
 
         if (!has_confidence_fields && value.attempts > 0)
@@ -571,11 +585,23 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
                     static_cast<float>(value.attempts - 1);
             }
         }
-        seen[index] = true;
+
         loaded[index] = value;
+        ++last_load_report_.retained_records;
     }
 
     if (stream.bad())
+    {
+        last_load_report_.stream_error = true;
+        return false;
+    }
+
+    // A valid header with no rows represents a legitimate empty snapshot.
+    // If rows were present but none survived validation, fail closed and keep
+    // the caller's existing learner unchanged rather than accepting an empty
+    // replacement after a damaged file.
+    if (last_load_report_.rows_seen > 0 &&
+        last_load_report_.retained_records == 0)
         return false;
 
     shift_learning_ = loaded;
