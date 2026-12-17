@@ -821,7 +821,7 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
         CHECK(fixture.host.emit_float("truck.input.clutch", 0.75f));
         const scs_value_fvector_t acceleration{0.0f, 0.0f, 1.25f};
 
-        for (int i = 0; i < 60; ++i)
+        for (int i = 0; i < 300; ++i)
         {
             CHECK(fixture.host.emit_fvector("truck.local.acceleration.linear", acceleration));
             fixture.emit_required_samples(
@@ -829,6 +829,15 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
             CHECK(fixture.host.emit_float("truck.fuel.amount", 1000.0f));
             CHECK(fixture.host.emit_frame_end());
         }
+
+        CHECK_EQ(
+            std::count_if(
+                fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+                [](const std::string& value)
+                {
+                    return value.find("EcoDrive telemetry:") != std::string::npos;
+                }),
+            1);
 
         const auto snapshot = std::find_if(
             fixture.host.log_messages.begin(),
@@ -4284,11 +4293,17 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     Config config;
     InputDevice input;
     CoastingController coasting;
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
 
     CHECK(coasting.start_cruise_sailing(
-        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log));
+        input, 6, 24.0f, 1300.0f, 22.0f, config, logger));
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -4301,7 +4316,7 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     CHECK_EQ(event.value_bool.value, 0);
 
     coasting.on_shift_confirmed(
-        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+        input, ShiftPurpose::neutralize, 0, 6, config, logger);
     CHECK(coasting.is_automatic_gearbox_handoff());
 
     // Automatic mode is entered on Neutral confirmation, not on recovery.
@@ -4320,7 +4335,7 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     // starts the Automatic recovery.
     coasting.start_restore_if_needed(
         input, 0, 22.0f, 0.20f, false, true, false,
-        1, 6, config, quiet_log, context);
+        1, 6, config, logger, context);
     CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK_EQ(coasting.restore_target_gear(), 6);
@@ -4332,12 +4347,12 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     // Before geardrive is actually emitted, a forward gear readback cannot
     // complete the handoff (it could be stale or pre-existing telemetry).
     CHECK(!coasting.accept_automatic_gear_selection(
-        input, 4, 6, 13.9f, context, config, quiet_log));
+        input, 4, 6, 13.9f, context, config, logger));
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(coasting.is_restore_in_progress());
 
     coasting.update_restore_logic(
-        input, 0, true, 6, config, quiet_log,
+        input, 0, true, 6, config, logger,
         shift_in_progress, requested_gear, purpose, shift_wait_updates,
         1.0f);
 
@@ -4358,8 +4373,11 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     // sequential gear-up fallback.
     for (int attempt = 0; attempt < 5; ++attempt)
     {
+        // This is the per-frame call order used by telemetry. Once the wait
+        // message is logged, the mode updater must not re-arm it every frame.
+        coasting.update_automatic_gearbox_mode(input, config, logger);
         coasting.update_restore_logic(
-            input, 0, true, 6, config, quiet_log,
+            input, 0, true, 6, config, logger,
             shift_in_progress, requested_gear, purpose, shift_wait_updates,
             3600.0f);
         CHECK(coasting.is_automatic_gearbox_handoff());
@@ -4370,10 +4388,21 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
             SCS_RESULT_not_found);
     }
 
+    // Remaining in Automatic is expected, but the same wait state is logged
+    // only once; five-second handoff summaries provide the continuing status.
+    CHECK_EQ(
+        std::count_if(
+            messages.begin(), messages.end(),
+            [](const std::string& message)
+            {
+                return message.find("waiting in Automatic for ETS2") != std::string::npos;
+            }),
+        1);
+
     // Gear 3 is below the current rolling minimum at 13.9 m/s and cannot
     // complete recovery even though the game has entered Drive.
     CHECK(!coasting.accept_automatic_gear_selection(
-        input, 3, 6, 13.9f, context, config, quiet_log));
+        input, 3, 6, 13.9f, context, config, logger));
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -4387,7 +4416,7 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     const float selected_rpm = context.calculate_engine_rpm(4, 13.9f);
     CHECK(selected_rpm >= 500.0f && selected_rpm <= 1700.0f);
     CHECK(coasting.accept_automatic_gear_selection(
-        input, 4, 6, 13.9f, context, config, quiet_log));
+        input, 4, 6, 13.9f, context, config, logger));
     CHECK(!coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
@@ -4397,7 +4426,7 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     CHECK_EQ(event.input_index, 5u);
     CHECK(event.value_bool.value != 0);
 
-    coasting.update_automatic_gearbox_mode(input, config, quiet_log);
+    coasting.update_automatic_gearbox_mode(input, config, logger);
     CHECK(!coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
     CHECK_EQ(

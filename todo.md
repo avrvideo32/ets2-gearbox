@@ -1,10 +1,20 @@
 # EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-17  
-Current source reviewed: `main` at `e105743013f2114a276c7e59afe3b8eeeb7f8620` (current main at the time of the ecodrive12 review).  
+Current source reviewed: `main` at `ef8070f541078d0d52fe3ffb2bbd691504e65265` (PR #51 merged before the log-volume follow-up).  
 Latest log reviewed: `ecodrive12.log` (19,827 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
 PR #45 trace capture and PR #46 injectable clocks are merged; their Debug/Release CI checks passed. The JSONL replay reader/driver remains open. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
+
+
+## Log-volume follow-up: `ecodrive12.log`
+
+- The reviewed full-shift log is approximately 3.63 MB (19,826 non-empty lines). One Automatic-recovery wait message accounts for 16,353 repeated lines: the per-frame gearbox-mode updater re-armed a one-time log guard after the Automatic keypress had already been emitted.
+- The wait-log guard now remains set while the handoff is waiting for ETS2 to choose a safe gear. The Drive-selection stage still resets it when that stage begins, and the separate five-second handoff diagnostic remains available.
+- Verbose telemetry snapshots were being written every 60 telemetry frames (about once per second at 60 FPS). The interval is now 300 frames (about five seconds); individual shift, input, and safety messages are still logged immediately.
+- **Automated coverage:** repeated Automatic handoff frames produce one wait message, and the verbose snapshot test expects one snapshot across 300 frames.
+- **In-game validation remains open:** compare a complete shift log after this change; confirm that the file is materially smaller while gear changes, recovery warnings, and useful periodic telemetry remain visible.
+
 
 Older log reviews and implementation history below are retained as historical evidence. Current priorities from the December 17 codebase audit are recorded at the end. Passing CI does not validate SCS input behavior in ETS2/ATS.
 

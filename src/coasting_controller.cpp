@@ -962,7 +962,8 @@ void CoastingController::update_automatic_gearbox_mode(
             return;
         }
 
-        automatic_gearbox_wait_logged_ = false;
+        // Keep the one-time wait log suppressed while Automatic owns
+        // recovery. The Drive stage resets this guard when it is queued.
         return;
     }
 
