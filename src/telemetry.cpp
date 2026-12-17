@@ -1431,6 +1431,9 @@ void Telemetry::record_trace_frame(
     frame.maximum_gear = effective_max_gear();
     frame.throttle_active_updates = throttle_active_updates_;
     frame.throttle_inactive_updates = throttle_inactive_updates_;
+    frame.throttle_active = throttle_active_;
+    frame.minimum_gear_locked =
+        minimum_gear_locked_.load(std::memory_order_relaxed);
     frame.clutch_sample_sequence =
         clutch_sample_sequence_.load(std::memory_order_acquire);
 
