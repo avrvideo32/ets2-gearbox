@@ -220,7 +220,7 @@ void Telemetry::on_input_device_shutdown()
 
 void Telemetry::reset_runtime_state()
 {
-    trace_recorder_.stop();
+    trace_recorder_.request_stop();
     trace_frame_index_ = 0;
     trace_suppressed_until_disabled_ = false;
     trace_start_warning_logged_ = false;
@@ -1430,7 +1430,7 @@ void Telemetry::record_trace_frame(
         frame.input_events.size(),
         frame.dropped_input_events);
 
-    if (trace_recorder_.write_frame(frame))
+    if (trace_recorder_.write_frame(std::move(frame)))
         return;
 
     trace_suppressed_until_disabled_ = true;
