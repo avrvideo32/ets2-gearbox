@@ -6047,11 +6047,11 @@ TEST_CASE(shifter_cruise_economy_block_clears_after_cumulative_one_kmh_target_st
     // preserve the failed-ratio and uphill safety holds.
     shifter.on_cruise_changed(20.0f, first_target, config, quiet_log);
     shifter.on_speed_sample(
-        19.8f, 0.0f, 0.25f, first_target, 4,
-        context.calculate_engine_rpm(4, 19.8f),
+        20.1f, 0.0f, 0.25f, first_target, 4,
+        context.calculate_engine_rpm(4, 20.1f),
         config, learner, quiet_log);
     shifter.update_automatic_shifter(
-        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        input, 4, context.calculate_engine_rpm(4, 20.1f), 20.1f,
         0.0f, 0.25f, 0.0f, true, first_target, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
     CHECK(!shifter.is_shift_in_progress());
@@ -6061,11 +6061,11 @@ TEST_CASE(shifter_cruise_economy_block_clears_after_cumulative_one_kmh_target_st
     // was smaller than 0.50 m/s.
     shifter.on_cruise_changed(first_target, second_target, config, quiet_log);
     shifter.on_speed_sample(
-        19.8f, 0.0f, 0.25f, second_target, 4,
-        context.calculate_engine_rpm(4, 19.8f),
+        20.1f, 0.0f, 0.25f, second_target, 4,
+        context.calculate_engine_rpm(4, 20.1f),
         config, learner, quiet_log);
     shifter.update_automatic_shifter(
-        input, 4, context.calculate_engine_rpm(4, 19.8f), 19.8f,
+        input, 4, context.calculate_engine_rpm(4, 20.1f), 20.1f,
         0.0f, 0.25f, 0.0f, true, second_target, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
@@ -6503,6 +6503,8 @@ TEST_CASE(shifter_blocks_cruise_economy_upshift_while_materially_below_cruise_ta
 TEST_CASE(shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_until_recovery)
 {
     Config config;
+    // Isolate the sustained-speed-loss hold from PR #41's separate landing-RPM guard.
+    config.cruise_economy_min_rpm = 900.0f;
     Shifter shifter;
     InputDevice input;
     CoastingController coasting;
@@ -6656,6 +6658,8 @@ TEST_CASE(shifter_blocks_cruise_gear_after_delayed_sustained_load_downshift)
 TEST_CASE(shifter_load_downshift_blocks_cruise_economy_upshift_until_holdoff_expires)
 {
     Config config;
+    // Keep the next ratio above the economy floor so this tests the load holdoff only.
+    config.cruise_economy_min_rpm = 900.0f;
     config.load_downshift_rpm = 1100.0f;
     Shifter shifter;
     InputDevice input;
