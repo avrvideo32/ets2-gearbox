@@ -52,6 +52,8 @@ Edit `ecodrive.cfg` beside the DLL. The plugin checks for file changes periodica
 
 The generated configuration is the authoritative list of defaults. For descriptions, clamping ranges, and feature conditions, see **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
 
+For optional diagnostic capture, set `telemetry_trace_enabled=true`. EcoDrive writes `ecodrive-trace.jsonl` beside the DLL, with the build identifier, truck/transmission data, telemetry freshness/availability, controller state, configuration snapshot, and semantic input events actually emitted to SCS. The default is off. `telemetry_trace_max_file_mb` controls the 1–64 MB cap (default 16 MB); each new capture rotates the previous file to `ecodrive-trace.jsonl.previous`. Frames are queued to a bounded background writer and flushed every 60 frames. If the file limit or the bounded queue is reached, recording stops and logs a warning rather than silently dropping trace frames. Disable and re-enable tracing to start a new capture.
+
 New truck profiles now spend at least five minutes of reliable in-gear driving in warm-up and collect at least 30 steady-gear samples before local learned recommendations are enabled. Per-gear performance observations are kept separate by cargo and road-grade band; they do not yet change shift decisions.
 
 The default logging level is `shifts`. Set `logging_level` to:

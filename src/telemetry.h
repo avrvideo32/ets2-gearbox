@@ -8,6 +8,7 @@
 #include "truck_knowledge.h"
 #include "coasting_controller.h"
 #include "shifter.h"
+#include "telemetry_trace.h"
 #include <chrono>
 #include <cstdint>
 #include <atomic>
@@ -146,6 +147,8 @@ private:
     void load_truck_knowledge_catalog();
     void save_truck_knowledge_catalog();
     void flush_active_truck_card();
+    void record_trace_frame(const char* status, float elapsed_updates);
+    void stop_trace_recording();
 
     InputDevice& input_device_;
     std::string config_path_;
@@ -164,6 +167,13 @@ private:
 
     scs_log_t log_ = nullptr;
 
+    TelemetryTraceRecorder trace_recorder_;
+    std::uint64_t trace_frame_index_ = 0;
+    bool trace_suppressed_until_disabled_ = false;
+    bool trace_restart_authorized_ = false;
+    bool trace_start_warning_logged_ = false;
+    bool trace_stop_warning_logged_ = false;
+
     std::ofstream file_log_;
     std::mutex file_log_mutex_;
 
@@ -177,7 +187,10 @@ private:
     std::atomic<bool> cruise_channel_available_{false};
     std::atomic<bool> motor_brake_channel_available_{false};
     std::atomic<bool> fuel_channel_available_{false};
+    std::atomic<bool> input_throttle_channel_available_{false};
     std::atomic<bool> input_clutch_channel_available_{false};
+    std::atomic<bool> speed_limit_channel_available_{false};
+    std::atomic<bool> world_placement_channel_available_{false};
 
     mutable std::mutex state_mutex_;
 
@@ -222,6 +235,10 @@ private:
 
     std::atomic<std::int64_t> last_rpm_update_ns_{0};
     std::atomic<std::int64_t> last_speed_update_ns_{0};
+    std::atomic<std::int64_t> last_cruise_update_ns_{0};
+    std::atomic<std::int64_t> last_speed_limit_update_ns_{0};
+    std::atomic<std::int64_t> last_retarder_update_ns_{0};
+    std::atomic<std::int64_t> last_motor_brake_update_ns_{0};
     std::atomic<std::int64_t> last_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_input_throttle_update_ns_{0};
     std::atomic<std::int64_t> last_brake_update_ns_{0};

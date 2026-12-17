@@ -124,6 +124,16 @@ public:
         return post_shift_drive_grace_updates_;
     }
 
+    bool is_multi_shift_active() const
+    {
+        return multi_shift_active_;
+    }
+
+    int multi_shift_start_gear() const
+    {
+        return multi_shift_start_gear_;
+    }
+
     void set_post_shift_drive_grace_updates(float u)
     {
         post_shift_drive_grace_updates_ = u;

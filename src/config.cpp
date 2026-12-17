@@ -117,6 +117,8 @@ void Config::set_defaults()
     telemetry_logging = false;
     shift_logging = true;
     trip_summary_interval_minutes = 5;
+    telemetry_trace_enabled = false;
+    telemetry_trace_max_file_mb = 16;
 }
 
 void Config::write_log(scs_log_t log, const char* message) const
@@ -158,7 +160,9 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "load_adaptive_shifting_enabled=true\n"
          << "speed_limit_awareness_enabled=true\n\n"
          << "logging_level=shifts\n"
-         << "trip_summary_interval_minutes=5\n";
+         << "trip_summary_interval_minutes=5\n"
+         << "telemetry_trace_enabled=false\n"
+         << "telemetry_trace_max_file_mb=16\n";
     file.close();
     if (!file)
         return false;
@@ -454,6 +458,8 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         else if (key == "load_adaptive_shifting_enabled") parse_checked(parse_bool(value, load_adaptive_shifting_enabled), key);
         else if (key == "speed_limit_awareness_enabled") parse_checked(parse_bool(value, speed_limit_awareness_enabled), key);
         else if (key == "trip_summary_interval_minutes") parse_checked(parse_unsigned(value, trip_summary_interval_minutes), key);
+        else if (key == "telemetry_trace_enabled") parse_checked(parse_bool(value, telemetry_trace_enabled), key);
+        else if (key == "telemetry_trace_max_file_mb") parse_checked(parse_unsigned(value, telemetry_trace_max_file_mb), key);
         else if (key == "logging_level")
         {
             std::string level = value;
@@ -543,6 +549,8 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         std::clamp(brake_downshift_threshold, 0.05f, 1.0f);
     trip_summary_interval_minutes =
         std::clamp(trip_summary_interval_minutes, 0u, 120u);
+    telemetry_trace_max_file_mb =
+        std::clamp(telemetry_trace_max_file_mb, 1u, 64u);
 
     char message[512]{};
     std::snprintf(
