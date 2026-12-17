@@ -468,9 +468,11 @@ bool CoastingController::should_restore_from_cruise_sailing(
     if (!std::isfinite(current_speed) || remembered_cruise_speed_ <= 0.1f)
         return false;
 
+    // The saved cruise target is a reference, not a command to re-engage.
+    // Stay in Neutral as speed falls through that target; restore only for a
+    // driver/power request or the hard overspeed / low-speed safety exits.
     const float speed = std::fabs(current_speed);
-    return speed <= remembered_cruise_speed_ + CRUISE_SAILING_RESTORE_MARGIN_MPS ||
-           speed >= remembered_cruise_speed_ + CRUISE_SAILING_MAX_OVERSPEED_MPS ||
+    return speed >= remembered_cruise_speed_ + CRUISE_SAILING_MAX_OVERSPEED_MPS ||
            speed <= NEUTRAL_COASTING_RESTORE_SPEED;
 }
 
@@ -545,25 +547,25 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
 
     const float abs_speed = std::fabs(speed);
     const bool has_cruise_memory = remembered_cruise_speed() > 0.10f;
-    const bool cruise_restore_needed = has_cruise_memory && abs_speed <= remembered_cruise_speed() + CRUISE_SAILING_RESTORE_MARGIN_MPS;
     const bool standstill_takeoff_request = abs_speed <= STANDSTILL_SPEED_THRESHOLD && (driver_throttle > THROTTLE_RELEASE_THRESHOLD || cruise_active);
     const bool low_speed_safety_restore = abs_speed <= NEUTRAL_COASTING_RESTORE_SPEED;
+    const bool pedal_restore_request =
+        std::isfinite(driver_throttle) &&
+        driver_throttle > THROTTLE_RELEASE_THRESHOLD;
     const bool driver_restore_needed =
+        pedal_restore_request ||
         (driver_wants_drive &&
-         (driver_throttle >= config.restore_throttle ||
-          restore_throttle_updates_ >= RESTORE_THROTTLE_DEBOUNCE_UPDATES)) ||
+         restore_throttle_updates_ >= RESTORE_THROTTLE_DEBOUNCE_UPDATES) ||
         cruise_active;
 
-    if (!force_restore && !cruise_restore_needed && !driver_restore_needed && !standstill_takeoff_request && !low_speed_safety_restore)
+    if (!force_restore && !driver_restore_needed && !standstill_takeoff_request && !low_speed_safety_restore)
         return;
 
-    // A forced restore may represent an explicit cruise cancellation. In
-    // that case the caller's decision is authoritative; proximity to the
-    // saved set speed must not silently re-enable cruise. Safety exits that
-    // should restore cruise pass resume_cruise_on_forced_restore=true.
-    const bool cruise_resume_requested = force_restore
-        ? resume_cruise_on_forced_restore
-        : cruise_restore_needed;
+    // Reaching the saved cruise speed is not an exit condition: the driver
+    // remains in Neutral until a pedal/power request. Cruise may be resumed
+    // only when the caller explicitly authorizes it for a forced safety exit.
+    const bool cruise_resume_requested =
+        force_restore && resume_cruise_on_forced_restore;
     resume_cruise_after_restore_ =
         has_cruise_memory && !cruise_active && cruise_resume_requested;
 
@@ -641,10 +643,10 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
         {
             if (force_restore)
                 reason = "forced safety restore";
-            else if (cruise_restore_needed)
-                reason = "saved cruise speed threshold";
-            else if (driver_restore_needed || standstill_takeoff_request)
-                reason = "driver/cruise drive request";
+            else if (driver_restore_needed)
+                reason = "driver/power request";
+            else if (standstill_takeoff_request)
+                reason = "standstill takeoff request";
             else
                 reason = "low-speed safety restore";
         }
