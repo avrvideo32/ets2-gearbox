@@ -5903,6 +5903,14 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     frame.previous_gear = 11;
     frame.driver_throttle_available = true;
     frame.driver_throttle_fresh = true;
+    frame.cruise_available = true;
+    frame.cruise_fresh = true;
+    frame.speed_limit_available = true;
+    frame.speed_limit_fresh = true;
+    frame.retarder_available = true;
+    frame.retarder_fresh = true;
+    frame.motor_brake_available = true;
+    frame.motor_brake_fresh = true;
     frame.required_telemetry_ready = true;
     frame.shift_in_progress = true;
     frame.requested_gear = 12;
@@ -5932,6 +5940,10 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     CHECK(contents.find("\"truck_id\":\"truck-\\\"id\"") != std::string::npos);
     CHECK(contents.find("\"name\":\"FH \\\\ Euro 6\"") != std::string::npos);
     CHECK(contents.find("\"required_ready\":true") != std::string::npos);
+    CHECK(contents.find("\"cruise\":true") != std::string::npos);
+    CHECK(contents.find("\"speed_limit\":true") != std::string::npos);
+    CHECK(contents.find("\"retarder\":true") != std::string::npos);
+    CHECK(contents.find("\"motor_brake\":true") != std::string::npos);
     CHECK(contents.find("\"shift_purpose\":5") != std::string::npos);
     CHECK(contents.find("\"name\":\"transemi\"") != std::string::npos);
     CHECK(contents.find("\"pressed\":false") != std::string::npos);
