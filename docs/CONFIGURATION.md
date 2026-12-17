@@ -12,8 +12,13 @@ Values are clamped when the file is loaded. Unknown keys and malformed values ar
 | `telemetry_logging` | `false` | Boolean | Enables telemetry snapshots when no valid `logging_level` has already been parsed. |
 | `shift_logging` | `true` | Boolean | Enables shift and decision logging when no valid `logging_level` has already been parsed. |
 | `trip_summary_interval_minutes` | `5` | 0–120 | Periodic efficiency-report interval. Set to `0` to disable periodic reports. |
+| `telemetry_trace_enabled` | `false` | Boolean | Writes a JSONL diagnostic capture beside the DLL. It records frame telemetry, availability/freshness, truck/transmission context, controller/input state, configuration, and actual SCS input events. It is independent of `logging_level` and is disabled by default. |
+| `telemetry_trace_max_file_mb` | `16` | 1–64 MB | Maximum size of one trace file. When the next complete JSONL record would exceed the limit, capture stops. The next capture rotates the previous file to `ecodrive-trace.jsonl.previous`. |
 
 A valid `logging_level` takes precedence over `telemetry_logging` and `shift_logging`, regardless of their position in the file. The generated file contains `logging_level=shifts`, so change that key when switching between the three standard modes.
+
+Trace capture is independent of the regular text logger. Its frames are queued to a bounded background writer; the input callback itself only appends actual emitted press/release events to a fixed-size ring. The writer flushes every 60 frames. If its pending queue fills, tracing stops rather than silently omitting frames. Disable and re-enable `telemetry_trace_enabled` to start another capture. A trace is a diagnostic record of what the game reported and which inputs EcoDrive emitted; it does not itself replay controller decisions.
+
 
 ## Gearbox and RPM
 
