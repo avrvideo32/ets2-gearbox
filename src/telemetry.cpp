@@ -1465,6 +1465,11 @@ void Telemetry::on_frame_end()
         minimum_gear_locked_.load(std::memory_order_relaxed), cruise, min_gear, max_gear,
         elapsed_updates, player_clutch_input, context});
 
+    // Status only: the diagnostic tick never changes the handoff or gear state.
+    coasting_.update_automatic_handoff_diagnostics(
+        input_device_, current_gear, speed_abs, elapsed_updates,
+        config_, logger);
+
     // Drain after both shift-confirmation and automatic-shift processing so
     // every completed observation is attributed in the same telemetry frame.
     for (const AdaptiveLearner::CompletedObservation& observation :
