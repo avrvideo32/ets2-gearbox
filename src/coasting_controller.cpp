@@ -390,12 +390,13 @@ bool CoastingController::should_start_cruise_sailing(
 
     const float speed = std::fabs(current_speed);
     const float overspeed = speed - cruise_target_speed;
-    // Enter only in a window separated from both restore exits by 0.5 m/s.
-    // Outside this window, remain in gear rather than immediately selecting
-    // neutral only to request restoration on the next telemetry frame.
+    // Enter as soon as the truck is above the set speed with both throttle
+    // signals released. Do not apply the in-gear coast debounce here.
+    // The upper bound avoids entering Neutral when the hard overspeed safety
+    // exit would immediately request a gear restoration.
     if (current_gear <= 1 || speed < MIN_SAILING_SPEED_MPS ||
-        overspeed < CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS ||
-        overspeed > CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS)
+        overspeed <= 0.0f ||
+        overspeed >= CRUISE_SAILING_MAX_OVERSPEED_MPS)
         return false;
 
     if (drive_grace_updates > 0.0f || brake_active ||
@@ -404,8 +405,7 @@ bool CoastingController::should_start_cruise_sailing(
         sim_throttle > THROTTLE_RELEASE_THRESHOLD)
         return false;
 
-    return effective_throttle_zero_updates_ >=
-        static_cast<float>(config.coast_zero_throttle_delay_updates);
+    return true;
 }
 
 bool CoastingController::start_cruise_sailing(
@@ -421,8 +421,8 @@ bool CoastingController::start_cruise_sailing(
         return false;
 
     const float entry_overspeed = std::fabs(current_speed) - cruise_target_speed;
-    if (entry_overspeed < CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS ||
-        entry_overspeed > CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS)
+    if (entry_overspeed <= 0.0f ||
+        entry_overspeed >= CRUISE_SAILING_MAX_OVERSPEED_MPS)
         return false;
 
     if (!input.request_command(InputDevice::Command::neutral))

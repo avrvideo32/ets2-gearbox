@@ -3187,45 +3187,38 @@ TEST_CASE(coasting_exact_ratio_recovery_selects_a_safe_landing_rpm)
     CHECK(landing_rpm <= 1700.0f);
 }
 
-TEST_CASE(cruise_sailing_requires_overrun_released_throttle_and_safe_conditions)
+TEST_CASE(cruise_sailing_starts_immediately_above_set_speed_with_released_throttle)
 {
     Config config;
-    config.coast_zero_throttle_delay_updates = 3;
+    // This delay remains applicable to in-gear coasting, but must not delay
+    // cruise sailing once the physical and effective throttle are released.
+    config.coast_zero_throttle_delay_updates = 300;
     CoastingController coasting;
     PowertrainContext context = standard_powertrain();
 
-    coasting.on_throttle_sample(0.0f, 0.0f, 12, false, config, 2.0f);
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+    // No throttle samples are needed: eligibility is immediate on the first
+    // frame above the set speed.
+    CHECK(coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 20.01f, 20.0f,
         true, config, context));
-    coasting.on_throttle_sample(0.0f, 0.0f, 12, false, config, 1.0f);
+    CHECK(coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 22.49f, 20.0f,
+        true, config, context));
 
-    // The accepted entry window is +1.5 to +2.0 m/s: 0.5 m/s
-    // hysteresis away from both the +1.0 recovery and +2.5 overspeed exits.
-    CHECK(coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 21.5f, 20.0f,
-        true, config, context));
-    CHECK(coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 20.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 21.49f, 20.0f,
+        false, 0.0f, false, 0.0f, 0.0f, 12, 19.99f, 20.0f,
         true, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.01f, 20.0f,
-        true, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 20.5f, 20.0f,
-        true, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
-        true, config, context));
+    // At the hard overspeed boundary, do not enter Neutral only to restore.
     CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.5f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 24.0f, 20.0f,
         true, config, context));
+
     CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
         false, config, context));
@@ -3265,37 +3258,49 @@ TEST_CASE(cruise_sailing_requires_overrun_released_throttle_and_safe_conditions)
         true, config, context));
 }
 
-TEST_CASE(cruise_sailing_start_rejects_speeds_outside_the_valid_hysteresis_window)
+TEST_CASE(cruise_sailing_start_uses_the_set_speed_and_hard_overspeed_boundaries)
 {
     Config config;
-    InputDevice input;
-    CoastingController coasting;
     scs_input_event_t event{};
 
-    // The public start method independently rejects both overlapping entry
-    // bands and overspeeds, so callers cannot bypass the eligibility guard.
-    CHECK(!coasting.start_cruise_sailing(
-        input, 12, 21.0f, 1300.0f, 20.0f, config, quiet_log));
-    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-             SCS_RESULT_not_found);
+    InputDevice at_target_input;
+    CoastingController at_target;
+    CHECK(!at_target.start_cruise_sailing(
+        at_target_input, 12, 20.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(
+        at_target_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 
-    CHECK(!coasting.start_cruise_sailing(
-        input, 12, 22.01f, 1300.0f, 20.0f, config, quiet_log));
-    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-             SCS_RESULT_not_found);
-
-    CHECK(!coasting.start_cruise_sailing(
-        input, 12, 25.0f, 1300.0f, 20.0f, config, quiet_log));
-    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-             SCS_RESULT_not_found);
-
-    CHECK(coasting.start_cruise_sailing(
-        input, 12, 21.5f, 1300.0f, 20.0f, config, quiet_log));
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+    InputDevice just_above_input;
+    CoastingController just_above;
+    CHECK(just_above.start_cruise_sailing(
+        just_above_input, 12, 20.01f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(
+        just_above_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 2u);
     CHECK(event.value_bool.value != 0);
+
+    InputDevice below_safety_input;
+    CoastingController below_safety;
+    CHECK(below_safety.start_cruise_sailing(
+        below_safety_input, 12, 22.49f, 1300.0f, 20.0f, config, quiet_log));
+
+    InputDevice at_safety_input;
+    CoastingController at_safety;
+    CHECK(!at_safety.start_cruise_sailing(
+        at_safety_input, 12, 22.5f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(
+        at_safety_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    InputDevice beyond_safety_input;
+    CoastingController beyond_safety;
+    CHECK(!beyond_safety.start_cruise_sailing(
+        beyond_safety_input, 12, 25.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(poll_input(
+        beyond_safety_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
@@ -3958,10 +3963,7 @@ TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise
         current_speed >= saved_cruise_target +
             CoastingController::CRUISE_SAILING_MAX_OVERSPEED_MPS;
     const bool resume_cruise =
-        !cruise_cancel_exit &&
-        (overspeed_exit ||
-         current_speed <= saved_cruise_target +
-            CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS);
+        !cruise_cancel_exit && overspeed_exit;
     const bool force_restore = cruise_cancel_exit || overspeed_exit;
     CHECK(cruise_cancel_exit);
     CHECK(!resume_cruise);
