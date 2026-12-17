@@ -268,6 +268,18 @@ TelemetryTraceRecorder::~TelemetryTraceRecorder()
     stop();
 }
 
+void TelemetryTraceRecorder::set_error(const std::string& error)
+{
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    last_error_ = error;
+}
+
+std::string TelemetryTraceRecorder::last_error() const
+{
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    return last_error_;
+}
+
 bool TelemetryTraceRecorder::start(
     const std::string& path,
     const std::string& build_id,
@@ -276,19 +288,26 @@ bool TelemetryTraceRecorder::start(
 {
     stop();
     path_ = path;
-    last_error_.clear();
-    size_limit_reached_ = false;
-    failed_ = false;
-    bytes_written_ = 0;
-    frames_written_ = 0;
-    frames_since_flush_ = 0;
-    maximum_bytes_ = maximum_bytes;
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        pending_frames_.clear();
+        stop_requested_ = false;
+        queue_overflow_ = false;
+        last_error_.clear();
+    }
+
+    accepting_frames_.store(false, std::memory_order_release);
+    size_limit_reached_.store(false, std::memory_order_release);
+    failed_.store(false, std::memory_order_release);
+    bytes_written_.store(0, std::memory_order_release);
+    frames_written_.store(0, std::memory_order_release);
+    maximum_bytes_.store(maximum_bytes, std::memory_order_release);
     flush_interval_frames_ = std::max(1u, flush_interval_frames);
 
-    if (path_.empty() || maximum_bytes_ == 0)
+    if (path_.empty() || maximum_bytes == 0)
     {
-        failed_ = true;
-        last_error_ = "trace path or maximum file size is invalid";
+        failed_.store(true, std::memory_order_release);
+        set_error("trace path or maximum file size is invalid");
         return false;
     }
 
@@ -301,8 +320,8 @@ bool TelemetryTraceRecorder::start(
             existing.close();
             if (std::rename(path_.c_str(), previous_path.c_str()) != 0)
             {
-                failed_ = true;
-                last_error_ = "could not rotate previous trace file";
+                failed_.store(true, std::memory_order_release);
+                set_error("could not rotate previous trace file");
                 return false;
             }
         }
@@ -311,26 +330,54 @@ bool TelemetryTraceRecorder::start(
     output_.open(path_, std::ios::out | std::ios::trunc | std::ios::binary);
     if (!output_.is_open())
     {
-        failed_ = true;
-        last_error_ = "could not open trace file";
+        failed_.store(true, std::memory_order_release);
+        set_error("could not open trace file");
         return false;
     }
 
     std::ostringstream header;
     header << "{\"type\":\"session\",\"schema\":1,\"build_id\":";
     write_json_string(header, build_id.empty() ? "unknown" : build_id);
-    header << ",\"format\":\"jsonl\",\"max_bytes\":" << maximum_bytes_ << '}';
+    header << ",\"format\":\"jsonl\",\"max_bytes\":" << maximum_bytes << '}';
     if (!write_line(header.str()))
+    {
+        output_.close();
         return false;
+    }
 
     output_.flush();
     if (!output_.good())
     {
-        failed_ = true;
-        last_error_ = "failed to flush trace session header";
+        failed_.store(true, std::memory_order_release);
+        set_error("failed to flush trace session header");
         output_.close();
         return false;
     }
+
+    try
+    {
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            stop_requested_ = false;
+        }
+        writer_thread_ = std::thread(&TelemetryTraceRecorder::writer_loop, this);
+    }
+    catch (const std::exception& error)
+    {
+        failed_.store(true, std::memory_order_release);
+        set_error(std::string("could not start trace writer thread: ") + error.what());
+        output_.close();
+        return false;
+    }
+    catch (...)
+    {
+        failed_.store(true, std::memory_order_release);
+        set_error("could not start trace writer thread");
+        output_.close();
+        return false;
+    }
+
+    accepting_frames_.store(true, std::memory_order_release);
     return true;
 }
 
@@ -338,16 +385,23 @@ bool TelemetryTraceRecorder::write_line(
     const std::string& line,
     bool allow_over_limit)
 {
-    if (!output_.is_open() || failed_ || size_limit_reached_)
+    if (!output_.is_open() ||
+        failed_.load(std::memory_order_acquire) ||
+        size_limit_reached_.load(std::memory_order_acquire))
         return false;
 
     const std::uint64_t required =
         static_cast<std::uint64_t>(line.size()) + 1u;
+    const std::uint64_t written =
+        bytes_written_.load(std::memory_order_acquire);
+    const std::uint64_t maximum =
+        maximum_bytes_.load(std::memory_order_acquire);
     if (!allow_over_limit &&
-        required > maximum_bytes_ - std::min(maximum_bytes_, bytes_written_))
+        required > maximum - std::min(maximum, written))
     {
-        size_limit_reached_ = true;
-        last_error_ = "trace reached configured size limit";
+        size_limit_reached_.store(true, std::memory_order_release);
+        accepting_frames_.store(false, std::memory_order_release);
+        set_error("trace reached configured size limit");
         output_.flush();
         output_.close();
         return false;
@@ -357,54 +411,157 @@ bool TelemetryTraceRecorder::write_line(
     output_.put('\n');
     if (!output_.good())
     {
-        failed_ = true;
-        last_error_ = "trace file write failed";
+        failed_.store(true, std::memory_order_release);
+        accepting_frames_.store(false, std::memory_order_release);
+        set_error("trace file write failed");
         output_.close();
         return false;
     }
-    bytes_written_ += required;
+    bytes_written_.fetch_add(required, std::memory_order_acq_rel);
     return true;
 }
 
-bool TelemetryTraceRecorder::write_frame(const TelemetryTraceFrame& frame)
+bool TelemetryTraceRecorder::write_frame(TelemetryTraceFrame frame)
 {
-    if (!output_.is_open() || failed_ || size_limit_reached_)
+    if (!accepting_frames_.load(std::memory_order_acquire) ||
+        failed_.load(std::memory_order_acquire) ||
+        size_limit_reached_.load(std::memory_order_acquire))
         return false;
 
-    if (!write_line(make_frame_line(frame)))
-        return false;
-
-    ++frames_written_;
-    if (++frames_since_flush_ >= flush_interval_frames_)
+    bool queued = false;
     {
-        output_.flush();
-        frames_since_flush_ = 0;
-        if (!output_.good())
-        {
-            failed_ = true;
-            last_error_ = "trace flush failed";
-            output_.close();
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        if (!accepting_frames_.load(std::memory_order_relaxed) ||
+            stop_requested_)
             return false;
+
+        if (pending_frames_.size() >= MAX_PENDING_FRAMES)
+        {
+            // Do not silently drop a control frame. Stop accepting frames,
+            // drain the already queued prefix, and mark the resulting file
+            // as truncated by omitting the normal end marker.
+            queue_overflow_ = true;
+            accepting_frames_.store(false, std::memory_order_release);
+            stop_requested_ = true;
+            last_error_ = "trace writer queue reached its bounded capacity; capture stopped to avoid silently dropping frames";
+        }
+        else
+        {
+            pending_frames_.push_back(std::move(frame));
+            queued = true;
         }
     }
-    return true;
+    queue_condition_.notify_one();
+    return queued;
+}
+
+void TelemetryTraceRecorder::request_stop()
+{
+    accepting_frames_.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        stop_requested_ = true;
+    }
+    queue_condition_.notify_all();
+}
+
+void TelemetryTraceRecorder::writer_loop()
+{
+    unsigned frames_since_flush = 0;
+    for (;;)
+    {
+        TelemetryTraceFrame frame;
+        {
+            std::unique_lock<std::mutex> lock(queue_mutex_);
+            queue_condition_.wait(lock, [this]()
+            {
+                return stop_requested_ || !pending_frames_.empty();
+            });
+
+            if (pending_frames_.empty() && stop_requested_)
+                break;
+
+            frame = std::move(pending_frames_.front());
+            pending_frames_.pop_front();
+        }
+
+        if (!write_line(make_frame_line(frame)))
+        {
+            accepting_frames_.store(false, std::memory_order_release);
+            {
+                std::lock_guard<std::mutex> lock(queue_mutex_);
+                stop_requested_ = true;
+                pending_frames_.clear();
+            }
+            break;
+        }
+
+        frames_written_.fetch_add(1, std::memory_order_acq_rel);
+        if (++frames_since_flush >= flush_interval_frames_)
+        {
+            output_.flush();
+            frames_since_flush = 0;
+            if (!output_.good())
+            {
+                failed_.store(true, std::memory_order_release);
+                accepting_frames_.store(false, std::memory_order_release);
+                set_error("trace flush failed");
+                {
+                    std::lock_guard<std::mutex> lock(queue_mutex_);
+                    stop_requested_ = true;
+                    pending_frames_.clear();
+                }
+                break;
+            }
+        }
+    }
+
+    bool queue_overflow = false;
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        queue_overflow = queue_overflow_;
+    }
+
+    if (!queue_overflow &&
+        !failed_.load(std::memory_order_acquire) &&
+        !size_limit_reached_.load(std::memory_order_acquire))
+    {
+        std::ostringstream end;
+        end << "{\"type\":\"end\",\"frames\":"
+            << frames_written_.load(std::memory_order_acquire) << '}';
+        write_line(end.str());
+    }
+    else if (queue_overflow)
+    {
+        failed_.store(true, std::memory_order_release);
+    }
+
+    if (output_.is_open())
+    {
+        output_.flush();
+        if (!output_.good() && !failed_.load(std::memory_order_acquire))
+        {
+            failed_.store(true, std::memory_order_release);
+            set_error("trace final flush failed");
+        }
+        output_.close();
+    }
+    accepting_frames_.store(false, std::memory_order_release);
 }
 
 void TelemetryTraceRecorder::stop()
 {
+    request_stop();
+    if (writer_thread_.joinable())
+        writer_thread_.join();
+
     if (output_.is_open())
     {
-        std::ostringstream end;
-        end << "{\"type\":\"end\",\"frames\":" << frames_written_ << '}';
-        if (!size_limit_reached_ && !failed_)
-            write_line(end.str());
-        if (output_.is_open())
-        {
-            output_.flush();
-            output_.close();
-        }
+        output_.flush();
+        output_.close();
     }
     path_.clear();
 }
+
 
 } // namespace ecodrive
