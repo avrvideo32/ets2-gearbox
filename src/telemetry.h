@@ -9,6 +9,7 @@
 #include "coasting_controller.h"
 #include "shifter.h"
 #include "telemetry_trace.h"
+#include "time_source.h"
 #include <chrono>
 #include <cstdint>
 #include <atomic>
@@ -30,6 +31,11 @@ public:
     explicit Telemetry(InputDevice& input_device);
     // Explicit config path supports deterministic end-to-end live-reload tests.
     Telemetry(InputDevice& input_device, std::string config_path);
+    // Shared injectable clock for deterministic frame/input/learning replay.
+    Telemetry(
+        InputDevice& input_device,
+        std::string config_path,
+        std::shared_ptr<const TimeSource> time_source);
 
     int minimum_takeoff_gear() const noexcept
     {
@@ -152,6 +158,7 @@ private:
 
     InputDevice& input_device_;
     std::string config_path_;
+    std::shared_ptr<const TimeSource> time_source_;
 
     Config config_;
     PowertrainContext powertrain_context_{};
