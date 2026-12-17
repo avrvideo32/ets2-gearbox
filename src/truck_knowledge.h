@@ -551,8 +551,8 @@ public:
                 matches_context(higher, higher_gear_landing_rpm))
             {
                 const float acceleration_advantage =
-                    higher.average_acceleration_mps2 -
-                    current.average_acceleration_mps2;
+                    higher.quality_mean_acceleration_mps2 -
+                    current.quality_mean_acceleration_mps2;
                 result.upshift_rpm_bias = std::clamp(
                     -acceleration_advantage * 120.0f, -75.0f, 75.0f);
                 result.upshift_confidence = joint_confidence;
@@ -574,20 +574,20 @@ public:
                 std::min(confidence(current), confidence(lower));
             const bool current_gear_underperforming =
                 observed_acceleration_mps2 <
-                current.average_acceleration_mps2 - 0.20f;
+                current.quality_mean_acceleration_mps2 - 0.20f;
             if (joint_confidence >= 0.35f &&
                 current_gear_underperforming &&
                 matches_context(current, current_rpm) &&
                 matches_context(lower, lower_gear_landing_rpm))
             {
                 const float lower_gear_advantage =
-                    lower.average_acceleration_mps2 -
-                    current.average_acceleration_mps2;
+                    lower.quality_mean_acceleration_mps2 -
+                    current.quality_mean_acceleration_mps2;
                 if (lower_gear_advantage > 0.10f)
                 {
                     result.load_downshift_rpm_bias = std::clamp(
                         lower_gear_advantage * 100.0f +
-                            (current.average_acceleration_mps2 -
+                            (current.quality_mean_acceleration_mps2 -
                              observed_acceleration_mps2) * 50.0f,
                         0.0f, 100.0f);
                     result.downshift_confidence = joint_confidence;
