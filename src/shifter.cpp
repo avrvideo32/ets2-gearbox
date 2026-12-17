@@ -748,9 +748,19 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (config.grade_detection_enabled) { if (context.grade_percent > 1.5f) { grade_rpm_bias = std::min(context.grade_percent * 35.0f, 300.0f); grade_throttle_bias = std::min(context.grade_percent * 0.05f, 0.25f); } else if (context.grade_percent < -2.0f) grade_rpm_bias = -80.0f; }
     float cargo_rpm_bias = 0.0f;
     if (config.load_adaptive_shifting_enabled && context.cargo_mass_kg > 0.0f) { if (context.cargo_mass_kg > 25000.0f) cargo_rpm_bias = 120.0f; else if (context.cargo_mass_kg < 5000.0f) cargo_rpm_bias = -60.0f; }
+    const float learned_downshift_rpm_bias = config.adaptive_learning_enabled
+        ? std::clamp(context.learned_load_downshift_rpm_bias, 0.0f, 100.0f)
+        : 0.0f;
+    const float learned_upshift_rpm_bias = config.adaptive_learning_enabled
+        ? std::clamp(context.learned_upshift_rpm_bias, -75.0f, 75.0f)
+        : 0.0f;
     const float effective_hillclimb_throttle = std::max(0.40f, config.hillclimb_throttle_threshold - grade_throttle_bias);
-    const float effective_hillclimb_rpm = config.hillclimb_rpm_threshold + grade_rpm_bias + cargo_rpm_bias;
-    const float effective_load_downshift_rpm = config.load_downshift_rpm + grade_rpm_bias * 0.5f + cargo_rpm_bias;
+    const float effective_hillclimb_rpm =
+        config.hillclimb_rpm_threshold + grade_rpm_bias +
+        cargo_rpm_bias + learned_downshift_rpm_bias;
+    const float effective_load_downshift_rpm =
+        config.load_downshift_rpm + grade_rpm_bias * 0.5f +
+        cargo_rpm_bias + learned_downshift_rpm_bias;
     // Escalate the same load response when speed has been falling for long
     // enough to matter. This replaces the separate hill-climb counter/state.
     const float accumulated_load_speed_loss =
@@ -1091,7 +1101,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // high-RPM power shift. Uphill power demand is handled by the separate
     // stable-speed hold and sustained-speed-loss downshift paths above.
     const float normal_upshift_rpm = std::clamp(
-        config.upshift_rpm + cargo_rpm_bias,
+        config.upshift_rpm + cargo_rpm_bias + learned_upshift_rpm_bias,
         950.0f, 1350.0f);
     
     const bool exact_landing_ok =
@@ -1158,7 +1168,13 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         return;
     }
     float adaptive_floor = config.cruise_economy_min_rpm;
-    if (config.adaptive_learning_enabled) adaptive_floor = learner.calculate_cruise_rpm_floor(g, speed_delta, t, config.cruise_economy_min_rpm);
+    if (config.adaptive_learning_enabled)
+    {
+        adaptive_floor = learner.calculate_cruise_rpm_floor(
+            g, speed_delta, t, config.cruise_economy_min_rpm);
+        adaptive_floor = std::clamp(
+            adaptive_floor + learned_upshift_rpm_bias, 950.0f, 1350.0f);
+    }
     const bool failed_gear_blocked =
         cruise_block_updates_ > 0 && cruise_blocked_upshift_gear_ == g + 1;
     const float next_economy_landing_rpm =
