@@ -5894,6 +5894,8 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     frame.speed_mps = 22.5f;
     frame.gear = 12;
     frame.previous_gear = 11;
+    frame.throttle_active = true;
+    frame.minimum_gear_locked = true;
     frame.driver_throttle_available = true;
     frame.driver_throttle_fresh = true;
     frame.cruise_available = true;
@@ -5951,6 +5953,8 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     CHECK(contents.find("\"shift_purpose\":5") != std::string::npos);
     CHECK(contents.find("\"name\":\"transemi\"") != std::string::npos);
     CHECK(contents.find("\"pressed\":false") != std::string::npos);
+    CHECK(contents.find("\"throttle_active\":true") != std::string::npos);
+    CHECK(contents.find("\"minimum_gear_locked\":true") != std::string::npos);
     CHECK(contents.find("\"type\":\"end\",\"frames\":1") != std::string::npos);
 
     std::filesystem::remove_all(directory);
