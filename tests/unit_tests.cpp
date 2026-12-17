@@ -3187,81 +3187,62 @@ TEST_CASE(coasting_exact_ratio_recovery_selects_a_safe_landing_rpm)
     CHECK(landing_rpm <= 1700.0f);
 }
 
-TEST_CASE(cruise_sailing_requires_overrun_released_throttle_and_safe_conditions)
+TEST_CASE(cruise_sailing_starts_as_soon_as_speed_exceeds_target_with_released_pedals)
 {
     Config config;
-    config.coast_zero_throttle_delay_updates = 3;
+    config.coast_zero_throttle_delay_updates = 60;
     CoastingController coasting;
     PowertrainContext context = standard_powertrain();
 
-    coasting.on_throttle_sample(0.0f, 0.0f, 12, false, config, 2.0f);
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
-        true, config, context));
+    // A single fresh zero-throttle sample is enough for cruise sailing; the
+    // ordinary in-gear coast debounce must not delay it.
     coasting.on_throttle_sample(0.0f, 0.0f, 12, false, config, 1.0f);
-
-    // The accepted entry window is +1.5 to +2.0 m/s: 0.5 m/s
-    // hysteresis away from both the +1.0 recovery and +2.5 overspeed exits.
     CHECK(coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 21.5f, 20.0f,
+        false, 0.0f, false, 0.0f, 0.0f, 12, 20.25f, 20.0f,
+        true, config, context));
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12, 20.24f, 20.0f,
         true, config, context));
     CHECK(coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
-        true, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 21.49f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 22.01f, 20.0f,
         true, config, context));
+
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 20.5f, 20.0f,
+        false, 0.0f, false, 0.1f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
+        false, 0.0f, false, 0.0f, 0.1f, 12, 21.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.5f, 20.0f,
+        false, 0.0f, true, 0.0f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 24.0f, 20.0f,
+        false, 1.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
-        false, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.1f, 0.0f, 12, 22.0f, 20.0f,
+        true, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.1f, 12, 22.0f, 20.0f,
-        true, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, true, 0.0f, 0.0f, 12, 22.0f, 20.0f,
-        true, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 1.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
-        true, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        true, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
-        true, config, context));
-    CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 1, 22.0f, 20.0f,
+        false, 0.0f, false, 0.0f, 0.0f, 1, 21.0f, 20.0f,
         true, config, context));
 
     context.motor_brake_active = true;
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
     context.motor_brake_active = false;
     context.retarder_level = 1;
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
 
     context.retarder_level = 0;
     config.cruise_sailing_enabled = false;
     CHECK(!coasting.should_start_cruise_sailing(
-        false, 0.0f, false, 0.0f, 0.0f, 12, 22.0f, 20.0f,
+        false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
 }
 
@@ -3272,10 +3253,9 @@ TEST_CASE(cruise_sailing_start_rejects_speeds_outside_the_valid_hysteresis_windo
     CoastingController coasting;
     scs_input_event_t event{};
 
-    // The public start method independently rejects both overlapping entry
-    // bands and overspeeds, so callers cannot bypass the eligibility guard.
+    // The public start method also rejects small sensor noise below +0.25 m/s.
     CHECK(!coasting.start_cruise_sailing(
-        input, 12, 21.0f, 1300.0f, 20.0f, config, quiet_log));
+        input, 12, 20.24f, 1300.0f, 20.0f, config, quiet_log));
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
              SCS_RESULT_not_found);
 
@@ -3290,7 +3270,7 @@ TEST_CASE(cruise_sailing_start_rejects_speeds_outside_the_valid_hysteresis_windo
              SCS_RESULT_not_found);
 
     CHECK(coasting.start_cruise_sailing(
-        input, 12, 21.5f, 1300.0f, 20.0f, config, quiet_log));
+        input, 12, 20.25f, 1300.0f, 20.0f, config, quiet_log));
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -5336,7 +5316,7 @@ TEST_CASE(coasting_does_not_start_while_cruise_control_is_active)
         config, standard_powertrain(), true));
 }
 
-TEST_CASE(coasting_sends_one_downshift_and_waits_for_gear_confirmation)
+TEST_CASE(coasting_multi_step_downshift_uses_telemetry_acknowledgements)
 {
     Config config;
     config.restore_wait_updates = 1;
@@ -5346,94 +5326,84 @@ TEST_CASE(coasting_sends_one_downshift_and_waits_for_gear_confirmation)
     AdaptiveLearner learner;
     TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
-    bool shift_in_progress = false;
-    int requested_gear = 0;
-    ShiftPurpose purpose = ShiftPurpose::none;
-    float shift_wait_updates = 0.0f;
     scs_input_event_t event{};
 
     CHECK(coasting.start_coasting(
         6, 18.0f, 1200.0f, 1, 6, config, context, quiet_log));
+    CHECK_EQ(coasting.coast_target_gear(), 4);
 
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
     coasting.update_gear_coasting(
         input, 6, 18.0f, 1200.0f, 1, 6, 0.0f, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates,
         context, 1.0f);
 
     CHECK(shift_in_progress);
-    CHECK_EQ(requested_gear, 5);
+    CHECK_EQ(requested_gear, 4); // Final target; first keypress is 6 -> 5.
     CHECK_EQ(purpose, ShiftPurpose::coast_downshift);
-    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u); // gear-down; routine coasting never sends neutral.
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+
+    // Mirror Telemetry: the one adjacent gear-down pulse now targets gear 4.
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(requested_gear);
+    shifter.set_shift_purpose(purpose);
+    shifter.set_shift_wait_updates(shift_wait_updates);
+    shifter.set_multi_shift_active(true, 6);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 1u);
     CHECK_EQ(event.value_bool.value, 0);
-
-    // The controller must not issue its second pulse until the actual gear
-    // telemetry confirms that the first pulse changed gear 6 to gear 5.
-    coasting.update_gear_coasting(
-        input, 6, 18.0f, 1200.0f, 1, 6, 0.0f, config, quiet_log,
-        shift_in_progress, requested_gear, purpose, shift_wait_updates,
-        context, 10.0f);
-    CHECK(shift_in_progress);
-    CHECK_EQ(requested_gear, 5);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 
-    shifter.set_shift_in_progress(true);
-    shifter.set_requested_gear(5);
-    shifter.set_shift_purpose(ShiftPurpose::coast_downshift);
+    // The first acknowledgement queues the next step immediately, with no
+    // extra coast-debounce or post-shift grace wait between gears.
     shifter.on_gear_update(
-        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK(!shifter.is_shift_in_progress());
-    CHECK(coasting.is_in_gear_coasting());
-
-    shift_in_progress = shifter.is_shift_in_progress();
-    requested_gear = shifter.requested_gear();
-    purpose = shifter.shift_purpose();
-    shift_wait_updates = shifter.shift_wait_updates();
-    shifter.on_rpm_tick(25.0f); // complete the normal post-shift grace period
-
-    coasting.update_gear_coasting(
-        input, 5, 18.0f, context.calculate_engine_rpm(5, 18.0f),
-        1, 6, shifter.post_shift_drive_grace_updates(), config, quiet_log,
-        shift_in_progress, requested_gear, purpose, shift_wait_updates,
-        context, 1.0f);
-
-    CHECK(shift_in_progress);
-    CHECK_EQ(requested_gear, 4);
-    CHECK_EQ(purpose, ShiftPurpose::coast_downshift);
-    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.0f, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 1u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 1u);
     CHECK_EQ(event.value_bool.value, 0);
 
-    shifter.set_shift_in_progress(true);
-    shifter.set_requested_gear(4);
-    shifter.set_shift_purpose(ShiftPurpose::coast_downshift);
+    // Final acknowledgement completes two steps and records gear 4.
     shifter.on_gear_update(
-        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
+        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.0f, context);
     CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_downshifts, 2u);
+    CHECK_EQ(coasting.remembered_gear(), 4);
 
     shift_in_progress = shifter.is_shift_in_progress();
     requested_gear = shifter.requested_gear();
     purpose = shifter.shift_purpose();
     shift_wait_updates = shifter.shift_wait_updates();
-    shifter.on_rpm_tick(25.0f);
     coasting.update_gear_coasting(
         input, 4, 18.0f, context.calculate_engine_rpm(4, 18.0f),
-        1, 6, shifter.post_shift_drive_grace_updates(), config, quiet_log,
+        1, 6, 0.0f, config, quiet_log,
         shift_in_progress, requested_gear, purpose, shift_wait_updates,
         context, 1.0f);
-
-    CHECK(!shift_in_progress);
     CHECK(!coasting.is_in_gear_coasting());
     CHECK_EQ(coasting.coast_target_gear(), 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
-
 
 TEST_CASE(input_device_activation_preserves_a_command_queued_before_first_activation)
 {
@@ -6472,6 +6442,67 @@ TEST_CASE(shifter_hill_upshift_cooldown_does_not_block_protective_downshifts)
     CHECK_EQ(event.value_bool.value, 1);
 }
 
+TEST_CASE(shifter_blocks_cruise_economy_upshift_when_next_gear_would_land_below_economy_floor)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    constexpr float speed = 10.0f;
+    const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
+    CHECK(current_gear_rpm >= config.cruise_economy_min_rpm);
+    CHECK(next_gear_rpm < config.cruise_economy_min_rpm);
+
+    shifter.update_automatic_shifter(
+        input, 4, current_gear_rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_blocks_cruise_economy_upshift_while_materially_below_cruise_target)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    constexpr float speed = 14.0f;
+    constexpr float cruise_target = 15.0f;
+    const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
+    CHECK(current_gear_rpm > config.cruise_economy_min_rpm);
+    CHECK(next_gear_rpm > config.cruise_economy_min_rpm);
+
+    // Both ratios meet the economy floor, but the truck is still 1 m/s below
+    // cruise target and should retain its current pull instead of upshifting.
+    shifter.update_automatic_shifter(
+        input, 4, current_gear_rpm, speed, 0.01f, 0.20f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_blocks_cruise_economy_upshift_during_sustained_speed_loss_until_recovery)
 {
     Config config;
@@ -7445,6 +7476,60 @@ TEST_CASE(shifter_partial_ratios_use_safe_one_step_brake_downshift_fallback)
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 4);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+}
+
+TEST_CASE(coasting_multi_step_downshift_rechecks_landing_rpm_after_first_ack)
+{
+    Config config;
+    config.restore_wait_updates = 1;
+    CoastingController coasting;
+    InputDevice input;
+    Shifter shifter;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_coasting(
+        6, 18.0f, 1200.0f, 1, 6, config, context, quiet_log));
+    CHECK_EQ(coasting.coast_target_gear(), 4);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_gear_coasting(
+        input, 6, 18.0f, 1200.0f, 1, 6, 0.0f, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates,
+        context, 1.0f);
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(requested_gear);
+    shifter.set_shift_purpose(purpose);
+    shifter.set_multi_shift_active(true, 6);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // At 20 m/s the remaining gear 5 -> 4 downshift exceeds the 2,100 RPM
+    // landing ceiling, so the sequence stops after the acknowledged 6 -> 5.
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 20.0f, context);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!coasting.is_in_gear_coasting());
+    CHECK_EQ(coasting.remembered_gear(), 5);
+    CHECK_EQ(tracker.metrics().total_shifts, 1u);
+    CHECK_EQ(tracker.metrics().automatic_downshifts, 1u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(coasting_partial_ratios_fall_back_only_one_gear_at_a_time)
