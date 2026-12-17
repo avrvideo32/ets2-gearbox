@@ -128,6 +128,7 @@ private:
         int max_gear = 1;
         float elapsed_updates = 0.0f;
         float player_clutch_input = -1.0f;
+        int selected_start_gear = 0;
         PowertrainContext context{};
     };
 
@@ -262,6 +263,10 @@ private:
     std::atomic<int> minimum_gear_{0};
 
     bool engine_running_ = false;
+    // Last forward gear selected while the engine was off. The game exposes
+    // truck.engine.gear even with the engine stopped, so this preserves the
+    // driver's intended launch gear across the engine-start transition.
+    int selected_start_gear_ = 0;
     std::atomic<bool> minimum_gear_locked_{false};
 
     int previous_gear_ = 0;

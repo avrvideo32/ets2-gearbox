@@ -301,6 +301,7 @@ void Telemetry::reset_runtime_state()
 
     minimum_gear_.store(0, std::memory_order_relaxed);
     engine_running_ = false;
+    selected_start_gear_ = 0;
     minimum_gear_locked_.store(false, std::memory_order_relaxed);
     previous_gear_ = 0;
     previous_speed_ = 0.0f;
@@ -1034,6 +1035,7 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
     const int max_gear = frame.max_gear;
     const float elapsed_updates = frame.elapsed_updates;
     const float player_clutch_input = frame.player_clutch_input;
+    const int selected_start_gear = frame.selected_start_gear;
     const PowertrainContext& context = frame.context;
     const auto logger = [this](const char* msg) { this->log(msg); };
 
@@ -1216,7 +1218,8 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             sim_throttle, clutch, cruise_active(), cruise, throttle_active,
             min_gear, minimum_gear_locked,
             max_gear, config_, coasting_, adaptive_learner_, logger,
-            context, elapsed_updates, player_clutch_input);
+            context, elapsed_updates, player_clutch_input,
+            frame.selected_start_gear);
     }
 }
 
@@ -1761,6 +1764,12 @@ void Telemetry::on_frame_end()
             minimum_gear_locked_.store(false, std::memory_order_relaxed);
             minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
         }
+        // While the engine is off, the SDK still reports the selected gear.
+        // Keep the latest valid forward gear so startup cannot overwrite the
+        // driver's preselected launch gear with the default/configured first.
+        if (current_gear >= 1 && current_gear <= effective_max_gear())
+            selected_start_gear_ = current_gear;
+
         previous_gear_ = current_gear;
         previous_cruise_ = cruise;
         previous_speed_ = speed_abs;
@@ -1770,6 +1779,14 @@ void Telemetry::on_frame_end()
     }
 
     const int max_gear = effective_max_gear();
+    // If EcoDrive attached after the engine was already started and therefore
+    // saw no engine-off gear sample, preserve the current game-selected gear.
+    if (!engine_was_running &&
+        selected_start_gear_ == 0 &&
+        current_gear >= 1 && current_gear <= max_gear)
+    {
+        selected_start_gear_ = current_gear;
+    }
     if (current_gear > 0 && current_gear >= minimum_gear_.load(std::memory_order_relaxed)) minimum_gear_locked_.store(true, std::memory_order_relaxed);
     if (speed_abs <= STANDSTILL_SPEED_THRESHOLD && !throttle_active_)
     {
@@ -1876,7 +1893,8 @@ void Telemetry::on_frame_end()
         current_gear, rpm, speed_abs, speed_delta_, clutch, driver_throttle, sim_throttle,
         driver_throttle_available, throttle_active_,
         minimum_gear_locked_.load(std::memory_order_relaxed), cruise, min_gear, max_gear,
-        elapsed_updates, player_clutch_input, context});
+        elapsed_updates, player_clutch_input,
+        selected_start_gear_, context});
 
     // Status only: the diagnostic tick never changes the handoff or gear state.
     coasting_.update_automatic_handoff_diagnostics(

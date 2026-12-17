@@ -57,6 +57,9 @@ constexpr float LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED = 30.0f;
 constexpr float CRUISE_FAILED_GEAR_BLOCK_UPDATES = 240.0f;
 constexpr float UPHILL_BAD_UPSHIFT_COOLDOWN_UPDATES = 300.0f; // 5 seconds at 60 update-equivalents/second.
 constexpr float UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD = 1.5f;
+constexpr float UPHILL_HOLD_UPSHIFT_MAX_RPM = 1550.0f;
+constexpr float UPHILL_EARLY_DOWNSHIFT_MIN_RPM = 1400.0f;
+constexpr float UPHILL_DOWNSHIFT_LANDING_RPM = 1450.0f;
 constexpr float ADAPTIVE_RETRY_SPEED_GAIN = 0.10f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
 
@@ -604,7 +607,7 @@ void Shifter::on_cruise_changed(
     }
 }
 
-void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates, float driver_clutch_input)
+void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates, float driver_clutch_input, int selected_start_gear)
 {
     if (coasting.is_automatic_gearbox_handoff())
     {
@@ -663,8 +666,14 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (at_standstill)
     {
         const int safe_maximum_gear = std::max(1, effective_max_gear);
+        // The driver chooses the launch gear in-game before starting the
+        // engine. Use that captured selection; if none was observed, leave
+        // the game's current gear untouched instead of forcing first gear.
         const int takeoff_gear =
-            std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
+            selected_start_gear >= 1 &&
+                    selected_start_gear <= safe_maximum_gear
+                ? selected_start_gear
+                : g;
         // Effective clutch can be released automatically by the game at a
         // stop. Use the physical player-pedal channel for this one interlock;
         // if it is unavailable/stale, fall back conservatively to effective clutch.
@@ -678,22 +687,26 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
             return;
 
-        if (g > takeoff_gear &&
-            input.request_command(InputDevice::Command::gear_down))
+        const int gear_direction =
+            g > takeoff_gear ? -1 : (g < takeoff_gear ? 1 : 0);
+        const auto command = gear_direction < 0
+            ? InputDevice::Command::gear_down
+            : InputDevice::Command::gear_up;
+        if (gear_direction != 0 && input.request_command(command))
         {
             shift_in_progress_ = true;
-            requested_gear_ = g - 1;
+            requested_gear_ = g + gear_direction;
             shift_purpose_ = ShiftPurpose::automatic;
             shift_wait_updates_ = 0.0f;
             set_multi_shift_active(false, 0);
 
             if (config.shift_logging && logger)
             {
-                char message[192];
+                char message[208];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: STANDSTILL TAKEOFF downshift %d -> %d | configured gear %d | stable stop %.0f updates",
-                    g, g - 1, takeoff_gear, standstill_stable_updates_);
+                    "EcoDrive: STANDSTILL TAKEOFF gear correction %d -> %d | startup-selected gear %d | stable stop %.0f updates",
+                    g, requested_gear_, takeoff_gear, standstill_stable_updates_);
                 logger(message);
             }
         }
@@ -744,16 +757,42 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         load_downshift_reference_speed_ > 0.0f
             ? std::max(0.0f, load_downshift_reference_speed_ - s)
             : 0.0f;
+    // Grade alone must never force a shift. Under sustained uphill power demand,
+    // a stable road speed means the current ratio is working: hold it until the
+    // engine reaches the bounded power-shift ceiling. A meaningful cumulative
+    // speed loss instead enables an early downshift while RPM is still in the
+    // useful torque band, before the engine is dragged down to the economy floor.
+    const bool uphill_power_demand =
+        config.grade_detection_enabled &&
+        std::isfinite(context.grade_percent) &&
+        context.grade_percent >= UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD &&
+        t >= effective_hillclimb_throttle;
+    const bool uphill_speed_stable =
+        speed_delta >= -CRUISE_ECONOMY_SPEED_LOSS_DELTA;
+    // Never upshift while high-demand uphill speed is actually falling. If
+    // speed is stable, allow the engine to work up to the power-shift ceiling.
+    const bool uphill_upshift_block =
+        uphill_power_demand &&
+        (!uphill_speed_stable || r < UPHILL_HOLD_UPSHIFT_MAX_RPM);
+    const float early_load_response_rpm =
+        std::max(effective_hillclimb_rpm, UPHILL_EARLY_DOWNSHIFT_MIN_RPM);
+    // Preserve the established sustained-load response even when grade
+    // telemetry is level or unavailable. A verified steep uphill permits the
+    // higher early-response RPM; otherwise retain the original hill/load RPM.
+    const float required_early_load_rpm =
+        uphill_power_demand
+            ? early_load_response_rpm
+            : effective_hillclimb_rpm;
     const bool early_load_response =
         config.hillclimb_downshift_enabled &&
         t >= effective_hillclimb_throttle &&
-        r <= effective_hillclimb_rpm &&
+        r <= required_early_load_rpm &&
         load_downshift_stable_updates_ >=
             LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED &&
         accumulated_load_speed_loss >=
             LOAD_DOWNSHIFT_EARLY_RESPONSE_SPEED_LOSS_MPS;
     const float required_load_rpm = early_load_response
-        ? effective_hillclimb_rpm
+        ? early_load_response_rpm
         : effective_load_downshift_rpm;
     const float required_load_updates = early_load_response
         ? LOAD_DOWNSHIFT_EARLY_RESPONSE_STABLE_UPDATES_REQUIRED
@@ -940,7 +979,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !engine_brake_active &&
         load_downshift_cooldown_updates_ == 0)
     {
-        const float target_rpm = std::max(1000.0f, effective_load_downshift_rpm + 200.0f);
+        const float target_rpm =
+            early_load_response && uphill_power_demand
+                ? std::max(
+                      UPHILL_DOWNSHIFT_LANDING_RPM,
+                      effective_hillclimb_rpm + 150.0f)
+                : std::max(1000.0f, effective_load_downshift_rpm + 200.0f);
         const int target = find_safe_downshift_target(g, s, r, target_rpm, context);
         if (target > 0 &&
             begin_downshift(target, ShiftPurpose::load_downshift, "LOAD",
@@ -1042,18 +1086,13 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         }
     }
 
-    // Strong acceleration gets a modest RPM allowance, not a 400 RPM
-    // extension. Keep the effective threshold in the established economy /
-    // drivability band even on steep grades or with heavy cargo.
-    const float acceleration_rpm_bias =
-        t >= MULTI_UPSHIFT_STRONG_THROTTLE &&
-        speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN
-            ? 150.0f
-            : 0.0f;
+    // Normal upshifts stay in the economy band. Load may add a small allowance,
+    // but neither strong throttle nor grade can turn an ordinary upshift into a
+    // high-RPM power shift. Uphill power demand is handled by the separate
+    // stable-speed hold and sustained-speed-loss downshift paths above.
     const float normal_upshift_rpm = std::clamp(
-        config.upshift_rpm + acceleration_rpm_bias +
-            grade_rpm_bias * 0.35f + cargo_rpm_bias,
-        950.0f, 1550.0f);
+        config.upshift_rpm + cargo_rpm_bias,
+        950.0f, 1350.0f);
     
     const bool exact_landing_ok =
         g >= effective_max_gear ||
@@ -1064,6 +1103,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool normal_upshift_allowed =
         (!cruise || !config.cruise_economy_enabled) &&
         !is_coasting &&
+        !uphill_upshift_block &&
         uphill_bad_upshift_cooldown_updates_ <= 0.0f;
     if (normal_upshift_allowed &&
         g < effective_max_gear &&
@@ -1137,6 +1177,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool cruise_acceleration_upshift =
         cruise &&
         !is_coasting &&
+        !uphill_upshift_block &&
         t >= MULTI_UPSHIFT_STRONG_THROTTLE &&
         speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN &&
         r >= normal_upshift_rpm &&
@@ -1157,6 +1198,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !engine_brake_active &&
         !speed_limit_hold &&
         !cruise_speed_loss_hold_ &&
+        !uphill_upshift_block &&
         uphill_bad_upshift_cooldown_updates_ <= 0.0f &&
         speed_delta > -CRUISE_ECONOMY_SPEED_LOSS_DELTA &&
         load_downshift_upshift_block_updates_ == 0 &&

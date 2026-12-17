@@ -733,6 +733,76 @@ TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity
         }));
 }
 
+TEST_CASE(telemetry_preserves_the_gear_selected_while_engine_is_off)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    TelemetryIntegrationFixture fixture({}, {}, clock);
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    // Complete truck metadata so the normal control path is allowed to run.
+    scs_named_value_t truck_attributes[4]{};
+    truck_attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
+    truck_attributes[0].value.type = SCS_VALUE_TYPE_string;
+    truck_attributes[0].value.value_string.value = "Mercedes-Benz";
+    truck_attributes[1].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_name;
+    truck_attributes[1].value.type = SCS_VALUE_TYPE_string;
+    truck_attributes[1].value.value_string.value = "New Actros";
+    truck_attributes[2].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+    truck_attributes[2].value.type = SCS_VALUE_TYPE_u32;
+    truck_attributes[2].value.value_u32.value = 12;
+    truck_attributes[3].name = nullptr;
+    scs_telemetry_configuration_t truck_configuration{};
+    truck_configuration.id = SCS_TELEMETRY_CONFIG_truck;
+    truck_configuration.attributes = truck_attributes;
+    CHECK(fixture.host.emit_configuration(truck_configuration));
+    CHECK(!fixture.telemetry.truck_configuration_incomplete());
+
+    // The driver selects third gear before starting the engine.
+    fixture.emit_required_samples(
+        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Simulate the game reporting first gear as the engine starts. EcoDrive
+    // must use the previously captured third-gear selection, not config default 1.
+    clock->advance(std::chrono::milliseconds(100));
+    fixture.emit_required_samples(
+        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+
+    // Release the first gear-up pulse, then acknowledge the move to second.
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    clock->advance(std::chrono::milliseconds(16));
+    fixture.emit_required_samples(
+        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    // The second step is only sent after telemetry acknowledges second gear.
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+}
+
 TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_channels)
 {
     const auto config_path =
@@ -2042,7 +2112,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK(config.cruise_economy_enabled);
     CHECK(config.adaptive_learning_enabled);
     CHECK(config.brake_downshift_enabled);
-    CHECK(!config.grade_detection_enabled);
+    CHECK(config.grade_detection_enabled);
     CHECK(config.retarder_downshift_enabled);
     CHECK(config.speed_limit_awareness_enabled);
     CHECK(!config.telemetry_logging);
@@ -3275,9 +3345,10 @@ TEST_CASE(coasting_is_blocked_by_driver_intent_braking_grace_slope_and_low_speed
 }
 
 
-TEST_CASE(coasting_ignores_unvalidated_grade_estimate_by_default)
+TEST_CASE(coasting_ignores_grade_estimate_when_grade_detection_is_disabled)
 {
     Config config;
+    config.grade_detection_enabled = false;
     config.coast_zero_throttle_delay_updates = 1;
     CHECK(!config.grade_detection_enabled);
 
@@ -3293,34 +3364,110 @@ TEST_CASE(coasting_ignores_unvalidated_grade_estimate_by_default)
         config, apparently_steep_uphill));
 }
 
-TEST_CASE(shifter_grade_bias_is_opt_in_until_the_estimator_is_validated)
+TEST_CASE(shifter_grade_alone_does_not_hold_upshift_without_high_power_demand)
 {
-    auto should_upshift = [](bool grade_enabled)
+    Config config;
+    config.grade_detection_enabled = true;
+    config.load_adaptive_shifting_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
+
+    // A steep road alone is not a reason to delay an economy upshift when the
+    // truck is using little throttle and maintaining speed.
+    shifter.update_automatic_shifter(
+        input, 5, 1201.0f, 15.0f, 0.0f, 0.25f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+}
+
+TEST_CASE(shifter_holds_upshift_on_loaded_uphill_when_speed_is_stable)
+{
+    Config config;
+    config.grade_detection_enabled = true;
+    config.load_adaptive_shifting_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
+
+    shifter.update_automatic_shifter(
+        input, 5, 1450.0f, 15.0f, 0.0f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_blocks_upshift_on_loaded_uphill_while_speed_is_falling)
+{
+    Config config;
+    config.grade_detection_enabled = true;
+    config.load_adaptive_shifting_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
+
+    // Even above the stable-speed power-shift ceiling, a loaded uphill truck
+    // that is losing speed must not be shifted into a taller ratio.
+    shifter.update_automatic_shifter(
+        input, 5, 1600.0f, 15.0f, -0.01f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_downshifts_early_when_loaded_uphill_speed_loss_is_sustained)
+{
+    Config config;
+    config.grade_detection_enabled = true;
+    config.adaptive_learning_enabled = false;
+    config.load_adaptive_shifting_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
+
+    for (int i = 1; i <= 30; ++i)
     {
-        Config config;
-        config.grade_detection_enabled = grade_enabled;
-        config.load_adaptive_shifting_enabled = false;
+        const float speed = 20.0f - 0.025f * static_cast<float>(i);
+        shifter.on_speed_sample(
+            speed, -0.025f, 0.80f, 0.0f, 6, 1400.0f,
+            config, learner, quiet_log, 1.0f, context.rpm_limit, context);
+    }
 
-        Shifter shifter;
-        InputDevice input;
-        CoastingController coasting;
-        AdaptiveLearner learner;
-        const PowertrainContext powertrain = standard_powertrain();
-        PowertrainContext context = powertrain;
-        context.grade_percent = 5.0f;
+    shifter.update_automatic_shifter(
+        input, 6, 1400.0f, 19.25f, -0.025f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
 
-        // 1230 RPM clears the ordinary 1200 RPM threshold but not the
-        // uphill-biased threshold. With grade detection disabled, the same
-        // telemetry must produce the same decision as flat-road grade=0.
-        shifter.update_automatic_shifter(
-            input, 5, 1230.0f, 15.0f, 0.0f, 0.25f, 0.0f,
-            false, 0.0f, true, 1, false, 6,
-            config, coasting, learner, quiet_log, context);
-        return shifter.is_shift_in_progress();
-    };
-
-    CHECK(should_upshift(false));
-    CHECK(!should_upshift(true));
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::load_downshift);
+    CHECK(shifter.requested_gear() < 6);
+    const float landing_rpm =
+        context.calculate_engine_rpm(shifter.requested_gear(), 19.25f);
+    CHECK(landing_rpm >= 1450.0f);
+    CHECK(landing_rpm <= context.rpm_limit - 150.0f);
 }
 
 TEST_CASE(coasting_refuses_non_finite_speed)
@@ -7781,7 +7928,8 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
 
 TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
 {
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
     auto prepare_hillclimb = [&](Shifter& shifter, Config& config,
                                  AdaptiveLearner& learner) {
         // Thirty steady samples establish the delayed early response.
@@ -7850,7 +7998,8 @@ TEST_CASE(shifter_corrects_stopped_high_gear_one_acknowledged_step_at_a_time)
     const auto update = [&](int gear, float elapsed)
     {
         shifter.update_automatic_shifter(input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, elapsed);
+            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log,
+            context, elapsed, -1.0f, 2);
     };
     const auto ack = [&](int from, int to)
     {
@@ -7902,7 +8051,8 @@ TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
     const auto update = [&](int gear, float speed, float elapsed)
     {
         shifter.update_automatic_shifter(input, gear, 900.0f, speed, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, elapsed);
+            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log,
+            context, elapsed, -1.0f, 2);
     };
     update(5, 0.51f, 30.0f); update(5, 0.60f, 30.0f);
     CHECK(!shifter.is_shift_in_progress());
@@ -7936,7 +8086,7 @@ TEST_CASE(shifter_standstill_takeoff_respects_clutch_and_existing_shift_interloc
         shifter.update_automatic_shifter(
             input, 5, 900.0f, 0.0f, 0.0f, 0.8f, effective_clutch,
             false, 0.0f, true, 5, true, 6, config, coasting, learner,
-            quiet_log, context, 6.0f, driver_clutch_input);
+            quiet_log, context, 6.0f, driver_clutch_input, 2);
     };
     // If player-input telemetry is unavailable, the effective clutch remains
     // the conservative fallback and suppresses correction.
@@ -7955,15 +8105,84 @@ TEST_CASE(shifter_standstill_takeoff_respects_clutch_and_existing_shift_interloc
     CHECK_EQ(event.input_index, 1u);
 }
 
-TEST_CASE(shifter_standstill_takeoff_does_not_upshift_from_a_lower_gear)
+TEST_CASE(shifter_does_not_override_stop_gear_when_no_startup_selection_was_captured)
 {
-    Config config; config.takeoff_gear = 2;
-    Shifter shifter; InputDevice input; CoastingController coasting; AdaptiveLearner learner;
+    Config config;
+    config.takeoff_gear = 1;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
-    shifter.update_automatic_shifter(input, 1, 900.0f, 0.0f, 0.0f, 0.8f, 0.0f,
-        false, 0.0f, true, 5, true, 6, config, coasting, learner, quiet_log, context, 6.0f);
+
+    // With no valid engine-off gear sample, do not guess first gear from the
+    // config. Preserve the gear the game currently reports.
+    shifter.update_automatic_shifter(
+        input, 3, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context, 6.0f, -1.0f, 0);
+
     CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_standstill_takeoff_uses_game_selected_start_gear_one_acknowledged_step_at_a_time)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    const auto update = [&](int gear)
+    {
+        shifter.update_automatic_shifter(
+            input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6, config, coasting,
+            learner, quiet_log, context, 6.0f, -1.0f, 3);
+    };
+    const auto acknowledge = [&](int from, int to)
+    {
+        shifter.on_gear_update(
+            input, to, from, 6, config, coasting, learner, tracker,
+            quiet_log, 1.0f, 0.0f, context);
+    };
+    const auto expect_up_pulse = [&]()
+    {
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK(event.value_bool.value != 0);
+        update(shifter.requested_gear() - 1);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 0);
+    };
+
+    update(1);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+    expect_up_pulse();
+    acknowledge(1, 2);
+
+    update(2);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 3);
+    expect_up_pulse();
+    acknowledge(2, 3);
+
+    update(3);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
 }
 
@@ -7976,7 +8195,8 @@ TEST_CASE(shifter_standstill_takeoff_does_not_override_neutral_reverse_or_pendin
     const auto update = [&](int gear)
     {
         shifter.update_automatic_shifter(input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+            false, 0.0f, false, 1, false, 6, config, coasting, learner,
+            quiet_log, context, 6.0f, -1.0f, 2);
     };
     update(0); update(-1);
     CHECK(!shifter.is_shift_in_progress());
@@ -7996,12 +8216,14 @@ TEST_CASE(shifter_standstill_takeoff_waits_until_protected_recovery_ends)
     scs_input_event_t event{};
     coasting.set_restore_in_progress(true);
     shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-        false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+        false, 0.0f, false, 1, false, 6, config, coasting, learner,
+        quiet_log, context, 6.0f, -1.0f, 2);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
     coasting.set_restore_in_progress(false);
     shifter.update_automatic_shifter(input, 5, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-        false, 0.0f, false, 1, false, 6, config, coasting, learner, quiet_log, context, 6.0f);
+        false, 0.0f, false, 1, false, 6, config, coasting, learner,
+        quiet_log, context, 6.0f, -1.0f, 2);
     CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 4);
 }
 
@@ -8243,7 +8465,7 @@ TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
-TEST_CASE(shifter_strong_acceleration_uses_only_a_bounded_upshift_rpm_allowance)
+TEST_CASE(shifter_strong_acceleration_keeps_normal_upshift_in_the_economy_band)
 {
     Config config;
     const PowertrainContext context = standard_powertrain();
@@ -8253,20 +8475,19 @@ TEST_CASE(shifter_strong_acceleration_uses_only_a_bounded_upshift_rpm_allowance)
     CoastingController below_threshold_coasting;
     AdaptiveLearner below_threshold_learner;
     below_threshold_shifter.update_automatic_shifter(
-        below_threshold_input, 3, 1349.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        below_threshold_input, 3, 1199.0f, 15.0f, 0.10f, 0.8f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         config, below_threshold_coasting, below_threshold_learner,
         quiet_log, context);
     CHECK(!below_threshold_shifter.is_shift_in_progress());
 
-    // Strong acceleration adds 150 RPM to the 1,200 RPM base threshold,
-    // rather than allowing the old 1,600 RPM threshold.
+    // Strong throttle is not a reason to add another 150 RPM to a normal shift.
     Shifter at_threshold_shifter;
     InputDevice at_threshold_input;
     CoastingController at_threshold_coasting;
     AdaptiveLearner at_threshold_learner;
     at_threshold_shifter.update_automatic_shifter(
-        at_threshold_input, 3, 1351.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        at_threshold_input, 3, 1201.0f, 15.0f, 0.10f, 0.8f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         config, at_threshold_coasting, at_threshold_learner,
         quiet_log, context);

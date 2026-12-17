@@ -66,7 +66,8 @@ public:
         const std::function<void(const char*)>& logger,
         const PowertrainContext& context = {},
         float elapsed_updates = 1.0f,
-        float driver_clutch_input = -1.0f);
+        float driver_clutch_input = -1.0f,
+        int selected_start_gear = 0);
 
     void on_gear_update(
         InputDevice& input,
