@@ -449,6 +449,7 @@ This section supersedes the older suggested work order above. It was initially b
   - Production constructors retain the real steady/system clock by default. Test/replay code can inject one manually advanced source.
   - Monotonic time now drives telemetry freshness, frame elapsed time, automatic-shift cooldowns, and delayed cruise-resume retries. Wall time drives adaptive sample timestamps and confidence decay.
   - **Automated proof:** fixed 16.5 ms cruise-resume retry boundary, 250 ms automatic upshift cooldown boundary, deterministic persisted adaptive timestamps, and telemetry staleness at the injected-time threshold.
+  - **CI validation complete:** Windows Debug/Release builds, both CTest suites, and Release DLL artifact upload passed in workflow [#623](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50060883849) on PR head `ec6636a6`.
   - This is a prerequisite only; no trace has been parsed or replayed yet.
 
 - [ ] Extract the stateful frame-sampling and decision/acknowledgement pipeline from `Telemetry::on_frame_end()` behind a reusable frame-processing interface.
