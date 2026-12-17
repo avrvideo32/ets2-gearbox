@@ -47,7 +47,9 @@ constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 
 // Flush every message so shift/takeoff diagnostics are present even after a crash.
 constexpr unsigned FILE_LOG_FLUSH_INTERVAL = 1;
-constexpr unsigned TELEMETRY_SNAPSHOT_LOG_INTERVAL = 60;
+// Verbose snapshots are a periodic overview, not a per-second trace.
+// Shift and safety events remain logged immediately when they occur.
+constexpr unsigned TELEMETRY_SNAPSHOT_LOG_INTERVAL = 300;
 constexpr float MAX_SPEED_DELTA_PER_FRAME = 0.5f;
 constexpr float MAX_ELAPSED_TIMER_SECONDS = 0.25f;
 // Matches the former 0.10-per-sample EMA at 60 Hz (~0.158 s time constant).
