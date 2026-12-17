@@ -3685,8 +3685,10 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     CHECK_EQ(event.input_index, 5u);
     CHECK_EQ(event.value_bool.value, 0);
 
+    // Explicit pedal demand, not merely reaching the saved cruise speed,
+    // starts the Automatic recovery.
     coasting.start_restore_if_needed(
-        input, 0, 22.0f, 0.0f, false, false, false,
+        input, 0, 22.0f, 0.20f, false, true, false,
         1, 6, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
@@ -3795,9 +3797,11 @@ TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cr
     coasting.on_shift_confirmed(
         input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
 
+    // The hard overspeed safety exit may restore and resume the saved
+    // cruise target without a pedal request.
     coasting.start_restore_if_needed(
-        input, 0, 18.14f, 0.0f, false, false, false,
-        1, 6, config, quiet_log, context);
+        input, 0, 24.50f, 0.0f, false, false, false,
+        1, 6, config, quiet_log, context, true, true);
     CHECK(coasting.is_automatic_gearbox_handoff());
 
     // Automatic key down/up.
@@ -3832,7 +3836,7 @@ TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cr
     CHECK_EQ(event.input_index, 6u);
     CHECK_EQ(event.value_bool.value, 0);
     CHECK(coasting.accept_automatic_gear_selection(
-        input, 6, 6, 18.14f, context, config, quiet_log));
+        input, 6, 6, 24.50f, context, config, quiet_log));
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!coasting.is_restore_in_progress());
 
@@ -4573,9 +4577,11 @@ TEST_CASE(shifter_accepts_game_selected_neutral_restore_target_and_waits_for_fre
     // Model cruise sailing ending while the game is already rolling. The
     // calculated restore target is deliberately above first gear.
     coasting.set_remembered_cruise_speed(22.0f);
+    // This test exercises protected restoration after a caller has
+    // explicitly requested it; the saved speed alone is not the trigger.
     coasting.start_restore_if_needed(
         input, 0, 21.5f, 0.0f, false, false, false,
-        1, 6, config, quiet_log, context);
+        1, 6, config, quiet_log, context, true, true);
     CHECK(coasting.is_restore_in_progress());
     const int target = coasting.restore_target_gear();
     CHECK(target > 1);
@@ -4666,7 +4672,7 @@ TEST_CASE(shifter_accepts_game_selected_target_after_restore_pulse_timeout)
     coasting.set_remembered_cruise_speed(22.0f);
     coasting.start_restore_if_needed(
         input, 0, 18.14f, 0.0f, false, false, false,
-        1, 6, config, quiet_log, context);
+        1, 6, config, quiet_log, context, true, true);
     CHECK(coasting.is_restore_in_progress());
     CHECK(!coasting.is_automatic_gearbox_handoff());
     const int target = coasting.restore_target_gear();
@@ -4993,7 +4999,7 @@ TEST_CASE(shifter_neutral_selection_aborts_exhausted_restore_and_releases_clutch
     coasting.set_remembered_cruise_speed(22.0f);
     coasting.start_restore_if_needed(
         input, 0, 18.14f, 0.0f, false, false, false,
-        1, 6, config, quiet_log, context);
+        1, 6, config, quiet_log, context, true, false);
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
 
@@ -5151,7 +5157,7 @@ TEST_CASE(shifter_restore_accepts_exact_500_rpm_if_under_the_upper_ceiling)
     coasting.set_remembered_cruise_speed(22.0f);
     coasting.start_restore_if_needed(
         input, 0, speed_for_500_rpm, 0.0f, false, false, false,
-        1, 6, config, quiet_log, context);
+        1, 6, config, quiet_log, context, true, false);
     CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.on_manual_override_during_restore(
         input, 6, 6, speed_for_500_rpm, context, config, quiet_log));
@@ -7881,8 +7887,10 @@ TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
     coasting.on_shift_confirmed(
         input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
 
+    // Exercise engine-stop cleanup after a pedal-requested restore, rather
+    // than relying on the removed saved-cruise-speed trigger.
     coasting.start_restore_if_needed(
-        input, 0, 20.9f, 0.0f, false, false, false,
+        input, 0, 20.9f, 0.20f, false, true, false,
         1, 16, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
