@@ -426,20 +426,20 @@ This section supersedes the older suggested work order above. It was initially b
 - [x] **P1 — Make the Automatic handoff's mode assumption and stuck state observable (PR #43 merged).** The SDK has no reliable active-mode readback, so the no-timeout safety rule remains intact. PR #43 adds five-second diagnostics for handoff phase, elapsed wait, current gear/speed, queued-versus-emitted `transemi` and `geardrive` state, and the last rejected gear/reason. The message explicitly says that key emission is not game-mode confirmation. Diagnostics do not change modes, issue Sequential gear pulses or release a safety hold based on time.
   - **Merge:** `40ef9f5` on `main`. Debug/Release build and CTest passed in workflow #50042929280 on the synchronized PR head `d943c741`.
   - **In-game proof remains open:** M23, including extended Automatic waits, both original gearbox-mode assumptions and the documented stopped-vehicle manual recovery procedure. M22–M26 remain in-game validation.
-- [ ] **P1 — Recover valid persistence records when one record is corrupt (Case 39; open PR #44).** Both loaders now parse into temporary state and recover complete valid records after a supported schema header.
+- [x] **P1 — Recover valid persistence records when one record is corrupt (Case 39; implemented in open PR #44).** Both loaders now parse into temporary state and recover complete valid records after a supported schema header.
   - Adaptive profiles skip malformed, truncated, out-of-range and duplicate bucket rows. The first occurrence owns a bucket index. A non-empty file with no valid bucket is rejected without changing the existing learner.
   - Truck catalogues retain valid CARD rows and preserve original CARD-row ordinals while compacting them. JOB/GEAR rows referencing a rejected, missing or duplicate card are discarded rather than attached to another truck. Duplicate JOB/GEAR slots and unknown row types are skipped and counted.
   - Invalid headers, stream I/O errors and all-invalid non-empty files fail closed. Header-only files remain valid empty snapshots. No empty replacement is written after a parse error.
   - Load reports expose seen, retained and rejected rows; the catalogue also reports skipped dependent rows. Partial recovery is logged and rewritten through the existing atomic writer. Failed writes remain deferred for retry; invalid deferred snapshots are discarded before disk fallback.
   - **Automated proof added:** valid rows around corrupt first/middle/last rows, duplicate bucket/card IDs, orphan/dependent rows, unknown record types, truncated records, invalid headers, all-invalid files, schema v3 partial recovery and sanitized round-trips. Legacy schema migrations and existing atomic pending-save tests remain in the suite.
-  - **Current head:** `8c51dcbc` includes the merged PR #43 history. Debug/Release CI workflow #50043559694 is running; mark Case 39 complete only after this exact head passes both builds and CTest.
+  - **Automated proof complete:** Debug/Release build and CTest plus Release DLL upload passed in workflow #50043715864 on head `9350b751`. Cases cover mixed corruption, duplicate IDs, dependent/orphan rows, unknown records, truncated rows, invalid headers, all-invalid files, adaptive schema v3 recovery and sanitized round-trips.
 
 ### PR application order
 
 1. **Apply PR #44 only** — Case 39 partial-persistence recovery. PR #42 and PR #43 are already merged into `main`; PR #44 includes PR #43's merge as an ancestor and is reported mergeable.
 2. Perform the outstanding M14/M22–M26 in-game checks, especially input deactivation and extended Automatic-handoff recovery.
 
-All work described as an open PR remains separate from `main` until that PR is merged. Case 39 remains unchecked until the latest PR #44 workflow has passed.
+PR #44 is the only remaining code PR to apply. Its Case 39 implementation and automated validation are complete; merge PR #44 to bring the recovery fix and this TODO update into `main`.
 ### P2 — Improve data quality and developer observability
 
 - [ ] **P2 — Add robust quality statistics and outlier handling to per-gear observations.** The current truck catalogue stores per-gear means for acceleration, RPM, speed, throttle and grade but does not store spread or sample-quality information for those observations. Add bounded variance/quality summaries and reject non-finite, stale, physically implausible or clearly isolated samples before they distort the profile.
