@@ -80,7 +80,7 @@ Cargo adaptation currently uses simple mass bands rather than a continuous engin
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
 | `cruise_economy_enabled` | `true` | Boolean | Enables economy upshifts while cruise control is active. |
-| `cruise_economy_min_rpm` | 1050 | 600–2200 RPM | Base cruise-economy RPM floor. The adaptive learner further constrains its result to 950–1200 RPM. |
+| `cruise_economy_min_rpm` | 1000 | 600–2200 RPM | Base cruise-economy RPM floor. The adaptive learner adjusts it in both directions within 950–1200 RPM, lowering it after consistently successful shifts and raising it after repeated failures. |
 | `adaptive_learning_enabled` | `true` | Boolean | Enables recording outcomes for cruise-economy upshifts and adjusting the RPM floor using those observations. |
 
 The learner groups observations by source/target gear, throttle band, and speed trend. It uses observed speed loss and the success ratio to adjust the next cruise-economy RPM floor. The table is saved in a versioned file beside the DLL, with a separate file for each truck and transmission-ratio configuration. It is loaded when that truck configuration is detected and saved periodically and during plugin shutdown. You can reset a truck's learning by deleting its corresponding `ecodrive-learning-*.dat` file (the filenames are hashed, so remove all such files to reset all learning).
