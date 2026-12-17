@@ -5,10 +5,14 @@ project(EcoDrive LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+set(ECODRIVE_BUILD_ID "unknown" CACHE STRING "Build identifier embedded in trace captures")
+add_compile_definitions("ECODRIVE_BUILD_ID=\"\${ECODRIVE_BUILD_ID}\"")
+
 add_library(ecodrive SHARED
     src/plugin.cpp
     src/input_device.cpp
     src/telemetry.cpp
+    src/telemetry_trace.cpp
     src/config.cpp
     src/trip_tracker.cpp
     src/adaptive_learner.cpp
@@ -58,6 +62,7 @@ if(BUILD_TESTING)
         tests/unit_tests.cpp
         src/plugin.cpp
         src/telemetry.cpp
+        src/telemetry_trace.cpp
         src/config.cpp
         src/input_device.cpp
         src/trip_tracker.cpp
