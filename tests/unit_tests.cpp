@@ -5924,6 +5924,7 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     const std::string contents(
         (std::istreambuf_iterator<char>(saved)),
         std::istreambuf_iterator<char>());
+    saved.close();
     CHECK(contents.find("\"type\":\"session\"") != std::string::npos);
     CHECK(contents.find("\"build_id\":\"build-\\\"trace\"") != std::string::npos);
     CHECK(contents.find("\"frame\":7") != std::string::npos);
