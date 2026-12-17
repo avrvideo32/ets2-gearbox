@@ -39,6 +39,13 @@ namespace ecodrive
         void notify_cruise_active();
         void shutdown();
         bool is_inactive() const;
+        // Monotonic marker for every SCS active -> inactive callback. Telemetry
+        // checks it so even a brief inactive/active transition cannot revive
+        // an old gearbox transaction between frame callbacks.
+        std::uint64_t inactivity_generation() const
+        {
+            return inactivity_generation_.load(std::memory_order_acquire);
+        }
 
         void set_logger(std::function<void(const char*)> logger);
         void set_clutch_hold(bool hold);
@@ -101,6 +108,7 @@ namespace ecodrive
         std::atomic<bool> active_state_known_{false};
         std::atomic<bool> active_{false};
         std::atomic<bool> shutdown_{false};
+        std::atomic<std::uint64_t> inactivity_generation_{0};
 
         // Cruise resume is intentionally delayed until the callback after the
         // gear-1 restoration pulse. This prevents the resume action from
