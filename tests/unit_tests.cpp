@@ -2539,9 +2539,10 @@ TEST_CASE(adaptive_learner_recovers_valid_buckets_around_corrupt_and_duplicate_r
 
     std::stringstream sanitized;
     CHECK(learner.save_to_stream(sanitized));
+    const std::string sanitized_text = sanitized.str();
     CHECK_EQ(
         static_cast<std::size_t>(std::count(
-            sanitized.str().begin(), sanitized.str().end(), '\n')),
+            sanitized_text.begin(), sanitized_text.end(), '\n')),
         3u);
 
     AdaptiveLearner restored;
@@ -9035,9 +9036,9 @@ TEST_CASE(truck_knowledge_recovers_valid_cards_and_skips_orphaned_dependent_rows
 
     const auto& report = catalog.last_load_report();
     CHECK(report.header_valid);
-    CHECK_EQ(report.rows_seen, 11u);
+    CHECK_EQ(report.rows_seen, 12u);
     CHECK_EQ(report.retained_records, 6u);
-    CHECK_EQ(report.rejected_records, 5u);
+    CHECK_EQ(report.rejected_records, 6u);
     CHECK_EQ(report.skipped_dependent_records, 2u);
     CHECK(report.needs_sanitization());
 
