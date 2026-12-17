@@ -69,6 +69,7 @@ struct TelemetryTraceFrame
     bool acceleration_available = false;
     bool acceleration_fresh = false;
     bool cruise_available = false;
+    bool speed_limit_available = false;
     bool retarder_available = false;
     bool motor_brake_available = false;
     bool required_telemetry_ready = false;
@@ -87,6 +88,7 @@ struct TelemetryTraceFrame
     bool in_gear_coasting = false;
     int coast_target_gear = 0;
     bool cruise_sailing = false;
+    bool cruise_sailing_pending = false;
     bool restore_in_progress = false;
     bool automatic_gearbox_handoff = false;
     bool post_neutral_recovery = false;
@@ -99,6 +101,9 @@ struct TelemetryTraceFrame
     bool gearbox_mode_toggle_pending = false;
     bool gear_drive_pending = false;
     bool clutch_hold_requested = false;
+    bool cruise_resume_pending = false;
+    std::uint64_t gearbox_mode_toggle_press_count = 0;
+    std::uint64_t gear_drive_press_count = 0;
     std::uint64_t inactivity_generation = 0;
 
     Config config;
