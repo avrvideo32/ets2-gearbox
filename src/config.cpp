@@ -106,7 +106,7 @@ void Config::set_defaults()
     hillclimb_rpm_threshold = 1100.0f;
     load_downshift_rpm = 900.0f;
     cruise_economy_enabled = true;
-    cruise_economy_min_rpm = 1050.0f;
+    cruise_economy_min_rpm = 1000.0f;
     adaptive_learning_enabled = true;
     brake_downshift_enabled = true;
     brake_downshift_threshold = 0.15f;
@@ -151,7 +151,7 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "hillclimb_rpm_threshold=1100\n"
          << "load_downshift_rpm=900\n\n"
          << "cruise_economy_enabled=true\n"
-         << "cruise_economy_min_rpm=1050\n"
+         << "cruise_economy_min_rpm=1000\n"
          << "adaptive_learning_enabled=true\n\n"
          << "brake_downshift_enabled=true\n"
          << "brake_downshift_threshold=0.15\n\n"
