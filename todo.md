@@ -1,12 +1,22 @@
 # EcoDrive TODO — latest log audit
 
-Audit date: 2026-12-15  
-Branch reviewed: `main` (PR #11, #14, #31, #32 and #33 are merged)  
-Latest log reviewed: `ecodrive6.log` (1,067 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo)  
-Main commit reviewed: `a933e5c90431ca94abe1238a042bd38587a2a576`.  
+Audit date: 2026-12-17  
+Base reviewed: `main` at `f56ac6034da4d7f20d4ccb99bc5da9240dc75127`  
+Latest log reviewed: `ecodrive7.log` (5,594 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo)  
+Working branch: `fix/cruise-sailing-coast-multishift`  
+Validation baseline: previous PR #11 and subsequent runs are historical CI results only; the current branch still requires its own CI and in-game validation.
 Validation baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
+
+## Latest block review: `ecodrive7.log`
+
+- **Cruise-sailing entry:** the old eligibility check shared the 60-update in-gear throttle debounce and required at least 1.5 m/s of overspeed. It now starts on the first eligible frame with both throttle channels released, using a 0.25 m/s noise margin.
+- **Automatic handoff / premature Drive:** the log shows Neutral confirmed and `transemi` emitted, then `geardrive` sent at 21.83 m/s against a saved 20.83 m/s target. The saved-speed threshold was incorrectly treated as a Drive request. Active sailing now remains in Neutral/Automatic through that target; physical pedal input requests Drive, while brake/retarder, low-speed, cruise-cancel and overspeed safety exits remain.
+- **Coasting multi-shift:** the controller selected a two-gear destination but registered only the first adjacent step; the second waited for another coasting evaluation and post-shift grace. The target now flows into Shifter's existing acknowledgement-paced multi-step transaction, with a fresh RPM-safety check before every further downshift.
+- **Cruise gear hunting:** the log shows upshifts into a ratio whose predicted landing RPM is below the configured cruise economy floor, followed by immediate low-RPM downshifts. Cruise-economy upshifts now require the next ratio's predicted RPM to meet the adaptive economy floor.
+- **Supric reference:** the [SCS forum thread](https://forum.scssoft.com/viewtopic.php?p=358016) documents mapped sequential gear-up/gear-down key presses, but not a verified pulse interval or source implementation. EcoDrive keeps SCS input events and uses telemetry acknowledgements rather than relying on a guessed timing delay.
+- **Validation still open:** regression tests were added. GitHub Actions / CTest and in-game runs must still pass before these changes are considered validated.
 
 ## Architecture simplification
 
@@ -17,7 +27,7 @@ This checklist records issues found by comparing the latest log with the current
 
 
 
-## Latest block review: `ecodrive6.log`
+## Historical block review: `ecodrive6.log`
 
 The new run confirms two remaining control defects after PRs #31–#33 were merged.
 
