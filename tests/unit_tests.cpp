@@ -7471,7 +7471,7 @@ TEST_CASE(shifter_allows_safe_cruise_acceleration_upshift_before_reaching_target
     // Cruise is still materially below its target, but the truck is pulling
     // strongly, speed is rising, and the next ratio lands between 75 and
     // 150 RPM above the economy floor. The smaller reserve should be enough.
-    constexpr float speed = 13.5f;
+    constexpr float speed = 13.22f;
     constexpr float cruise_target = 15.5f;
     constexpr float speed_delta = 0.02f;
     constexpr float throttle = 0.80f;
