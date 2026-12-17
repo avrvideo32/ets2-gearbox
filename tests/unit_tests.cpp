@@ -2119,6 +2119,27 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
     CHECK_EQ(config.trip_summary_interval_minutes, 120u);
 }
 
+TEST_CASE(config_trace_capture_is_opt_in_and_file_size_is_bounded)
+{
+    Config config;
+    CHECK(!config.telemetry_trace_enabled);
+    CHECK_EQ(config.telemetry_trace_max_file_mb, 16u);
+
+    std::istringstream enabled(
+        "telemetry_trace_enabled=true\n"
+        "telemetry_trace_max_file_mb=24\n");
+    CHECK(config.load_from_stream(enabled));
+    CHECK(config.telemetry_trace_enabled);
+    CHECK_EQ(config.telemetry_trace_max_file_mb, 24u);
+
+    std::istringstream bounded(
+        "telemetry_trace_enabled=off\n"
+        "telemetry_trace_max_file_mb=999\n");
+    CHECK(config.load_from_stream(bounded));
+    CHECK(!config.telemetry_trace_enabled);
+    CHECK_EQ(config.telemetry_trace_max_file_mb, 64u);
+}
+
 TEST_CASE(config_logging_level_overrides_legacy_boolean_keys)
 {
     Config config;
