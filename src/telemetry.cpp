@@ -1737,7 +1737,7 @@ void Telemetry::on_frame_end()
         truck_knowledge_catalog_.training_complete(active_truck_card_index_) &&
         grade_fresh && acceleration_fresh &&
         gear_stable_for_learning && current_gear > 1 &&
-        current_gear < effective_max_gear() &&
+        current_gear <= effective_max_gear() &&
         speed_abs >= 5.0f && sim_throttle >= 0.10f &&
         clutch <= 0.05f && brake <= 0.02f &&
         !shifter_.is_shift_in_progress() &&
