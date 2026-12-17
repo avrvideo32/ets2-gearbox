@@ -414,21 +414,16 @@ This section is a design record only. Runtime implementation, unit/integration t
 
 ## Codebase-wide audit follow-ups — 2026-12-17
 
-This section supersedes the older suggested work order above. It is based on the `main` source at `29c1476`, the current TODO and architecture/configuration documentation, 250 unit-test cases, the open PR #41, and the complete 5,594-line `ecodrive7.log`. It distinguishes merged implementation from proposed PR work and from behavior that still requires ETS2/ATS validation.
+This section supersedes the older suggested work order above. It was initially based on `main` at `29c1476`; `main` has since advanced to `f3b3f38`, which includes merged PR #41. PR #42 implements the Case 40 input-inactivity correction and has passing Debug/Release build and CTest workflow #50037203116. The `ecodrive7.log` baseline remains useful for the next diagnostics and trace work. This section distinguishes merged implementation, open PR work, and behavior that still requires ETS2/ATS validation.
 
 ### P1 — Finish current control work before adding new shift strategies
 
-- [ ] **P1 — Review and complete PR #41 before treating its behavior as part of main.** The open PR proposes earlier cruise-sailing entry (first eligible frame at least 0.25 m/s above set speed), acknowledged multi-step in-gear coasting toward its calculated safe target, and two cruise-economy upshift guards (predicted next-gear landing RPM and waiting until speed is close to the cruise target). Review its diff and tests, require passing Debug/Release CI, then validate in game. Do not mark the PR's changes as implemented on `main` until it is merged.
-  - **In-game proof:** use M1 for acceleration/multi-upshift behavior, M13 for cruise sailing and recovery, and a dedicated non-cruise coast run for the two-step downshift sequence. Check that each adjacent gear is acknowledged before the next pulse, current-speed landing RPM is rechecked, and driver/brake/cruise intervention cancels the remaining sequence.
+- [x] **P1 — Review and merge PR #41.** PR #41 was merged into `main` as `f3b3f38`; its Debug/Release CI workflow #50017038121 passed. The earlier cruise-sailing entry, acknowledged multi-step in-gear coasting, and cruise-economy RPM/near-target guards are now part of `main`.
+  - **In-game proof remains open:** use M1 for acceleration/multi-upshift behavior, M13 for cruise sailing and recovery, and a dedicated non-cruise coast run for the two-step downshift sequence. Check that each adjacent gear is acknowledged before the next pulse, current-speed landing RPM is rechecked, and driver/brake/cruise intervention cancels the remaining sequence.
   - **Log baseline:** `ecodrive7.log` has 46 in-gear coast-downshift requests but no `MULTI UPSHIFT` diagnostic. It contains two successful-looking Automatic handoff cycles, but predates PR #41.
-
-- [ ] **P1 — Make Case 40 the actual inactivity/input-loss behavior.** The current implementation contradicts the approved requirement: `InputDevice::on_active(false)` calls `cancel_pending_commands()` with defaults that preserve pending `transemi` and `geardrive`, and the ordinary coasting reset preserves an in-flight Automatic handoff. The current unit test `input_device_temporary_cancel_preserves_but_lifecycle_cancel_drops_mode_and_drive_inputs` also asserts preservation, which is the opposite of Case 40.
-  - On temporary inactivity, discard all not-yet-emitted commands (including mode toggle, Drive, gear and cruise-resume), clear transient shift/coast/recovery/mode-handoff state, and keep persistent learning/catalogue data intact. Do not send an inverse toggle to compensate for an unknown mode.
-  - If SCS has already received a button press, preserve only the pending release needed to release that exact input on the next valid poll. Never preserve or replay a subsequent unsent command.
-  - On reactivation, do not resume an old handoff. Re-enable mode-dependent control only from the documented startup assumption and current fresh telemetry.
-  - **Automated proof:** replace the preservation-oriented inactivity test; cover inactivity before an input is emitted, after a press but before release, between `transemi` and `geardrive`, with a gear step queued, and repeated inactive/active cycles. Assert no stale toggle/Drive/gear/clutch command is replayed and any already-emitted press is released.
-  - **In-game proof:** M14/M24, including pause/menu, semantic input deactivation, and Input API shutdown/re-registration during an active handoff.
-
+- [x] **P1 — Implement Case 40 inactivity/input-loss cancellation (open PR #42).** When SCS marks the semantic input device inactive, EcoDrive now discards every command that has not yet been emitted, including mode-toggle, Drive, gear-step, cruise-resume and pending clutch requests. The matching release for a button already emitted to SCS is preserved; no later unsent command survives. The input-device inactivity generation also catches a quick deactivate/reactivate cycle between telemetry frames and clears transient shifter, coasting, recovery and handoff state. Persistent learning/catalogue data is untouched. Telemetry-only stale-data pauses remain distinct and may preserve a handoff while the input device stays active.
+  - **Automated proof complete:** PR #42 adds regression coverage for queued commands, priority gear steps, a press interrupted before its release, an unsent Drive follow-up, pending/applied clutch states, repeated inactivity cycles, and a brief transition between telemetry frames. Debug/Release build and CTest passed in workflow #50037203116 (head `cc42b61`).
+  - **In-game proof remains open:** M14/M24, including pause/menu, semantic input deactivation, and Input API shutdown/re-registration during an active handoff. Do not treat the CI result as proof of real SCS callback timing or actual game-mode state.
 - [ ] **P1 — Make the Automatic handoff's mode assumption and stuck state observable.** The SDK has no reliable active-mode readback. Keep the existing safety rule of not returning to Sequential while the game may still be in Neutral, but distinguish clearly between a queued toggle, a toggle actually emitted, and a mode merely assumed by EcoDrive.
   - Add rate-limited diagnostics while waiting for Automatic to select a safe forward gear: elapsed wait, current gear/speed, whether `transemi` and `geardrive` were emitted, last rejected gear and its rejection reason (missing ratio, rolling floor or predicted RPM). Do not produce a message only once and then leave a long wait unexplained.
   - Provide a documented, deliberate manual recovery/abort procedure that does not issue a speculative inverse toggle or an unsafe Sequential gear pulse. A timeout may change diagnostics/status, but must not automatically change modes or release a safety hold.
@@ -453,11 +448,9 @@ This section supersedes the older suggested work order above. It is based on the
   - Continue treating per-gear observations as diagnostic only until the validation in the per-gear pipeline section passes and a separate controlled recommendation design is approved.
   - **Automated proof:** outlier rejection, stable versus noisy samples, count/variance persistence, legacy catalogue migration, and proof that diagnostic profiles do not influence shifting.
 
-- [ ] **P2 — Reconcile README, architecture, configuration and manual-validation documentation with current code.** There are known conflicts: cruise-sailing entry thresholds/policy differ between the README, architecture notes and PR #41; saved-target crossing is described as a recovery trigger in older documentation; inactivity docs require clearing transient handoff state while code/tests preserve pending mode/Drive; gearbox mode is described as though the original mode can be read even though the SDK provides no readback; and truck warm-up wording must consistently state the current 300-second requirement.
-  - Make each document distinguish `main` behavior, open PR behavior, experimental/disabled behavior, and unverified in-game behavior.
-  - Update M1/M13/M14/M22–M26 expectations only after the implementation contract is settled. Do not describe an emitted mode toggle as confirmed game-mode readback.
-  - Check README, `docs/ARCHITECTURE.md`, `docs/CONFIGURATION.md`, and `docs/MANUAL_VALIDATION.md` together.
-
+- [ ] **P2 — Reconcile README, architecture, configuration and manual-validation documentation with current code.** PR #41 is now merged and PR #42 updates the inactivity contract in the README, architecture notes and M14/M24 manual checks. After PR #42 is merged, recheck all four documents together for any remaining drift: saved-target crossing must not be described as a recovery trigger, emitted mode toggles must not be described as confirmed game-mode readback, and truck warm-up wording must consistently state the current 300-second requirement.
+  - Keep the current distinction between active-input telemetry pauses (which may preserve a handoff) and actual input-device inactivity (which abandons it).
+  - Update M1/M13/M14/M22–M26 expectations only when the implementation contract is settled. Do not describe an emitted mode toggle as confirmed game-mode readback.
 - [ ] **P2 — Rename misleading ratio-availability helper.** `PowertrainContext::has_exact_ratios()` currently returns true when at least one usable ratio exists, not when every forward gear has an exact ratio. Rename it to communicate that it means usable ratio data (or change the semantics only after auditing all callers), and keep complete/contiguous-ratio checks explicit where multi-step calculations require them.
   - **Automated proof:** tests distinguish any usable ratio, complete ratios, contiguous ratios and missing intermediate gears; verify every call site retains its intended safety behavior.
 
@@ -471,12 +464,10 @@ The following useful features are already tracked in **Future improvements — s
 - Gradual, explainable learned adjustments with confidence gates and rollback.
 
 ### Current execution order
-
-1. Complete PR #41 review, CI and focused in-game tests.
-2. Resolve Case 40 so unsent commands and transient handoff state cannot survive inactivity; preserve only the release of a button already emitted.
-3. Improve Automatic-handoff diagnostics and document a safe manual recovery path without adding a timer-driven mode fallback.
-4. Implement partial-corruption persistence recovery (Case 39).
-5. Build opt-in telemetry trace capture and deterministic replay.
-6. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
-7. Reconcile documentation and finish the corresponding manual checks.
-8. Return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
+1. Complete PR #42 review/merge and perform the outstanding M14/M24 in-game validation.
+2. Improve Automatic-handoff diagnostics and document a safe manual recovery path without adding a timer-driven mode fallback.
+3. Implement partial-corruption persistence recovery (Case 39).
+4. Build opt-in telemetry trace capture and deterministic replay.
+5. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
+6. Reconcile all documentation and finish the corresponding manual checks.
+7. Return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
