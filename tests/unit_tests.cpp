@@ -5939,7 +5939,7 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     CHECK(contents.find("\"build_id\":\"build-\\\"trace\"") != std::string::npos);
     CHECK(contents.find("\"frame\":7") != std::string::npos);
     CHECK(contents.find("\"status\":\"active\\nframe\"") != std::string::npos);
-    CHECK(contents.find("\"truck_id\":\"truck-\\\"id\"") != std::string::npos);
+    CHECK(contents.find("\"id\":\"truck-\\\"id\"") != std::string::npos);
     CHECK(contents.find("\"name\":\"FH \\\\ Euro 6\"") != std::string::npos);
     CHECK(contents.find("\"required_ready\":true") != std::string::npos);
     CHECK(contents.find("\"cruise\":true") != std::string::npos);
