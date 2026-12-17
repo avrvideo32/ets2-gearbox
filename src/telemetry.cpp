@@ -1728,6 +1728,13 @@ void Telemetry::on_frame_end()
         ? longitudinal_acceleration_.load(std::memory_order_relaxed)
         : 0.0f;
 
+    const float raw_delta = speed_abs - previous_speed_;
+    speed_delta_ = elapsed_updates > 0.001f
+        ? std::clamp(raw_delta / elapsed_updates,
+                     -MAX_SPEED_DELTA_PER_FRAME, MAX_SPEED_DELTA_PER_FRAME)
+        : 0.0f;
+    previous_speed_ = speed_abs;
+
     // Apply learned guidance only for a warmed-up exact truck card and fresh,
     // steady, powered telemetry. Cargo and grade are matched to the same bands
     // used by observation collection; missing context simply falls back.
@@ -1768,13 +1775,6 @@ void Telemetry::on_frame_end()
         context.learned_downshift_samples =
             static_cast<std::uint64_t>(learned.downshift_samples);
     }
-
-    const float raw_delta = speed_abs - previous_speed_;
-    speed_delta_ = elapsed_updates > 0.001f
-        ? std::clamp(raw_delta / elapsed_updates,
-                     -MAX_SPEED_DELTA_PER_FRAME, MAX_SPEED_DELTA_PER_FRAME)
-        : 0.0f;
-    previous_speed_ = speed_abs;
 
     const bool engine_was_running = engine_running_;
     engine_running_ = rpm >= ENGINE_RUNNING_RPM_THRESHOLD;
@@ -2022,7 +2022,8 @@ void Telemetry::on_frame_end()
     // alter shift decisions.
     const bool valid_gear_observation =
         active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
-        acceleration_fresh && current_gear > 0 && gear_stable_for_learning &&
+        grade_fresh && acceleration_fresh &&
+        current_gear > 0 && gear_stable_for_learning &&
         speed_abs >= 5.0f && sim_throttle >= 0.10f &&
         clutch <= 0.05f && brake <= 0.02f &&
         !context.motor_brake_active && context.retarder_level == 0 &&
