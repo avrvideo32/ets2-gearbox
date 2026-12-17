@@ -72,6 +72,7 @@ public:
     }
 
     bool is_cruise_sailing() const { return cruise_sailing_active_; }
+    bool is_cruise_sailing_pending() const { return cruise_sailing_pending_; }
     bool cruise_was_active_during_sailing() const { return cruise_active_seen_during_sailing_; }
     bool should_start_cruise_sailing(
         bool shift_in_progress, float drive_grace_updates, bool brake_active,
