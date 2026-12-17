@@ -273,6 +273,10 @@ void Telemetry::reset_runtime_state()
 
     last_rpm_update_ns_.store(0, std::memory_order_relaxed);
     last_speed_update_ns_.store(0, std::memory_order_relaxed);
+    last_cruise_update_ns_.store(0, std::memory_order_relaxed);
+    last_speed_limit_update_ns_.store(0, std::memory_order_relaxed);
+    last_retarder_update_ns_.store(0, std::memory_order_relaxed);
+    last_motor_brake_update_ns_.store(0, std::memory_order_relaxed);
     last_throttle_update_ns_.store(0, std::memory_order_relaxed);
     last_input_throttle_update_ns_.store(0, std::memory_order_relaxed);
     last_brake_update_ns_.store(0, std::memory_order_relaxed);
@@ -581,7 +585,10 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
     {
         const float sample = value->value_float.value;
         if (std::isfinite(sample) && sample >= 0.0f && sample <= 100.0f)
+        {
             cruise_control_.store(sample, std::memory_order_relaxed);
+            last_cruise_update_ns_.store(stamp, std::memory_order_relaxed);
+        }
     }
     else if (std::strcmp(name, CHANNEL_FUEL) == 0 && value->type == SCS_VALUE_TYPE_float)
     {
@@ -632,12 +639,14 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         powertrain_context_.motor_brake_active = value->value_bool.value != 0;
+        last_motor_brake_update_ns_.store(stamp, std::memory_order_relaxed);
     }
     else if (std::strcmp(name, CHANNEL_RETARDER_LEVEL) == 0 && value->type == SCS_VALUE_TYPE_s32)
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         powertrain_context_.retarder_level =
             std::clamp(value->value_s32.value, 0, 20);
+        last_retarder_update_ns_.store(stamp, std::memory_order_relaxed);
     }
     else if (std::strcmp(name, CHANNEL_SPEED_LIMIT) == 0 && value->type == SCS_VALUE_TYPE_float)
     {
@@ -646,6 +655,7 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             powertrain_context_.speed_limit_mps = sample;
+            last_speed_limit_update_ns_.store(stamp, std::memory_order_relaxed);
         }
     }
 }
@@ -1330,6 +1340,18 @@ void Telemetry::record_trace_frame(
         acceleration_channel_available_.load(std::memory_order_acquire);
     const bool acceleration_fresh =
         acceleration_available && fresh(last_acceleration_update_ns_);
+    const bool cruise_fresh =
+        cruise_channel_available_.load(std::memory_order_acquire) &&
+        fresh(last_cruise_update_ns_);
+    const bool speed_limit_fresh =
+        speed_limit_channel_available_.load(std::memory_order_acquire) &&
+        fresh(last_speed_limit_update_ns_);
+    const bool retarder_fresh =
+        retarder_channel_available_.load(std::memory_order_acquire) &&
+        fresh(last_retarder_update_ns_);
+    const bool motor_brake_fresh =
+        motor_brake_channel_available_.load(std::memory_order_acquire) &&
+        fresh(last_motor_brake_update_ns_);
     const bool required_ready =
         rpm_fresh && speed_fresh && effective_throttle_fresh &&
         brake_fresh && gear_fresh && effective_clutch_fresh;
@@ -1408,12 +1430,16 @@ void Telemetry::record_trace_frame(
     frame.acceleration_fresh = acceleration_fresh;
     frame.cruise_available =
         cruise_channel_available_.load(std::memory_order_acquire);
+    frame.cruise_fresh = cruise_fresh;
     frame.speed_limit_available =
         speed_limit_channel_available_.load(std::memory_order_acquire);
+    frame.speed_limit_fresh = speed_limit_fresh;
     frame.retarder_available =
         retarder_channel_available_.load(std::memory_order_acquire);
+    frame.retarder_fresh = retarder_fresh;
     frame.motor_brake_available =
         motor_brake_channel_available_.load(std::memory_order_acquire);
+    frame.motor_brake_fresh = motor_brake_fresh;
     frame.required_telemetry_ready = required_ready;
     frame.truck_configuration_complete =
         !truck_configuration_incomplete_.load(std::memory_order_acquire);
