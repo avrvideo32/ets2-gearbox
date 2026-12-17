@@ -971,11 +971,17 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
 
     if (coasting_.is_in_gear_coasting() &&
         (driver_throttle > THROTTLE_RELEASE_THRESHOLD ||
-         sim_throttle > THROTTLE_RELEASE_THRESHOLD ||
          cruise_active() ||
          shifter_.is_brake_active()))
     {
         coasting_.stop_gear_coasting();
+        if (shift_prog && purpose == ShiftPurpose::coast_downshift)
+        {
+            // An already delivered keypress will still be released normally;
+            // cancel any remaining step after driver/brake/cruise intervention.
+            input_device_.cancel_gear_command();
+            shifter_.set_multi_shift_active(false, 0);
+        }
     }
 
     if (driver_throttle_available &&
@@ -1007,6 +1013,7 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
 
     if (coasting_.is_in_gear_coasting())
     {
+        const bool coast_shift_was_active = shift_prog;
         coasting_.update_gear_coasting(
             input_device_,
             current_gear,
@@ -1023,6 +1030,21 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             wait_updates,
             context,
             elapsed_updates);
+        if (!coast_shift_was_active && shift_prog &&
+            purpose == ShiftPurpose::coast_downshift)
+        {
+            const bool multi_step = req_gear < current_gear - 1;
+            shifter_.set_multi_shift_active(multi_step, current_gear);
+            if (multi_step && config_.shift_logging)
+            {
+                char message[200];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: COAST multi-step downshift %d -> %d armed; each next pulse waits for gear telemetry.",
+                    current_gear, req_gear);
+                logger(message);
+            }
+        }
         shifter_.set_shift_in_progress(shift_prog);
         shifter_.set_requested_gear(req_gear);
         shifter_.set_shift_purpose(purpose);
@@ -1042,8 +1064,6 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
                 shifter_.is_brake_active() ||
                 context.motor_brake_active ||
                 context.retarder_level > 0;
-            const bool cruise_demand_exit =
-                cruise_active() && sim_throttle > 0.05f;
             const bool cruise_cancel_exit =
                 coasting_.cruise_was_active_during_sailing() && !cruise_active();
 
@@ -1058,26 +1078,20 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
                     context))
             {
                 const bool resume_cruise =
-                    !driver_exit && !brake_exit && !cruise_cancel_exit &&
-                    (overspeed_exit ||
-                     speed_abs <= cruise_target + CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS);
+                    overspeed_exit && !driver_exit && !brake_exit &&
+                    !cruise_cancel_exit;
                 const bool force_restore =
-                    driver_exit || brake_exit || cruise_demand_exit ||
-                    cruise_cancel_exit || overspeed_exit;
+                    driver_exit || brake_exit || cruise_cancel_exit || overspeed_exit;
 
                 const char* restore_reason = nullptr;
                 if (driver_exit)
                     restore_reason = "driver pedal request";
                 else if (brake_exit)
                     restore_reason = "brake/retarder safety exit";
-                else if (cruise_demand_exit)
-                    restore_reason = "cruise-control torque demand";
                 else if (cruise_cancel_exit)
                     restore_reason = "cruise control cancelled";
                 else if (overspeed_exit)
                     restore_reason = "cruise overspeed safety threshold";
-                else if (speed_abs <= cruise_target + CoastingController::CRUISE_SAILING_RESTORE_MARGIN_MPS)
-                    restore_reason = "saved cruise-speed recovery threshold";
                 else
                     restore_reason = "low-speed safety threshold";
 
