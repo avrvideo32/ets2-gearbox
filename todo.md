@@ -220,11 +220,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 
 
 
-- [ ] **P2 — Validate early acceleration multi-upshifts through approximately gear 7.** The latest historical log contains zero `MULTI UPSHIFT` events. Source review showed the previous 75% throttle gate did not match the roughly 50% throttle seen during acceleration, and the generated default config still capped the destination at gear 5.
-  - **Implemented on this PR:** lower the multi-upshift throttle gate to 45% and raise the default destination ceiling to gear 7 (including the generated `ecodrive.cfg`). New/updated tests prove a ratio-safe 4 -> 7 target at 50% throttle, a one-step fallback below 45%, and the existing missing-ratio fallback.
-  - Keep the existing acknowledgement-paced one-button-at-a-time sequence; skipping gears must not mean sending several unacknowledged inputs at once. Respect cargo, speed trend, gearbox mode and RPM ceiling.
-  - **Automated proof:** cover 1 -> 3, 2 -> 4/5 and 4 -> 6/7 cases; incomplete ratio patterns must fall back to one step; over-RPM landing targets must be rejected; manual intervention cancels the sequence.
-  - **In-game proof:** compare loaded and unloaded launches on the New Actros and confirm acceleration feels smoother/faster without lugging or overspeed.
+- **Deferred by user — multi-upshifts are currently a no-go.** Do not spend implementation or in-game validation effort on multi-upshift behavior. Keep the existing code isolated from the new learned single-step shifting work; revisit only when explicitly requested.
 
 ## Priority 2 — telemetry availability, state clarity, and diagnostics
 
@@ -258,13 +254,13 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 ## Priority 3 — manual validation and release confidence
 
 - [ ] **P3 — Re-run the relevant manual-drive scenarios after the P0/P1 fixes.** Update `docs/MANUAL_VALIDATION.md` with actual outcomes; do not mark these complete from CI alone:
-  - M1/M2/M3: early multi-upshift behavior, loaded takeoff gear, and heavy-cargo cruise on a sustained 6–7% climb.
+  - M2/M3: loaded takeoff and heavy-cargo cruise on a sustained 6–7% climb.
   - M5: automatic, sequential, and manual transmission behavior; verify that unexpected gear readbacks are not mistaken for safe manual takeover.
-  - M11/M12: rolling neutral recovery and standstill takeoff; check clutch confirmation, first-step acknowledgement, manual gear-2 takeover safety, RPM, and cancellation.
-  - M13/M17: cruise sailing, saved-target monitoring after the game clears live cruise telemetry in neutral, autonomous recovery when road speed falls to the saved target, safe gear re-engagement, cruise resume at the saved target, and explicit cruise cancellation behavior.
   - M7/M8: retarder and service-brake downshifts.
   - M14/M15: pause/menu/input-device transitions and representative behavior at 30/60+ FPS.
-- [ ] **P3 — Keep grade estimation disabled until G1–G6 are completed.** The current default `grade_detection_enabled=false` is correct. Do not enable it as a fix for the load/cruise behavior; first validate flat, uphill, downhill, crest, and different-truck cases independently.
+  - New learned-shift checks: compare empty/light/heavy cargo, level/uphill/downhill conditions, and verify that the learned threshold bias appears only when the exact truck/load/grade/RPM context has adequate confidence.
+  - Neutral sailing is considered working by the user; do not reopen it as an active development task unless a later log demonstrates a regression.
+- [ ] **P3 — Validate grade estimation across flat, uphill, downhill, crest and different-truck cases.** Grade-aware shifting is enabled in the current PR branch; confirm the estimate is stable enough to support the new context-specific learning.
 - [ ] **P3 — Record a reproducible test manifest for each submitted log.** Include game/version, DLL commit or release, truck/transmission, cargo, relevant config values, and whether the physical-pedal and retarder channels registered. This makes future log comparisons meaningful.
 
 ## Findings that are not automatically defects
@@ -414,10 +410,13 @@ This section is a design record only. Runtime implementation, unit/integration t
 - [x] Register optional SCS `truck.local.acceleration.linear` telemetry. SCS local coordinates define Z as backwards, so EcoDrive records `-Z` as forward acceleration. Missing/stale acceleration disables only this learning path; it does not pause shifting.
 - [x] Record actual observed gear changes with from/to gear, RPM, speed, acceleration availability/value, effective throttle, cargo, grade, and the SCS ratio pair. These records are diagnostic and do not alter control decisions.
 - [x] Sample steady powered driving at approximately 1 Hz and persist per-gear averages for acceleration, RPM, speed, throttle, and grade. Keep cargo bands and downhill/level/uphill bands separate.
-- [x] Upgrade the truck-knowledge catalogue to schema v2 while retaining schema v1 migration. Warm-up now requires five minutes of valid in-gear driving and at least 30 steady-gear samples.
-- [ ] Validate acceleration sign/range and the resulting per-gear profile in ETS2 with a real truck. Confirm samples remain sensible across flat road, hills, cargo loads, and shifts. Do not use these learned values to change shift decisions until this validation is complete.
-- [x] CI Debug/Release builds and CTest pass (workflow run #579).
-- [ ] In-game test and review the first five-minute profile/log across flat roads, hills, cargo loads, and real gear changes.
+- [x] Upgrade the truck-knowledge catalogue to schema v3, retaining schema v1 and v2 migration. New cards still require five minutes of valid in-gear driving and at least 30 steady-gear samples.
+- [x] Add per-gear acceleration variance, fresh quality-sample counts, outlier rejection and conservative confidence gates. Legacy v1/v2 averages remain readable but cannot influence shifting until enough fresh quality samples are collected.
+- [x] Add context-specific adjacent-gear comparisons using exact truck identity/gearbox card, cargo band, grade band, throttle similarity, current RPM and predicted landing RPM.
+- [x] Feed bounded learned biases into ordinary one-step upshift and sustained-load downshift thresholds. Learning cannot issue a shift directly or bypass RPM/ratio/clutch/anti-hunting safeguards. Missing or low-confidence data falls back to existing rules.
+- [ ] Validate acceleration sign/range and the resulting per-gear profile in ETS2 with a real truck. Confirm samples remain sensible across flat road, hills, cargo loads, and shifts.
+- [x] Windows Debug/Release CI and CTest are covered by the current learning PR; check its workflow result before merge.
+- [ ] In-game test and review the first five-minute profile/log across flat roads, hills, cargo loads, and real gear changes. Confirm learned biases become active only after each adjacent gear has sufficient fresh quality samples.
 
 
 
@@ -477,15 +476,11 @@ This section supersedes the older suggested work order above. It was initially b
   - **Automated coverage:** direct Shifter tests verify a captured third-gear launch from first, no forced change without a captured selection, clutch and recovery interlocks, and a telemetry integration test simulates third selected with the engine off followed by first gear after engine start.
 - [ ] **In-game validation required.** Select third gear in ETS2 while the engine is off, start the engine, and verify EcoDrive preserves/reaches third without skipping a gear. Also test a different selected gear and the fallback case where no engine-off gear sample is available. Test level-road economy shifts, stable loaded uphill gear hold, sustained uphill speed loss and the downhill acceleration case.
 
-### P2 — Investigate map-assisted preview of road grade
+### Scope decisions — 2026-12-17
 
-- [ ] **Prototype reading upcoming road elevation from installed game map data.** The current SCS telemetry API provides the truck's current world position/orientation and navigation distance/time/speed limit, but does not publish the planned route polyline or elevation/grade samples ahead. Community map exporters can extract road segments, nodes, prefab connections and AI navigation curves from .base / .ppd map data into a spatial database.
-  - Start with a read-only offline map index; do not make a map parser a runtime dependency of the gearbox controller until feasibility is proven.
-  - Match current world position and heading to nearby road geometry; sample elevation along candidate road paths 50–500 m ahead.
-  - At junctions, route choice is unknown from the current SDK. Infer the likely route from connected road geometry, navigation destination/context where possible, and heading continuity; expose confidence and suppress predictions when branches are ambiguous.
-  - Validate map coordinates/elevation against live truck.world.placement pitch samples on ordinary roads and hills, including bridges, ramps, tunnels, map mods and DLC boundaries.
-  - Only after reliable route confidence is demonstrated, use upcoming grade as an anticipatory hint to prepare a lower gear. Keep live throttle, speed trend, current grade and landing-RPM safety as the final shift authority.
-  - Research references: SCS telemetry channel list (world placement and current navigation metrics), https://github.com/LXMedia1/MapExporter, https://forum.scssoft.com/viewtopic.php?t=269308, https://github.com/vojtamolda/autodrome/wiki/Maps-and-Editor.
+- Multi-upshifts are deferred and are not part of the current roadmap.
+- Neutral sailing is working in the user's current testing; preserve its controller and do not reopen it without regression evidence.
+- Map extraction and predictive shifting are rejected. Do not add a map database, map parser, route prediction or setup burden for modded profiles.
 
 ### Remaining manual validation
 
@@ -521,15 +516,13 @@ The following useful features are already tracked in **Future improvements — s
   - The separate late-log braking sequence (`8 -> 5` request followed by a Neutral readback and protected restore) is not changed by this PR and remains a separate investigation.
 
 ### Current execution order
-1. Merge PR for grade-aware shifting, 1,200-RPM economy upshifts, and preservation of the game-selected pre-engine launch gear after the latest Debug/Release CI and CTest checks pass.
-2. In-game validate a third-gear preselection before engine start, the no-prestart-sample fallback, flat-road RPM, stable loaded uphill gear hold, and early downshift during sustained uphill speed loss.
-3. Retest downhill strong-acceleration cruise shifts; verify normal upshift RPM stays within the 1,350 RPM ceiling and the next-gear landing remains safe.
-4. Retest loaded uphill cruise-sailing recovery; verify protective downshifts remain available before engine speed collapses.
-5. Prototype map-assisted road-ahead grade estimation only after documenting the current SDK route-data limitation and validating map-matching confidence.
-6. Complete the deterministic trace reader/replay driver on top of the merged trace recorder and injectable clock.
-7. Preserve and compare requested command intents, actually emitted input edges, and telemetry gear acknowledgements as separate replay outputs.
-8. Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity.
-9. Perform the outstanding M14/M22–M26 in-game validation, improve per-gear observation quality/outlier handling, and reconcile documentation before returning to the already-tracked learning and fuel-comparison features.1. Review and merge the RPM / post-neutral load-downshift regression PR after Windows Debug/Release CI and CTest pass.
+1. Merge PR #49 for grade-aware shifting and the game-selected launch gear after its CI checks pass.
+2. Merge the condition-aware gear-learning PR after its Debug/Release builds and CTest pass.
+3. Validate learned single-step shifting with light and heavy cargo on level, uphill and downhill roads. Confirm exact truck-profile isolation and confidence-gated fallback.
+4. Review the first five-minute learning profile and check that acceleration, RPM, cargo and grade samples are plausible.
+5. Complete deterministic trace replay so future shift regressions can be reproduced without SCS runtime APIs.
+6. Improve per-gear quality/outlier handling further only if in-game evidence calls for it; reconcile README, architecture, configuration and manual-validation documentation.
+7. Keep neutral sailing unchanged and multi-upshifts/predictive map shifting deferred.1. Review and merge the RPM / post-neutral load-downshift regression PR after Windows Debug/Release CI and CTest pass.
 2. Retest a loaded uphill cruise-sailing recovery; verify a protective downshift occurs before engine speed collapses and that the recovery gate still blocks unsafe upshifts.
 3. Retest downhill strong-acceleration cruise shifts; verify the effective upshift threshold stays at or below 1,550 RPM and landing RPM remains at least 75 RPM above the adaptive floor.
 4. Complete the deterministic trace reader/replay driver on top of the merged trace recorder and injectable clock.
