@@ -7314,7 +7314,7 @@ TEST_CASE(shifter_allows_safe_cruise_acceleration_upshift_before_reaching_target
     constexpr float throttle = 0.80f;
     const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
     const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
-    CHECK(speed < cruise_target - CRUISE_ECONOMY_TARGET_TOLERANCE_MPS);
+    CHECK(speed < cruise_target - 0.5f);
     CHECK(current_gear_rpm >= config.upshift_rpm + 400.0f);
     CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 150.0f);
 
