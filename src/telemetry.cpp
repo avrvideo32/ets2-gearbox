@@ -1815,7 +1815,7 @@ void Telemetry::on_frame_end()
         active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
         truck_knowledge_catalog_.training_complete(active_truck_card_index_) &&
         grade_fresh && acceleration_fresh &&
-        gear_stable_for_learning && current_gear > 1 &&
+        gear_stable_for_learning && current_gear >= 1 &&
         current_gear <= effective_max_gear() &&
         speed_abs >= 5.0f && sim_throttle >= 0.10f &&
         clutch <= 0.05f && brake <= 0.02f &&
