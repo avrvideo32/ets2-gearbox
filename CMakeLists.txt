@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(ECODRIVE_BUILD_ID "unknown" CACHE STRING "Build identifier embedded in trace captures")
-add_compile_definitions("ECODRIVE_BUILD_ID=\"\${ECODRIVE_BUILD_ID}\"")
+add_compile_definitions(ECODRIVE_BUILD_ID=\"${ECODRIVE_BUILD_ID}\")
 
 add_library(ecodrive SHARED
     src/plugin.cpp
