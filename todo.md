@@ -1,8 +1,8 @@
 # EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-17  
-Current source reviewed: `main` at `8ca641e9c39cf8eb374f990ab2abba27cb9e013a` (PRs #42–#47 merged).  
-Latest log reviewed: `ecodrive10.log` (3,858 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
+Current source reviewed: `main` at `e105743013f2114a276c7e59afe3b8eeeb7f8620` (current main at the time of the ecodrive12 review).  
+Latest log reviewed: `ecodrive12.log` (19,827 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
 PR #45 trace capture and PR #46 injectable clocks are merged; their Debug/Release CI checks passed. The JSONL replay reader/driver remains open. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
@@ -18,6 +18,15 @@ Older log reviews and implementation history below are retained as historical ev
 - **In-game validation still required:** repeat a loaded uphill cruise-sailing/recovery run and a downhill acceleration run. Check that the climb downshifts before RPM collapses and that early upshifts occur without lugging or gear hunting.
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
+
+## Latest log follow-up: `ecodrive12.log` — cruise economy floor
+
+- The repeated manual upshifts are concentrated around 11th→12th at roughly 73–80 km/h. On near-level road the truck commonly moves from approximately 1,350–1,470 RPM in 11th to 1,070–1,180 RPM in 12th and continues holding speed. This supports a lower cruise landing floor, but does not justify removing uphill/load protections.
+- The configured cruise-economy baseline is now 1,000 RPM; the adaptive learner retains its 950 RPM minimum and 1,200 RPM maximum.
+- The learner now raises the floor after repeated poor shift outcomes and lowers it only after at least five sufficiently confident observations with at least 80% success and average speed loss no greater than 0.10 m/s. The learning adjustment remains scoped to the existing adjacent-gear/throttle/speed-trend bucket.
+- **Automated coverage:** default and generated config value, upward adjustment after repeated failures, downward adjustment after repeated successes, the five-observation minimum, and bucket isolation.
+- **In-game validation remains open:** confirm that stable 11th→12th cruise shifts are now attempted earlier and remain stable with the 20,991 kg load; separately confirm loaded uphill downshifts and no 12→11→12 hunting.
+
 
 ## Architecture simplification
 

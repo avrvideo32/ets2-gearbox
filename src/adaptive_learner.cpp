@@ -23,6 +23,8 @@ constexpr std::uint64_t ADAPTIVE_CONFIDENCE_HALF_LIFE_SECONDS =
 constexpr float ADAPTIVE_OBSERVATION_UPDATES = 120.0f;
 constexpr float ADAPTIVE_ACCEPTABLE_SPEED_LOSS = 0.15f;
 constexpr float ADAPTIVE_SPEED_LOSS_MARGIN = 0.05f;
+constexpr float ADAPTIVE_SUCCESS_RATE_FOR_LOWER_FLOOR = 0.80f;
+constexpr float ADAPTIVE_MAX_SPEED_LOSS_FOR_LOWER_FLOOR = 0.10f;
 constexpr float ADAPTIVE_RPM_STEP = 100.0f;
 constexpr float ECONOMY_FLOOR_MIN_RPM = 950.0f;
 constexpr float ECONOMY_FLOOR_MAX_RPM = 1200.0f;
@@ -446,10 +448,27 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
                 ADAPTIVE_MIN_CONFIDENCE)
         {
             const float success_rate = static_cast<float>(learning.successful) / static_cast<float>(learning.attempts);
-            if (success_rate < 0.34f || learning.average_speed_loss > ADAPTIVE_ACCEPTABLE_SPEED_LOSS + ADAPTIVE_SPEED_LOSS_MARGIN)
+            const bool repeated_failures =
+                success_rate < 0.34f ||
+                learning.average_speed_loss >
+                    ADAPTIVE_ACCEPTABLE_SPEED_LOSS + ADAPTIVE_SPEED_LOSS_MARGIN;
+            const bool repeated_successes =
+                success_rate >= ADAPTIVE_SUCCESS_RATE_FOR_LOWER_FLOOR &&
+                learning.average_speed_loss <=
+                    ADAPTIVE_MAX_SPEED_LOSS_FOR_LOWER_FLOOR;
+
+            if (repeated_failures)
+            {
+                floor = std::min(
+                    ECONOMY_FLOOR_MAX_RPM, floor + ADAPTIVE_RPM_STEP);
+            }
+            else if (repeated_successes)
+            {
+                // A consistently successful higher gear is evidence that the
+                // economy floor can safely move down for this shift bucket.
                 floor = std::max(
-                    floor,
-                    std::min(ECONOMY_FLOOR_MAX_RPM, floor + ADAPTIVE_RPM_STEP));
+                    ECONOMY_FLOOR_MIN_RPM, floor - ADAPTIVE_RPM_STEP);
+            }
         }
     }
 
