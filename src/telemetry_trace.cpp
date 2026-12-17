@@ -481,9 +481,9 @@ void TelemetryTraceRecorder::writer_loop()
     if (output_.is_open() && !failed_.load(std::memory_order_acquire))
     {
         std::ostringstream header;
-        header << "{\\"type\\":\\"session\\",\\"schema\\":1,\\"build_id\\":";
+        header << "{\"type\":\"session\",\"schema\":1,\"build_id\":";
         write_json_string(header, build_id_);
-        header << ",\\"format\\":\\"jsonl\\",\\"max_bytes\\":"
+        header << ",\"format\":\"jsonl\",\"max_bytes\":";
             << maximum_bytes_.load(std::memory_order_acquire) << '}';
         if (!write_line(header.str()))
         {
@@ -499,6 +499,17 @@ void TelemetryTraceRecorder::writer_loop()
                 set_error("failed to flush trace session header");
             }
         }
+    }
+
+    // If opening the file or writing its header failed, wake and terminate the
+    // worker rather than waiting forever for frames that can never be saved.
+    if (!output_.is_open() ||
+        failed_.load(std::memory_order_acquire) ||
+        size_limit_reached_.load(std::memory_order_acquire))
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        pending_frames_.clear();
+        stop_requested_ = true;
     }
 
     unsigned frames_since_flush = 0;
