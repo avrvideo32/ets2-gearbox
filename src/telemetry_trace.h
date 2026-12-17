@@ -1,0 +1,150 @@
+#pragma once
+
+#include "config.h"
+#include "input_device.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <string>
+
+namespace ecodrive
+{
+
+struct TelemetryTraceFrame
+{
+    std::uint64_t frame_index = 0;
+    float elapsed_updates = 0.0f;
+    std::string status;
+
+    std::string truck_id;
+    std::string truck_brand;
+    std::string truck_name;
+    int forward_gears = 0;
+    std::array<float, 32> forward_ratios{};
+    std::size_t forward_ratio_count = 0;
+    float differential_ratio = 0.0f;
+    float rpm_limit = 0.0f;
+    float wheel_radius = 0.0f;
+    bool wheel_radius_calibrated = false;
+    float grade_percent = 0.0f;
+    float cargo_mass_kg = 0.0f;
+    bool has_job = false;
+    bool motor_brake_active = false;
+    int retarder_level = 0;
+    float speed_limit_mps = 0.0f;
+
+    float rpm = 0.0f;
+    float speed_mps = 0.0f;
+    float speed_delta_mps = 0.0f;
+    float effective_throttle = 0.0f;
+    float driver_throttle = 0.0f;
+    float brake = 0.0f;
+    float effective_clutch = 0.0f;
+    float driver_clutch = -1.0f;
+    float cruise_target_mps = 0.0f;
+    float fuel_litres = 0.0f;
+    float longitudinal_acceleration_mps2 = 0.0f;
+    int gear = 0;
+    int previous_gear = 0;
+    int minimum_gear = 1;
+    int maximum_gear = 1;
+    float throttle_active_updates = 0.0f;
+    float throttle_inactive_updates = 0.0f;
+    std::uint64_t clutch_sample_sequence = 0;
+
+    bool rpm_fresh = false;
+    bool speed_fresh = false;
+    bool effective_throttle_fresh = false;
+    bool driver_throttle_available = false;
+    bool driver_throttle_fresh = false;
+    bool brake_fresh = false;
+    bool driver_clutch_available = false;
+    bool driver_clutch_fresh = false;
+    bool effective_clutch_fresh = false;
+    bool gear_fresh = false;
+    bool fuel_available = false;
+    bool fuel_fresh = false;
+    bool acceleration_available = false;
+    bool acceleration_fresh = false;
+    bool cruise_available = false;
+    bool retarder_available = false;
+    bool motor_brake_available = false;
+    bool required_telemetry_ready = false;
+    bool truck_configuration_complete = false;
+    bool input_device_active = false;
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    int shift_purpose = 0;
+    float shift_wait_updates = 0.0f;
+    float post_shift_drive_grace_updates = 0.0f;
+    bool brake_active = false;
+    bool multi_shift_active = false;
+    int multi_shift_start_gear = 0;
+
+    bool in_gear_coasting = false;
+    int coast_target_gear = 0;
+    bool cruise_sailing = false;
+    bool restore_in_progress = false;
+    bool automatic_gearbox_handoff = false;
+    bool post_neutral_recovery = false;
+    int remembered_gear = 0;
+    float remembered_cruise_speed_mps = 0.0f;
+    int restore_target_gear = 0;
+
+    int pending_command = 0;
+    int priority_gear_command = 0;
+    bool gearbox_mode_toggle_pending = false;
+    bool gear_drive_pending = false;
+    bool clutch_hold_requested = false;
+    std::uint64_t inactivity_generation = 0;
+
+    Config config;
+    std::array<InputEventRecord, 64> input_events{};
+    std::size_t input_event_count = 0;
+    std::uint64_t dropped_input_events = 0;
+};
+
+class TelemetryTraceRecorder
+{
+public:
+    TelemetryTraceRecorder() = default;
+    TelemetryTraceRecorder(const TelemetryTraceRecorder&) = delete;
+    TelemetryTraceRecorder& operator=(const TelemetryTraceRecorder&) = delete;
+    ~TelemetryTraceRecorder();
+
+    bool start(
+        const std::string& path,
+        const std::string& build_id,
+        std::uint64_t maximum_bytes,
+        unsigned flush_interval_frames = 60);
+
+    // Returns false after the size cap or an I/O failure. The recorder closes
+    // itself in either case and does not silently start a replacement file.
+    bool write_frame(const TelemetryTraceFrame& frame);
+
+    void stop();
+    bool is_open() const { return output_.is_open(); }
+    bool size_limit_reached() const { return size_limit_reached_; }
+    bool failed() const { return failed_; }
+    std::uint64_t frames_written() const { return frames_written_; }
+    std::uint64_t bytes_written() const { return bytes_written_; }
+    const std::string& last_error() const { return last_error_; }
+
+private:
+    bool write_line(const std::string& line, bool allow_over_limit = false);
+    std::ofstream output_;
+    std::string path_;
+    std::string last_error_;
+    std::uint64_t maximum_bytes_ = 0;
+    std::uint64_t bytes_written_ = 0;
+    std::uint64_t frames_written_ = 0;
+    unsigned flush_interval_frames_ = 60;
+    unsigned frames_since_flush_ = 0;
+    bool size_limit_reached_ = false;
+    bool failed_ = false;
+};
+
+} // namespace ecodrive
