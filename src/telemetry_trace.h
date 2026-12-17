@@ -166,6 +166,7 @@ private:
 
     std::ofstream output_;
     std::string path_;
+    std::string build_id_;
     std::string last_error_;
     mutable std::mutex queue_mutex_;
     std::condition_variable queue_condition_;
