@@ -2,6 +2,7 @@
 #include "input_device.h"
 #include "common/scssdk_telemetry_common_configs.h"
 #include "learning_storage.h"
+#include "telemetry_trace.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,10 @@
 #include <vector>
 #include <utility>
 #include <windows.h>
+
+#ifndef ECODRIVE_BUILD_ID
+#define ECODRIVE_BUILD_ID "unknown"
+#endif
 
 namespace ecodrive
 {
@@ -215,6 +220,12 @@ void Telemetry::on_input_device_shutdown()
 
 void Telemetry::reset_runtime_state()
 {
+    trace_recorder_.stop();
+    trace_frame_index_ = 0;
+    trace_suppressed_until_disabled_ = false;
+    trace_start_warning_logged_ = false;
+    trace_stop_warning_logged_ = false;
+
     // A telemetry reinitialization with a live input device may preserve an
     // in-flight handoff. If the device is already inactive, abandon it just
     // like any other input interruption.
@@ -238,7 +249,9 @@ void Telemetry::reset_runtime_state()
     cruise_channel_available_.store(false, std::memory_order_release);
     motor_brake_channel_available_.store(false, std::memory_order_release);
     fuel_channel_available_.store(false, std::memory_order_release);
+    input_throttle_channel_available_.store(false, std::memory_order_release);
     input_clutch_channel_available_.store(false, std::memory_order_release);
+    speed_limit_channel_available_.store(false, std::memory_order_release);
     active_job_cargo_mass_kg_ = 0.0f;
     active_job_valid_ = false;
     truck_brand_.clear();
@@ -379,8 +392,10 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     const bool cruise_registered = channel_registered(CHANNEL_CRUISE);
     const bool motor_brake_registered = channel_registered(CHANNEL_MOTOR_BRAKE);
     const bool fuel_registered = channel_registered(CHANNEL_FUEL);
+    const bool speed_limit_registered = channel_registered(CHANNEL_SPEED_LIMIT);
     const bool acceleration_registered = channel_registered(CHANNEL_LOCAL_ACCELERATION);
     acceleration_channel_available_.store(acceleration_registered, std::memory_order_release);
+    const bool input_throttle_registered = channel_registered(CHANNEL_INPUT_THROTTLE);
     const bool input_clutch_registered = channel_registered(CHANNEL_INPUT_CLUTCH);
     retarder_channel_available_.store(
         retarder_registered, std::memory_order_release);
@@ -390,8 +405,12 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         motor_brake_registered, std::memory_order_release);
     fuel_channel_available_.store(
         fuel_registered, std::memory_order_release);
+    input_throttle_channel_available_.store(
+        input_throttle_registered, std::memory_order_release);
     input_clutch_channel_available_.store(
         input_clutch_registered, std::memory_order_release);
+    speed_limit_channel_available_.store(
+        speed_limit_registered, std::memory_order_release);
     if (!input_clutch_registered)
         log("EcoDrive: player clutch-input telemetry unavailable; neutral recovery diagnostics cannot compare commanded input with effective clutch.");
     if (!retarder_registered)
@@ -414,11 +433,13 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 void Telemetry::shutdown()
 {
     if (!initialized_.load(std::memory_order_acquire) &&
-        registration_state_.empty() && !file_log_.is_open())
+        registration_state_.empty() && !file_log_.is_open() &&
+        !trace_recorder_.is_open())
         return;
 
     // Make any late SDK callback a no-op before unregistering subscriptions.
     initialized_.store(false, std::memory_order_release);
+    stop_trace_recording();
     registration_state_.unregister_all(
         unregister_from_channel_,
         unregister_from_event_,
@@ -1201,6 +1222,10 @@ void Telemetry::on_frame_end()
             open_file_log();
     }
 
+    if (!config_.telemetry_trace_enabled &&
+        (trace_recorder_.is_open() || trace_suppressed_until_disabled_))
+        stop_trace_recording();
+
     // The callback generation catches a brief deactivate/reactivate cycle
     // even when telemetry never receives a frame while the device is inactive.
     const auto clear_new_input_inactivity = [this]()
@@ -1224,6 +1249,7 @@ void Telemetry::on_frame_end()
             log("EcoDrive: semantic input device inactive; automatic control paused.");
             input_inactive_warning_active_ = true;
         }
+        record_trace_frame("input_inactive", elapsed_updates);
         return;
     }
 
@@ -1271,6 +1297,7 @@ void Telemetry::on_frame_end()
         throttle_active_ = false;
         throttle_active_updates_ = 0.0f;
         throttle_inactive_updates_ = 0.0f;
+        record_trace_frame("required_telemetry_stale", elapsed_updates);
         return;
     }
     if (telemetry_stale_warning_active_)
@@ -1297,6 +1324,7 @@ void Telemetry::on_frame_end()
         throttle_inactive_updates_ = 0.0f;
         engine_running_ =
             rpm_.load(std::memory_order_relaxed) >= ENGINE_RUNNING_RPM_THRESHOLD;
+        record_trace_frame("truck_configuration_incomplete", elapsed_updates);
         return;
     }
 
@@ -1386,6 +1414,7 @@ void Telemetry::on_frame_end()
         previous_cruise_ = cruise;
         previous_speed_ = speed_abs;
         speed_delta_ = 0.0f;
+        record_trace_frame("engine_stopped", elapsed_updates);
         return;
     }
 
@@ -1726,6 +1755,8 @@ void Telemetry::on_frame_end()
             context.speed_limit_mps * 3.6f);
         log(b);
     }
+
+    record_trace_frame("active", elapsed_updates);
 }
 
 bool Telemetry::cruise_active() const
