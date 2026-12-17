@@ -445,9 +445,11 @@ This section supersedes the older suggested work order above. It was initially b
 
 ### P1 follow-on — deterministic replay engine remains open
 
-- [ ] Extract the stateful frame-sampling and decision/acknowledgement pipeline from `Telemetry::on_frame_end()` behind a reusable frame-processing interface.
-- [ ] Add a trace reader that validates schema/build metadata and feeds recorded telemetry/configuration frames through that exact runtime decision code.
-- [ ] Use a fake input sink to compare emitted command intents and actual input-event/gear-ack sequences. Never assign a requested gear as if it were a game acknowledgement.
+- [x] Extract the stateful shift/coasting arbitration into `ShiftControlProcessor`. Live telemetry calls this exact processor; `from_trace_frame` reconstructs the same decision-frame inputs from the JSONL capture, including throttle debounce state and minimum-gear lock.
+- [x] Keep the processor independent of SCS registration: it uses the ordinary `InputDevice` command queue, so replay/tests can poll generated semantic input events without calling the SCS API.
+- [ ] Extract the upstream sampling, `Shifter` RPM/brake/speed/gear acknowledgement updates, coasting observations, and learning lifecycle from `Telemetry::on_frame_end()` so recorded frames reproduce the complete state entering `ShiftControlProcessor`.
+- [ ] Add a schema/build-validating JSONL reader and reject unsupported schemas, truncated records, non-finite decision values, and non-active/incomplete frames.
+- [ ] Feed replay frames through the live `ShiftControlProcessor` and compare emitted command edges and game-reported gear acknowledgements with the recorded events/readbacks. Never assign a requested gear as if it were a game acknowledgement.
 - [ ] Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity. Replays must be deterministic and must not invoke SCS APIs.
 
 ### Remaining manual validation
