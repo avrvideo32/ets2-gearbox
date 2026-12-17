@@ -19,6 +19,15 @@ Older log reviews and implementation history below are retained as historical ev
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
 
+## Latest log follow-up: `ecodrive12.log` — cruise economy floor
+
+- The repeated manual upshifts are concentrated around 11th→12th at roughly 73–80 km/h. On near-level road the truck commonly moves from approximately 1,350–1,470 RPM in 11th to 1,070–1,180 RPM in 12th and continues holding speed. This supports a lower cruise landing floor, but does not justify removing uphill/load protections.
+- The configured cruise-economy baseline is now 1,000 RPM; the adaptive learner retains its 950 RPM minimum and 1,200 RPM maximum.
+- The learner now raises the floor after repeated poor shift outcomes and lowers it only after at least five sufficiently confident observations with at least 80% success and average speed loss no greater than 0.10 m/s. The learning adjustment remains scoped to the existing adjacent-gear/throttle/speed-trend bucket.
+- **Automated coverage:** default and generated config value, upward adjustment after repeated failures, downward adjustment after repeated successes, the five-observation minimum, and bucket isolation.
+- **In-game validation remains open:** confirm that stable 11th→12th cruise shifts are now attempted earlier and remain stable with the 20,991 kg load; separately confirm loaded uphill downshifts and no 12→11→12 hunting.
+
+
 ## Architecture simplification
 
 - [x] **P2 — Give per-frame shift arbitration one explicit owner.** Extracted the mode-priority and dispatch section from `Telemetry::on_frame_end()` into `Telemetry::update_shift_control(const ShiftFrame&)`. The telemetry loop now validates/samples state and passes one snapshot to the arbitration boundary. Coasting, neutral recovery, cruise sailing and ordinary shifting retain their existing priority and specialist implementations; input acknowledgement and Automatic-mode handoff are unchanged. This is intentionally a small separation, not a new controller framework.
