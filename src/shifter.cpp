@@ -763,10 +763,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         t >= effective_hillclimb_throttle;
     const bool uphill_speed_stable =
         speed_delta >= -CRUISE_SPEED_TOLERANCE;
-    const bool uphill_hold_upshift =
+    // Never upshift while high-demand uphill speed is actually falling. If
+    // speed is stable, allow the engine to work up to the power-shift ceiling.
+    const bool uphill_upshift_block =
         uphill_power_demand &&
-        uphill_speed_stable &&
-        r < UPHILL_HOLD_UPSHIFT_MAX_RPM;
+        (!uphill_speed_stable || r < UPHILL_HOLD_UPSHIFT_MAX_RPM);
     const float early_load_response_rpm =
         std::max(effective_hillclimb_rpm, UPHILL_EARLY_DOWNSHIFT_MIN_RPM);
     const bool early_load_response =
@@ -1088,7 +1089,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool normal_upshift_allowed =
         (!cruise || !config.cruise_economy_enabled) &&
         !is_coasting &&
-        !uphill_hold_upshift &&
+        !uphill_upshift_block &&
         uphill_bad_upshift_cooldown_updates_ <= 0.0f;
     if (normal_upshift_allowed &&
         g < effective_max_gear &&
@@ -1162,7 +1163,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool cruise_acceleration_upshift =
         cruise &&
         !is_coasting &&
-        !uphill_hold_upshift &&
+        !uphill_upshift_block &&
         t >= MULTI_UPSHIFT_STRONG_THROTTLE &&
         speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN &&
         r >= normal_upshift_rpm &&
@@ -1183,7 +1184,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !engine_brake_active &&
         !speed_limit_hold &&
         !cruise_speed_loss_hold_ &&
-        !uphill_hold_upshift &&
+        !uphill_upshift_block &&
         uphill_bad_upshift_cooldown_updates_ <= 0.0f &&
         speed_delta > -CRUISE_ECONOMY_SPEED_LOSS_DELTA &&
         load_downshift_upshift_block_updates_ == 0 &&
