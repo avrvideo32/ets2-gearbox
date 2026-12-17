@@ -273,7 +273,9 @@ void CoastingController::update_gear_coasting(
         return;
 
     shift_in_progress = true;
-    requested_gear = next_gear;
+    // Keep the final RPM-safe destination. The initial command remains one
+    // adjacent gear-down pulse; Shifter advances after each gear acknowledgement.
+    requested_gear = coast_target_gear_;
     shift_purpose = ShiftPurpose::coast_downshift;
     shift_wait_updates = 0.0f;
     coast_wait_updates_ = 0.0f;
@@ -283,8 +285,8 @@ void CoastingController::update_gear_coasting(
         char message[180];
         std::snprintf(
             message, sizeof(message),
-            "EcoDrive: COAST downshift request %d -> %d (one acknowledged step)",
-            current_gear, next_gear);
+            "EcoDrive: COAST downshift sequence request %d -> %d (first step %d)",
+            current_gear, coast_target_gear_, next_gear);
         logger(message);
     }
 }
@@ -404,8 +406,10 @@ bool CoastingController::should_start_cruise_sailing(
         sim_throttle > THROTTLE_RELEASE_THRESHOLD)
         return false;
 
-    return effective_throttle_zero_updates_ >=
-        static_cast<float>(config.coast_zero_throttle_delay_updates);
+    // Both physical and effective throttle are freshly observed as released.
+    // Cruise sailing begins on this eligible frame; the configured delay
+    // remains reserved for ordinary in-gear coasting.
+    return true;
 }
 
 bool CoastingController::start_cruise_sailing(

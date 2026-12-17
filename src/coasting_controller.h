@@ -90,11 +90,9 @@ public:
     void on_neutralize_failed(InputDevice& input);
     static constexpr float CRUISE_SAILING_RESTORE_MARGIN_MPS = 1.0f;
     static constexpr float CRUISE_SAILING_MAX_OVERSPEED_MPS = 2.5f;
-    static constexpr float CRUISE_SAILING_ENTRY_HYSTERESIS_MPS = 0.5f;
-    static constexpr float CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS =
-        CRUISE_SAILING_RESTORE_MARGIN_MPS + CRUISE_SAILING_ENTRY_HYSTERESIS_MPS;
-    static constexpr float CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS =
-        CRUISE_SAILING_MAX_OVERSPEED_MPS - CRUISE_SAILING_ENTRY_HYSTERESIS_MPS;
+    // Start near the cruise set speed while filtering only small telemetry noise.
+    static constexpr float CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS = 0.25f;
+    static constexpr float CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS = 2.0f;
 
     // FIX: added optional force_restore for safety restoration from neutral.
     bool should_restore_from_neutral(
