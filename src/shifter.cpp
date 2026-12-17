@@ -607,7 +607,7 @@ void Shifter::on_cruise_changed(
     }
 }
 
-void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates, float driver_clutch_input)
+void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates, float driver_clutch_input, int selected_start_gear)
 {
     if (coasting.is_automatic_gearbox_handoff())
     {
@@ -666,8 +666,14 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (at_standstill)
     {
         const int safe_maximum_gear = std::max(1, effective_max_gear);
+        // The driver chooses the launch gear in-game before starting the
+        // engine. Use that captured selection; if none was observed, leave
+        // the game's current gear untouched instead of forcing first gear.
         const int takeoff_gear =
-            std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
+            selected_start_gear >= 1 &&
+                    selected_start_gear <= safe_maximum_gear
+                ? selected_start_gear
+                : g;
         // Effective clutch can be released automatically by the game at a
         // stop. Use the physical player-pedal channel for this one interlock;
         // if it is unavailable/stale, fall back conservatively to effective clutch.
@@ -699,7 +705,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 char message[208];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: STANDSTILL TAKEOFF gear correction %d -> %d | configured gear %d | stable stop %.0f updates",
+                    "EcoDrive: STANDSTILL TAKEOFF gear correction %d -> %d | startup-selected gear %d | stable stop %.0f updates",
                     g, requested_gear_, takeoff_gear, standstill_stable_updates_);
                 logger(message);
             }
