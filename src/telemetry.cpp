@@ -1200,13 +1200,16 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
 void Telemetry::stop_trace_recording()
 {
     const bool was_open = trace_recorder_.is_open();
-    trace_recorder_.stop();
+    // Do not join the writer from the SCS frame-end callback. It drains its
+    // bounded queue and closes the file in the background; lifecycle reset
+    // and shutdown perform the final join.
+    trace_recorder_.request_stop();
     trace_frame_index_ = 0;
     trace_suppressed_until_disabled_ = false;
     trace_start_warning_logged_ = false;
     if (was_open && !trace_stop_warning_logged_)
     {
-        log("EcoDrive: telemetry trace closed.");
+        log("EcoDrive: telemetry trace stopped; the background writer is flushing buffered frames.");
         trace_stop_warning_logged_ = true;
     }
 }
@@ -1217,6 +1220,37 @@ void Telemetry::record_trace_frame(
 {
     if (!config_.telemetry_trace_enabled || trace_suppressed_until_disabled_)
         return;
+
+    // The writer can detect a file-size or I/O failure asynchronously. Do
+    // not rotate the partial capture and silently restart on the next frame;
+    // require the user to cycle the config switch before another attempt.
+    if (!trace_recorder_.is_open() &&
+        (trace_recorder_.size_limit_reached() || trace_recorder_.failed()))
+    {
+        trace_suppressed_until_disabled_ = true;
+        if (!trace_stop_warning_logged_)
+        {
+            char message[320];
+            if (trace_recorder_.size_limit_reached())
+            {
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: telemetry trace reached its %u MB size cap after %llu frames; capture stopped safely. Disable then re-enable telemetry_trace_enabled to start a new capture.",
+                    config_.telemetry_trace_max_file_mb,
+                    static_cast<unsigned long long>(trace_recorder_.frames_written()));
+            }
+            else
+            {
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: telemetry trace stopped (%s); disable then re-enable telemetry_trace_enabled to retry.",
+                    trace_recorder_.last_error().c_str());
+            }
+            log(message);
+            trace_stop_warning_logged_ = true;
+        }
+        return;
+    }
 
     if (!trace_recorder_.is_open())
     {
@@ -1447,7 +1481,7 @@ void Telemetry::record_trace_frame(
     {
         std::snprintf(
             message, sizeof(message),
-            "EcoDrive: telemetry trace stopped after an I/O error (%s); disable then re-enable telemetry_trace_enabled to retry.",
+            "EcoDrive: telemetry trace stopped (%s); disable then re-enable telemetry_trace_enabled to retry.",
             trace_recorder_.last_error().c_str());
     }
     log(message);
