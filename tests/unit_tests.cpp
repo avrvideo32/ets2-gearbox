@@ -2521,6 +2521,7 @@ TEST_CASE(adaptive_learner_recovers_valid_buckets_around_corrupt_and_duplicate_r
     AdaptiveLearner learner;
     std::istringstream input(
         "ECODRIVE_LEARNING 1\n"
+        "broken-first-row\n"
         "0 5 4 0.1 1300\n"
         "not-a-record\n"
         "1 4 3 -0.1 1250\n"
@@ -2532,9 +2533,9 @@ TEST_CASE(adaptive_learner_recovers_valid_buckets_around_corrupt_and_duplicate_r
     CHECK(learner.has_data());
     CHECK_EQ(learner.total_observations(), 8u);
     CHECK(learner.last_load_report().header_valid);
-    CHECK_EQ(learner.last_load_report().rows_seen, 6u);
+    CHECK_EQ(learner.last_load_report().rows_seen, 7u);
     CHECK_EQ(learner.last_load_report().retained_records, 2u);
-    CHECK_EQ(learner.last_load_report().rejected_records, 4u);
+    CHECK_EQ(learner.last_load_report().rejected_records, 5u);
     CHECK(learner.last_load_report().needs_sanitization());
 
     std::stringstream sanitized;
@@ -2562,6 +2563,11 @@ TEST_CASE(adaptive_learner_all_invalid_rows_preserve_existing_profile)
     const float expected_floor =
         learner.calculate_cruise_rpm_floor(5, -0.02f, 0.8f, 1050.0f);
     const std::uint64_t expected_observations = learner.total_observations();
+
+    std::istringstream invalid_header("ECODRIVE_LEARNING 99\n");
+    CHECK(!learner.load_from_stream(invalid_header));
+    CHECK(!learner.last_load_report().header_valid);
+    CHECK_EQ(learner.total_observations(), expected_observations);
 
     std::istringstream all_invalid(
         "ECODRIVE_LEARNING 3\n"
@@ -9007,18 +9013,23 @@ TEST_CASE(truck_knowledge_recovers_valid_cards_and_skips_orphaned_dependent_rows
 {
     std::istringstream input(
         "ECODRIVE_TRUCK_KNOWLEDGE 2\n"
+        "CARD \"broken-first\" \"\" \"\" 0 3.0 2300 0 0 0 0 0 0 0\n"
         "CARD \"first\" \"Volvo\" \"FH\" 2 3.0 2300 0 0 300 10 0 1700000000 2 3.0 1.0\n"
-        "JOB 0 1 3 2 0.12\n"
-        "GEAR 0 2 1 2 4 0.5 1200 20 0.6 3.0\n"
-        "CARD \"broken\" \"\" \"\" 2 3.0 2300 0 0 0 0 0 0 2 3.0\n"
-        "JOB 1 2 1 1 0.2\n"
-        "GEAR 1 1 2 0 5 0.5 1200 20 0.5 2.0\n"
+        "JOB 1 1 3 2 0.12\n"
+        "GEAR 1 2 1 2 4 0.5 1200 20 0.6 3.0\n"
+        "CARD \"broken-middle\" \"\" \"\" 2 3.0 2300 0 0 0 0 0 0 2 3.0\n"
+        "JOB 2 2 1 1 0.2\n"
+        "GEAR 2 1 2 0 5 0.5 1200 20 0.5 2.0\n"
         "CARD \"second\" \"Scania\" \"R\" 2 3.2 2400 0 0 120 4 1 1700000100 2 3.2 1.1\n"
-        "JOB 2 5 1 0 0\n"
-        "GEAR 2 1 0 1 10 -0.2 1100 15 0.3 -2.0\n"
-        "JOB 0 1 4 2 0.15\n"
+        "JOB 3 5 1 0 0\n"
+        "GEAR 3 1 0 1 10 -0.2 1100 15 0.3 -2.0\n"
+        "CARD \"first\" \"Volvo\" \"FH\" 2 3.0 2300 0 0 300 10 0 1700000000 2 3.0 1.0\n"
+        "JOB 4 1 1 1 0.15\n"
+        "GEAR 4 1 1 0 1 0.5 1200 20 0.5 2.0\n"
+        "JOB 99 0 1 1 0.1\n"
+        "JOB 1 1 4 2 0.15\n"
         "FUTURE 1 2 3\n"
-        "GEAR 2 2\n");
+        "GEAR 3 2\n");
 
     TruckKnowledgeCatalog catalog;
     CHECK(catalog.load_from_stream(input));
@@ -9036,10 +9047,10 @@ TEST_CASE(truck_knowledge_recovers_valid_cards_and_skips_orphaned_dependent_rows
 
     const auto& report = catalog.last_load_report();
     CHECK(report.header_valid);
-    CHECK_EQ(report.rows_seen, 12u);
+    CHECK_EQ(report.rows_seen, 17u);
     CHECK_EQ(report.retained_records, 6u);
-    CHECK_EQ(report.rejected_records, 6u);
-    CHECK_EQ(report.skipped_dependent_records, 2u);
+    CHECK_EQ(report.rejected_records, 11u);
+    CHECK_EQ(report.skipped_dependent_records, 5u);
     CHECK(report.needs_sanitization());
 
     // Saving a recovered catalogue compacts the surviving cards and rewrites
@@ -9066,6 +9077,12 @@ TEST_CASE(truck_knowledge_all_invalid_rows_preserve_existing_catalogue)
     descriptor.differential_ratio = 3.0f;
     descriptor.forward_ratios = {3.0f};
     CHECK(catalog.upsert(descriptor) != TruckKnowledgeCatalog::invalid_index());
+
+    std::istringstream invalid_header(
+        "ECODRIVE_TRUCK_KNOWLEDGE 99\n");
+    CHECK(!catalog.load_from_stream(invalid_header));
+    CHECK(!catalog.last_load_report().header_valid);
+    CHECK_EQ(catalog.cards().size(), 1u);
 
     std::istringstream all_invalid(
         "ECODRIVE_TRUCK_KNOWLEDGE 2\n"
