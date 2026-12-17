@@ -9,6 +9,7 @@
 #include "trip_tracker.h"
 #include "telemetry_registration.h"
 #include "telemetry.h"
+#include "telemetry_trace.h"
 #include "scssdk_input.h"
 #include "scssdk_telemetry.h"
 #include "common/scssdk_telemetry_common_configs.h"
@@ -5849,6 +5850,162 @@ TEST_CASE(coasting_multi_step_downshift_uses_telemetry_acknowledgements)
     CHECK(!coasting.is_in_gear_coasting());
     CHECK_EQ(coasting.coast_target_gear(), 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_previous_capture)
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecodrive_trace_recorder_test";
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path path = directory / "ecodrive-trace.jsonl";
+    const std::filesystem::path previous =
+        directory / "ecodrive-trace.jsonl.previous";
+    std::filesystem::remove(path);
+    std::filesystem::remove(previous);
+
+    {
+        std::ofstream old_capture(path, std::ios::binary);
+        old_capture << "old trace";
+    }
+    {
+        std::ofstream old_previous(previous, std::ios::binary);
+        old_previous << "obsolete previous trace";
+    }
+
+    TelemetryTraceRecorder recorder;
+    CHECK(recorder.start(path.string(), "build-\"trace", 16384, 1));
+    CHECK(recorder.is_open());
+    CHECK(std::filesystem::exists(previous));
+    {
+        std::ifstream rotated(previous, std::ios::binary);
+        const std::string contents(
+            (std::istreambuf_iterator<char>(rotated)),
+            std::istreambuf_iterator<char>());
+        CHECK(contents == "old trace");
+    }
+
+    TelemetryTraceFrame frame;
+    frame.frame_index = 7;
+    frame.elapsed_updates = 1.0f;
+    frame.status = "active\nframe";
+    frame.truck_id = "truck-\"id";
+    frame.truck_brand = "Volvo";
+    frame.truck_name = "FH \\ Euro 6";
+    frame.forward_gears = 2;
+    frame.forward_ratios[0] = 12.1f;
+    frame.forward_ratios[1] = 1.0f;
+    frame.forward_ratio_count = 2;
+    frame.differential_ratio = 2.85f;
+    frame.rpm_limit = 2300.0f;
+    frame.rpm = 1250.0f;
+    frame.speed_mps = 22.5f;
+    frame.gear = 12;
+    frame.previous_gear = 11;
+    frame.driver_throttle_available = true;
+    frame.driver_throttle_fresh = true;
+    frame.required_telemetry_ready = true;
+    frame.shift_in_progress = true;
+    frame.requested_gear = 12;
+    frame.shift_purpose = 5;
+    frame.config.telemetry_trace_enabled = true;
+    frame.config.telemetry_trace_max_file_mb = 16;
+    frame.input_event_count = 2;
+    frame.input_events[0] = {41, 5, true};
+    frame.input_events[1] = {42, 5, false};
+
+    CHECK(recorder.write_frame(frame));
+    CHECK_EQ(recorder.frames_written(), 1u);
+    CHECK(!recorder.failed());
+    recorder.stop();
+    CHECK(!recorder.is_open());
+
+    std::ifstream saved(path, std::ios::binary);
+    CHECK(saved.is_open());
+    const std::string contents(
+        (std::istreambuf_iterator<char>(saved)),
+        std::istreambuf_iterator<char>());
+    CHECK(contents.find("\"type\":\"session\"") != std::string::npos);
+    CHECK(contents.find("\"build_id\":\"build-\\\"trace\"") != std::string::npos);
+    CHECK(contents.find("\"frame\":7") != std::string::npos);
+    CHECK(contents.find("\"status\":\"active\\nframe\"") != std::string::npos);
+    CHECK(contents.find("\"truck_id\":\"truck-\\\"id\"") != std::string::npos);
+    CHECK(contents.find("\"name\":\"FH \\\\ Euro 6\"") != std::string::npos);
+    CHECK(contents.find("\"required_ready\":true") != std::string::npos);
+    CHECK(contents.find("\"shift_purpose\":5") != std::string::npos);
+    CHECK(contents.find("\"name\":\"transemi\"") != std::string::npos);
+    CHECK(contents.find("\"pressed\":false") != std::string::npos);
+    CHECK(contents.find("\"type\":\"end\",\"frames\":1") != std::string::npos);
+
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecodrive_trace_limit_test";
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path path = directory / "capture.jsonl";
+    std::filesystem::remove(path);
+    std::filesystem::remove(path.string() + ".previous");
+
+    TelemetryTraceRecorder recorder;
+    CHECK(recorder.start(path.string(), "test", 512, 1));
+    CHECK(recorder.bytes_written() <= 512u);
+
+    TelemetryTraceFrame frame;
+    frame.frame_index = 1;
+    frame.status = "active";
+    frame.truck_name.assign(4096, 'X');
+    CHECK(!recorder.write_frame(frame));
+    CHECK(recorder.size_limit_reached());
+    CHECK(!recorder.failed());
+    CHECK(!recorder.is_open());
+    CHECK_EQ(recorder.frames_written(), 0u);
+    recorder.stop();
+
+    CHECK(std::filesystem::file_size(path) <= 512u);
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE(input_device_trace_ring_records_emitted_presses_releases_and_overflow)
+{
+    InputDevice input;
+    scs_input_event_t event{};
+
+    for (unsigned pulse = 0; pulse < 40; ++pulse)
+    {
+        CHECK(input.request_command(InputDevice::Command::gear_up));
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 1);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 0);
+    }
+
+    InputEventRecord events[64]{};
+    std::uint64_t dropped = 0;
+    const std::size_t count =
+        input.drain_emitted_events(events, 64, dropped);
+    CHECK_EQ(count, 64u);
+    CHECK_EQ(dropped, 16u);
+    CHECK_EQ(events[0].sequence, 17u);
+    CHECK_EQ(events[63].sequence, 80u);
+    CHECK(events[0].pressed);
+    CHECK(!events[1].pressed);
+    CHECK(events[62].pressed);
+    CHECK(!events[63].pressed);
+    CHECK_EQ(events[0].input_index, 0u);
+    CHECK_EQ(events[63].input_index, 0u);
+
+    const std::size_t drained_again =
+        input.drain_emitted_events(events, 64, dropped);
+    CHECK_EQ(drained_again, 0u);
+    CHECK_EQ(dropped, 0u);
 }
 
 TEST_CASE(input_device_activation_preserves_a_command_queued_before_first_activation)
