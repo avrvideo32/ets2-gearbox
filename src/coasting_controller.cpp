@@ -617,6 +617,10 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
         automatic_gearbox_handoff_ = true;
         automatic_gearbox_wait_logged_ = false;
         automatic_gearbox_rejected_gear_ = 0;
+        automatic_gearbox_rejection_reason_ =
+            AutomaticGearRejectionReason::none;
+        automatic_gearbox_wait_updates_ = 0.0f;
+        automatic_gearbox_diagnostic_updates_ = 0.0f;
         automatic_gear_drive_requested_ = false;
         automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
         const bool queued =
@@ -984,6 +988,10 @@ void CoastingController::update_automatic_gearbox_mode(
         automatic_gearbox_return_pending_ = false;
         automatic_gearbox_wait_logged_ = false;
         automatic_gearbox_rejected_gear_ = 0;
+        automatic_gearbox_rejection_reason_ =
+            AutomaticGearRejectionReason::none;
+        automatic_gearbox_wait_updates_ = 0.0f;
+        automatic_gearbox_diagnostic_updates_ = 0.0f;
         automatic_gear_drive_requested_ = false;
         automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
 
@@ -1014,6 +1022,112 @@ void CoastingController::update_automatic_gearbox_mode(
     }
 }
 
+void CoastingController::update_automatic_handoff_diagnostics(
+    const InputDevice& input,
+    int current_gear,
+    float current_speed,
+    float elapsed_updates,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (!automatic_gearbox_handoff_ || automatic_gearbox_return_pending_)
+    {
+        automatic_gearbox_wait_updates_ = 0.0f;
+        automatic_gearbox_diagnostic_updates_ = 0.0f;
+        return;
+    }
+
+    const float elapsed = std::isfinite(elapsed_updates)
+        ? std::max(0.0f, elapsed_updates)
+        : 0.0f;
+    automatic_gearbox_wait_updates_ += elapsed;
+
+    if (!config.shift_logging || !logger)
+    {
+        automatic_gearbox_diagnostic_updates_ = 0.0f;
+        return;
+    }
+
+    // 300 60-Hz-equivalent updates is five seconds. The counter uses the
+    // same elapsed-time scaling as the rest of the controller.
+    constexpr float DIAGNOSTIC_INTERVAL_UPDATES = 300.0f;
+    automatic_gearbox_diagnostic_updates_ += elapsed;
+    if (automatic_gearbox_diagnostic_updates_ < DIAGNOSTIC_INTERVAL_UPDATES)
+        return;
+
+    automatic_gearbox_diagnostic_updates_ -= DIAGNOSTIC_INTERVAL_UPDATES;
+
+    const bool transemi_emitted =
+        input.gearbox_mode_toggle_press_count() >
+        automatic_gearbox_toggle_sequence_;
+    const bool geardrive_emitted =
+        input.gear_drive_press_count() >
+        automatic_gear_drive_press_sequence_;
+
+    const char* transemi_state = transemi_emitted
+        ? "emitted"
+        : (input.is_gearbox_mode_toggle_pending() ? "queued" : "not queued");
+
+    const char* geardrive_state = geardrive_emitted
+        ? "emitted"
+        : (input.is_gear_drive_pending()
+            ? "queued"
+            : (automatic_gear_drive_requested_
+                ? "requested but not pending"
+                : "not requested"));
+
+    const char* phase = !transemi_emitted
+        ? "waiting_transemi"
+        : (restore_in_progress_ && !geardrive_emitted
+            ? "waiting_geardrive"
+            : "waiting_safe_gear");
+
+    const char* rejection_reason = "none";
+    switch (automatic_gearbox_rejection_reason_)
+    {
+    case AutomaticGearRejectionReason::invalid_gear_or_ratio:
+        rejection_reason = "invalid gear or missing ratio";
+        break;
+    case AutomaticGearRejectionReason::below_rolling_floor:
+        rejection_reason = "below rolling floor";
+        break;
+    case AutomaticGearRejectionReason::below_configured_minimum:
+        rejection_reason = "below configured minimum";
+        break;
+    case AutomaticGearRejectionReason::predicted_rpm_out_of_range:
+        rejection_reason = "predicted RPM out of range";
+        break;
+    case AutomaticGearRejectionReason::none:
+    default:
+        break;
+    }
+
+    char rejected_gear[96];
+    if (automatic_gearbox_rejected_gear_ > 0)
+    {
+        std::snprintf(
+            rejected_gear, sizeof(rejected_gear),
+            "%d (%s)", automatic_gearbox_rejected_gear_, rejection_reason);
+    }
+    else
+    {
+        std::snprintf(rejected_gear, sizeof(rejected_gear), "none");
+    }
+
+    char message[480];
+    std::snprintf(
+        message, sizeof(message),
+        "EcoDrive: Automatic handoff still waiting | %.1f s | phase=%s | gear=%d speed=%.2f m/s | transemi=%s | geardrive=%s | last rejected=%s | SCS does not expose gearbox-mode readback; key emission is not mode confirmation.",
+        automatic_gearbox_wait_updates_ / 60.0f,
+        phase,
+        current_gear,
+        std::fabs(current_speed),
+        transemi_state,
+        geardrive_state,
+        rejected_gear);
+    logger(message);
+}
+
 bool CoastingController::accept_automatic_gear_selection(
     InputDevice& input,
     int confirmed_gear,
@@ -1038,7 +1152,10 @@ bool CoastingController::accept_automatic_gear_selection(
         !std::isfinite(current_speed) ||
         !context.has_ratio_for_gear(confirmed_gear))
     {
-        if (confirmed_gear != automatic_gearbox_rejected_gear_ &&
+        const auto rejection_reason =
+            AutomaticGearRejectionReason::invalid_gear_or_ratio;
+        if ((confirmed_gear != automatic_gearbox_rejected_gear_ ||
+             rejection_reason != automatic_gearbox_rejection_reason_) &&
             config.shift_logging && logger)
         {
             char message[200];
@@ -1049,6 +1166,7 @@ bool CoastingController::accept_automatic_gear_selection(
             logger(message);
         }
         automatic_gearbox_rejected_gear_ = confirmed_gear;
+        automatic_gearbox_rejection_reason_ = rejection_reason;
         return false;
     }
 
@@ -1089,7 +1207,12 @@ bool CoastingController::accept_automatic_gear_selection(
     if (confirmed_gear < required_minimum ||
         confirmed_gear > safe_maximum_gear)
     {
-        if (confirmed_gear != automatic_gearbox_rejected_gear_ &&
+        const auto rejection_reason =
+            confirmed_gear < rolling_minimum
+                ? AutomaticGearRejectionReason::below_rolling_floor
+                : AutomaticGearRejectionReason::below_configured_minimum;
+        if ((confirmed_gear != automatic_gearbox_rejected_gear_ ||
+             rejection_reason != automatic_gearbox_rejection_reason_) &&
             config.shift_logging && logger)
         {
             char message[240];
@@ -1100,6 +1223,7 @@ bool CoastingController::accept_automatic_gear_selection(
             logger(message);
         }
         automatic_gearbox_rejected_gear_ = confirmed_gear;
+        automatic_gearbox_rejection_reason_ = rejection_reason;
         return false;
     }
 
@@ -1121,7 +1245,10 @@ bool CoastingController::accept_automatic_gear_selection(
          landing_rpm <= safe_rpm_limit);
     if (!safe_landing)
     {
-        if (confirmed_gear != automatic_gearbox_rejected_gear_ &&
+        const auto rejection_reason =
+            AutomaticGearRejectionReason::predicted_rpm_out_of_range;
+        if ((confirmed_gear != automatic_gearbox_rejected_gear_ ||
+             rejection_reason != automatic_gearbox_rejection_reason_) &&
             config.shift_logging && logger)
         {
             char message[240];
@@ -1133,6 +1260,7 @@ bool CoastingController::accept_automatic_gear_selection(
             logger(message);
         }
         automatic_gearbox_rejected_gear_ = confirmed_gear;
+        automatic_gearbox_rejection_reason_ = rejection_reason;
         return false;
     }
 
@@ -1171,6 +1299,8 @@ bool CoastingController::accept_automatic_gear_selection(
     neutral_entry_rpm_ = 0.0f;
     automatic_gearbox_wait_logged_ = false;
     automatic_gearbox_rejected_gear_ = 0;
+    automatic_gearbox_rejection_reason_ =
+        AutomaticGearRejectionReason::none;
     automatic_gear_drive_requested_ = false;
     automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
     automatic_gearbox_return_pending_ = true;
@@ -1283,6 +1413,10 @@ void CoastingController::on_shift_confirmed(
                 automatic_gearbox_return_pending_ = false;
                 automatic_gearbox_wait_logged_ = false;
                 automatic_gearbox_rejected_gear_ = 0;
+                automatic_gearbox_rejection_reason_ =
+                    AutomaticGearRejectionReason::none;
+                automatic_gearbox_wait_updates_ = 0.0f;
+                automatic_gearbox_diagnostic_updates_ = 0.0f;
                 automatic_gear_drive_requested_ = false;
                 automatic_gear_drive_press_sequence_ =
                     input.gear_drive_press_count();
@@ -1468,6 +1602,13 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         automatic_gearbox_toggle_sequence_;
     const std::uint64_t saved_return_toggle_sequence =
         automatic_gearbox_return_toggle_sequence_;
+    const float saved_handoff_wait_updates =
+        automatic_gearbox_wait_updates_;
+    const float saved_handoff_diagnostic_updates =
+        automatic_gearbox_diagnostic_updates_;
+    const int saved_rejected_gear = automatic_gearbox_rejected_gear_;
+    const AutomaticGearRejectionReason saved_rejection_reason =
+        automatic_gearbox_rejection_reason_;
 
     remembered_gear_ = 0;
     remembered_cruise_speed_ = 0.0f;
@@ -1499,7 +1640,16 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     // the mode flag, so the first selected gear can still complete it.
     automatic_gearbox_handoff_ = preserve_handoff;
     automatic_gearbox_wait_logged_ = false;
-    automatic_gearbox_rejected_gear_ = 0;
+    automatic_gearbox_rejected_gear_ =
+        preserve_handoff ? saved_rejected_gear : 0;
+    automatic_gearbox_rejection_reason_ =
+        preserve_handoff
+            ? saved_rejection_reason
+            : AutomaticGearRejectionReason::none;
+    automatic_gearbox_wait_updates_ =
+        preserve_handoff ? saved_handoff_wait_updates : 0.0f;
+    automatic_gearbox_diagnostic_updates_ =
+        preserve_handoff ? saved_handoff_diagnostic_updates : 0.0f;
     automatic_gearbox_toggle_sequence_ = preserve_handoff
         ? saved_toggle_sequence
         : 0;
