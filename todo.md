@@ -418,34 +418,39 @@ This section supersedes the older suggested work order above. It is based on the
 
 ### P1 — Finish current control work before adding new shift strategies
 
-- [ ] **P1 — Review and complete PR #41 before treating its behavior as part of main.** The open PR proposes earlier cruise-sailing entry (first eligible frame at least 0.25 m/s above set speed), acknowledged multi-step in-gear coasting toward its calculated safe target, and two cruise-economy upshift guards (predicted next-gear landing RPM and waiting until speed is close to the cruise target). Review its diff and tests, require passing Debug/Release CI, then validate in game. Do not mark the PR's changes as implemented on `main` until it is merged.
-  - **In-game proof:** use M1 for acceleration/multi-upshift behavior, M13 for cruise sailing and recovery, and a dedicated non-cruise coast run for the two-step downshift sequence. Check that each adjacent gear is acknowledged before the next pulse, current-speed landing RPM is rechecked, and driver/brake/cruise intervention cancels the remaining sequence.
+- [x] **P1 — Review and merge PR #41.** PR #41 is already merged into `main` as `f3b3f38`; its Debug/Release CI workflow #50017038121 passed. Its earlier cruise-sailing entry, acknowledged multi-step in-gear coasting and cruise-economy RPM/near-target guards are part of `main`.
+  - **In-game proof remains open:** use M1 for acceleration/multi-upshift behavior, M13 for cruise sailing and recovery, and a dedicated non-cruise coast run for the two-step downshift sequence. Check acknowledgement between adjacent gear pulses, live landing-RPM rechecks, and cancellation on driver/brake/cruise intervention.
   - **Log baseline:** `ecodrive7.log` has 46 in-gear coast-downshift requests but no `MULTI UPSHIFT` diagnostic. It contains two successful-looking Automatic handoff cycles, but predates PR #41.
 
-- [ ] **P1 — Make Case 40 the actual inactivity/input-loss behavior.** The current implementation contradicts the approved requirement: `InputDevice::on_active(false)` calls `cancel_pending_commands()` with defaults that preserve pending `transemi` and `geardrive`, and the ordinary coasting reset preserves an in-flight Automatic handoff. The current unit test `input_device_temporary_cancel_preserves_but_lifecycle_cancel_drops_mode_and_drive_inputs` also asserts preservation, which is the opposite of Case 40.
-  - On temporary inactivity, discard all not-yet-emitted commands (including mode toggle, Drive, gear and cruise-resume), clear transient shift/coast/recovery/mode-handoff state, and keep persistent learning/catalogue data intact. Do not send an inverse toggle to compensate for an unknown mode.
-  - If SCS has already received a button press, preserve only the pending release needed to release that exact input on the next valid poll. Never preserve or replay a subsequent unsent command.
-  - On reactivation, do not resume an old handoff. Re-enable mode-dependent control only from the documented startup assumption and current fresh telemetry.
-  - **Automated proof:** replace the preservation-oriented inactivity test; cover inactivity before an input is emitted, after a press but before release, between `transemi` and `geardrive`, with a gear step queued, and repeated inactive/active cycles. Assert no stale toggle/Drive/gear/clutch command is replayed and any already-emitted press is released.
-  - **In-game proof:** M14/M24, including pause/menu, semantic input deactivation, and Input API shutdown/re-registration during an active handoff.
+- [x] **P1 — Implement Case 40 inactivity/input-loss cancellation (open PR #42).** SCS input-device inactivity now discards every command that has not yet been emitted, including mode-toggle, Drive, gear-step, cruise-resume and pending clutch requests. The matching release for a button already emitted to SCS is preserved; no later unsent command survives. An inactivity generation catches a brief deactivate/reactivate cycle between telemetry frames and clears transient shifter, coasting, recovery and handoff state. Persistent learning/catalogue data is untouched. Telemetry-only stale-data pauses remain distinct and may preserve a handoff while the input device stays active.
+  - **Automated proof:** regression coverage includes queued commands, priority gear steps, an emitted press interrupted before release, an unsent Drive follow-up, pending/applied clutch states, repeated inactivity cycles and a transition between telemetry frames. Debug/Release build and CTest passed in workflow #50039539630 (head `7aed556f`).
+  - **In-game proof remains open:** M14/M24, including pause/menu, semantic input deactivation, and Input API shutdown/re-registration during an active handoff.
 
-- [ ] **P1 — Make the Automatic handoff's mode assumption and stuck state observable.** The SDK has no reliable active-mode readback. Keep the existing safety rule of not returning to Sequential while the game may still be in Neutral, but distinguish clearly between a queued toggle, a toggle actually emitted, and a mode merely assumed by EcoDrive.
-  - Add rate-limited diagnostics while waiting for Automatic to select a safe forward gear: elapsed wait, current gear/speed, whether `transemi` and `geardrive` were emitted, last rejected gear and its rejection reason (missing ratio, rolling floor or predicted RPM). Do not produce a message only once and then leave a long wait unexplained.
-  - Provide a documented, deliberate manual recovery/abort procedure that does not issue a speculative inverse toggle or an unsafe Sequential gear pulse. A timeout may change diagnostics/status, but must not automatically change modes or release a safety hold.
-  - Test mode-toggle queue failure, input inactivity during the handoff, pre-Drive gear readback, an unsafe game-selected gear, a safe gear after speed changes, and manual intervention. M22–M26 remain in-game validation.
+- [x] **P1 — Make the Automatic handoff's mode assumption and stuck state observable (open PR #43).** The SDK has no reliable active-mode readback, so the no-timeout safety rule remains intact. PR #43 adds five-second elapsed-time diagnostics for handoff phase, elapsed wait, current gear/speed, queued-versus-emitted `transemi` and `geardrive` state, and the last rejected gear/reason (invalid/missing ratio, rolling/configured minimum, or predicted RPM). The message explicitly says a key emission is not game-mode confirmation. Diagnostics do not change modes, issue Sequential gear pulses, or release a safety hold based on time.
+  - **Automated proof:** tests cover the reporting cadence, queued/emitted distinction, the Drive stage, blocked mode-toggle retry after input reactivation, predicted-RPM rejection and rolling-floor rejection. Debug/Release build and CTest passed in workflow #50039169307 (head `7be91db0`).
+  - **In-game proof remains open:** M23, including extended Automatic waits, both original gearbox-mode assumptions and the documented stopped-vehicle manual recovery procedure. M22–M26 remain in-game validation.
+
+- [x] **P1 — Recover valid persistence records when one record is corrupt (Case 39; implementation on this branch, PR #44 to follow).** Both loaders now parse into temporary state and recover complete valid records after a supported schema header:
+  - Adaptive profiles skip malformed, truncated, out-of-range and duplicate bucket rows. The first occurrence owns a bucket index. A file with rows but no valid bucket is rejected without changing the existing learner.
+  - Truck catalogues retain valid CARD rows and remap their original file ordinals to compact in-memory indexes. Malformed/duplicate cards are skipped, and JOB/GEAR rows whose parent card was rejected or missing are discarded rather than attached to the wrong truck. Duplicate JOB/GEAR slots and unknown row types are skipped and counted.
+  - Invalid headers, stream I/O errors, and all-invalid non-empty files fail closed. Header-only files remain valid empty snapshots. No empty replacement is written after a parse error.
+  - Load reports expose seen, retained and rejected rows; the catalogue also reports skipped dependent rows. Partial recovery is logged and rewritten through the existing atomic writer. If that write fails, the sanitized snapshot is held for retry; invalid deferred snapshots are discarded before falling back to disk.
+  - **Automated proof added:** valid rows around corrupt first/middle/last rows, duplicate bucket/card IDs, orphan/dependent rows, unknown record types, truncated records, invalid headers, all-invalid files, sanitized round-trip and preservation of existing in-memory state. Existing schema v1/v2 catalogue and v1/v2/v3 adaptive migrations remain supported.
+  - **Still to verify in CI:** Debug/Release builds and CTest for PR #44. Atomic write failure/retry remains covered by the existing pending-save tests and must stay green.
 
 - [ ] **P1 — Add deterministic telemetry trace capture and replay.** Current component tests cover many isolated transitions, but the normal text log does not contain every control-frame input needed to reproduce a state-machine sequence exactly.
   - Add an opt-in, compact trace containing normalized control-frame telemetry, truck/transmission descriptor and ratios, configuration snapshot, freshness/availability flags, emitted semantic inputs, gear acknowledgements, shift purpose/state transitions, and source build/commit identifier.
   - Keep tracing disabled by default; use buffered writes, bounded file size/rotation, and no unbounded in-memory accumulation. Avoid adding synchronous heavy file I/O to the SCS callback path.
   - Build a replay runner that feeds captured frames through the same decision code used at runtime and records requested commands/state transitions. It must not simulate success by directly assigning a gear; acknowledgements must come from the trace.
-  - **Golden regressions:** capture representative traces for cruise 11→12→11 hunting, in-gear coasting, cruise-sailing Neutral/Automatic recovery, manual gear takeover, stale telemetry, and input-device inactivity. Verify that a fix changes only the intended decisions and that the trace is deterministic across repeated runs.
+  - **Golden regressions:** capture representative traces for cruise 11→12→11 hunting, in-gear coasting, cruise-sailing Neutral/Automatic recovery, manual gear takeover, stale telemetry and input-device inactivity. Verify deterministic replay and targeted behavioral changes.
 
-- [ ] **P1 — Recover valid persistence records when one record is corrupt (Case 39).** `TruckKnowledgeCatalog::load_from_stream()` currently rejects the entire catalogue on a malformed/duplicate `CARD`, `JOB` or `GEAR` row; `AdaptiveLearner::load_from_stream()` similarly rejects a profile if any bucket row is invalid. One damaged row can therefore make otherwise valid records unavailable.
-  - Keep fail-closed behavior for an invalid schema/header or an untrustworthy file structure. Where record boundaries are independent, validate each complete record in temporary storage, retain valid records, skip malformed/duplicate/out-of-range records, and skip dependent JOB/GEAR records whose CARD was rejected.
-  - Never partially mutate the live catalogue/profile while parsing. Report counts of retained, rejected and dependent records; write a sanitized snapshot atomically only after the recovered in-memory data passes full validation.
-  - Preserve valid unrelated truck cards, load history, gear observations and adaptive buckets. Keep backward-compatible schema migration and never overwrite a good existing file with an empty catalogue after a parse error.
-  - **Automated proof:** mixed valid/invalid files, corrupt first/middle/last rows, duplicate IDs, orphan JOB/GEAR rows, unknown record types, truncated final rows, invalid headers, all-invalid files, and atomic-write failure/retry.
+### PR application order
 
+1. **Apply PR #42** — input-inactivity safety.
+2. **Apply PR #43** — Automatic-handoff diagnostics.
+3. **Apply PR #44** — Case 39 persistence recovery (this branch's PR, after its CI is green).
+
+All three are separate from the current `main` until merged. Recheck mergeability after each merge before applying the next PR.
 ### P2 — Improve data quality and developer observability
 
 - [ ] **P2 — Add robust quality statistics and outlier handling to per-gear observations.** The current truck catalogue stores per-gear means for acceleration, RPM, speed, throttle and grade but does not store spread or sample-quality information for those observations. Add bounded variance/quality summaries and reject non-finite, stale, physically implausible or clearly isolated samples before they distort the profile.
@@ -471,12 +476,9 @@ The following useful features are already tracked in **Future improvements — s
 - Gradual, explainable learned adjustments with confidence gates and rollback.
 
 ### Current execution order
-
-1. Complete PR #41 review, CI and focused in-game tests.
-2. Resolve Case 40 so unsent commands and transient handoff state cannot survive inactivity; preserve only the release of a button already emitted.
-3. Improve Automatic-handoff diagnostics and document a safe manual recovery path without adding a timer-driven mode fallback.
-4. Implement partial-corruption persistence recovery (Case 39).
-5. Build opt-in telemetry trace capture and deterministic replay.
-6. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
-7. Reconcile documentation and finish the corresponding manual checks.
-8. Return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
+1. Apply PR #42, then #43, then #44 after each preceding merge passes the mergeability check.
+2. Perform the outstanding M14/M22–M26 in-game checks, especially input deactivation and extended Automatic-handoff recovery.
+3. Implement opt-in telemetry trace capture and deterministic replay.
+4. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
+5. Reconcile all documentation and finish the corresponding manual checks.
+6. Return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
