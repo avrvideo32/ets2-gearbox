@@ -127,6 +127,7 @@ private:
     void update_shift_control(const ShiftFrame& frame);
 
     void reset_runtime_state();
+    void reset_control_state_after_input_inactivity();
 
     bool cruise_active() const;
     bool driver_wants_drive() const;
@@ -232,6 +233,7 @@ private:
     bool telemetry_stale_warning_active_ = false;
     bool driver_throttle_warning_active_ = false;
     bool input_inactive_warning_active_ = false;
+    std::uint64_t handled_input_inactivity_generation_ = 0;
 
     std::atomic<int> minimum_gear_{0};
 
