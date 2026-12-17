@@ -7306,17 +7306,19 @@ TEST_CASE(shifter_allows_safe_cruise_acceleration_upshift_before_reaching_target
     const PowertrainContext context = standard_powertrain();
 
     // Cruise is still materially below its target, but the truck is pulling
-    // strongly, speed is rising, and the next ratio retains a healthy RPM
-    // margin above the economy floor.
-    constexpr float speed = 16.0f;
-    constexpr float cruise_target = 18.0f;
+    // strongly, speed is rising, and the next ratio lands between 75 and
+    // 150 RPM above the economy floor. The smaller reserve should be enough.
+    constexpr float speed = 13.5f;
+    constexpr float cruise_target = 15.5f;
     constexpr float speed_delta = 0.02f;
     constexpr float throttle = 0.80f;
     const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
     const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
     CHECK(speed < cruise_target - 0.5f);
     CHECK(current_gear_rpm >= config.upshift_rpm + 150.0f);
+    CHECK(current_gear_rpm < config.upshift_rpm + 400.0f);
     CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 75.0f);
+    CHECK(next_gear_rpm < config.cruise_economy_min_rpm + 150.0f);
 
     shifter.update_automatic_shifter(
         input, 4, current_gear_rpm, speed, speed_delta, throttle, 0.0f,
