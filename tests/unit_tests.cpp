@@ -3430,6 +3430,211 @@ TEST_CASE(cruise_sailing_reuses_only_the_measured_gear_when_ratios_are_unavailab
 }
 
 
+TEST_CASE(coasting_automatic_handoff_diagnostics_are_rate_limited_and_distinguish_queued_from_emitted_inputs)
+{
+    Config config;
+    config.shift_logging = true;
+    InputDevice input;
+    CoastingController coasting;
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, logger));
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, logger);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(input.is_gearbox_mode_toggle_pending());
+
+    for (int i = 0; i < 299; ++i)
+        coasting.update_automatic_handoff_diagnostics(
+            input, 0, 22.0f, 1.0f, config, logger);
+
+    CHECK(std::none_of(
+        messages.begin(), messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        }));
+
+    coasting.update_automatic_handoff_diagnostics(
+        input, 0, 22.0f, 1.0f, config, logger);
+    auto status = std::find_if(
+        messages.begin(), messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        });
+    CHECK(status != messages.end());
+    CHECK(status->find("phase=waiting_transemi") != std::string::npos);
+    CHECK(status->find("transemi=queued") != std::string::npos);
+    CHECK(status->find("geardrive=not requested") != std::string::npos);
+    CHECK(status->find("mode readback") != std::string::npos);
+
+    // Once the mode key is actually emitted, the next report must say so.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.update_automatic_gearbox_mode(input, config, logger);
+
+    const std::size_t before_emitted_status = messages.size();
+    for (int i = 0; i < 300; ++i)
+        coasting.update_automatic_handoff_diagnostics(
+            input, 0, 22.0f, 1.0f, config, logger);
+    CHECK(messages.size() > before_emitted_status);
+    status = std::find_if(
+        messages.begin() + static_cast<std::ptrdiff_t>(before_emitted_status),
+        messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        });
+    CHECK(status != messages.end());
+    CHECK(status->find("phase=waiting_safe_gear") != std::string::npos);
+    CHECK(status->find("transemi=emitted") != std::string::npos);
+}
+
+TEST_CASE(coasting_automatic_handoff_diagnostics_report_drive_stage_and_rejection_reason)
+{
+    Config config;
+    config.shift_logging = true;
+    InputDevice input;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    context.rpm_limit = 1500.0f;
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, logger));
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, logger);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+
+    // The ratio exists, but gear 2 exceeds the safe predicted-RPM range.
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 2, 6, 18.14f, context, config, logger));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    for (int i = 0; i < 300; ++i)
+        coasting.update_automatic_handoff_diagnostics(
+            input, 0, 18.14f, 1.0f, config, logger);
+
+    const auto rpm_status = std::find_if(
+        messages.begin(), messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        });
+    CHECK(rpm_status != messages.end());
+    CHECK(rpm_status->find("last rejected=2 (predicted RPM out of range)") != std::string::npos);
+    CHECK(!input.is_clutch_held());
+
+    // A separate restore request requires a distinct, emitted geardrive key.
+    coasting.start_restore_if_needed(
+        input, 0, 18.14f, 0.20f, false, true, false,
+        1, 6, config, logger, context);
+    CHECK(coasting.is_restore_in_progress());
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, logger,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
+    CHECK(input.is_gear_drive_pending());
+
+    // Next rate-limited status should identify the separate Drive stage.
+    const std::size_t before_drive_status = messages.size();
+    for (int i = 0; i < 300; ++i)
+        coasting.update_automatic_handoff_diagnostics(
+            input, 0, 18.14f, 1.0f, config, logger);
+    auto drive_status = std::find_if(
+        messages.begin() + static_cast<std::ptrdiff_t>(before_drive_status),
+        messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        });
+    CHECK(drive_status != messages.end());
+    CHECK(drive_status->find("phase=waiting_geardrive") != std::string::npos);
+    CHECK(drive_status->find("geardrive=queued") != std::string::npos);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.update_restore_logic(
+        input, 0, true, 6, config, logger,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates, 1.0f);
+
+    const std::size_t before_emitted_drive_status = messages.size();
+    for (int i = 0; i < 300; ++i)
+        coasting.update_automatic_handoff_diagnostics(
+            input, 0, 18.14f, 1.0f, config, logger);
+    drive_status = std::find_if(
+        messages.begin() + static_cast<std::ptrdiff_t>(before_emitted_drive_status),
+        messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("Automatic handoff still waiting") != std::string::npos;
+        });
+    CHECK(drive_status != messages.end());
+    CHECK(drive_status->find("phase=waiting_safe_gear") != std::string::npos);
+    CHECK(drive_status->find("geardrive=emitted") != std::string::npos);
+
+    // Diagnostic time never triggers a mode toggle, gear pulse or clutch hold.
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(coasting_automatic_neutral_handoff_accepts_only_a_safe_game_selected_gear)
 {
     Config config;
