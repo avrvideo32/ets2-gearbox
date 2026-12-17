@@ -5899,6 +5899,8 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     frame.cruise_fresh = true;
     frame.speed_limit_available = true;
     frame.speed_limit_fresh = true;
+    frame.grade_available = true;
+    frame.grade_fresh = true;
     frame.retarder_available = true;
     frame.retarder_fresh = true;
     frame.motor_brake_available = true;
@@ -5942,6 +5944,7 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     CHECK(contents.find("\"required_ready\":true") != std::string::npos);
     CHECK(contents.find("\"cruise\":true") != std::string::npos);
     CHECK(contents.find("\"speed_limit\":true") != std::string::npos);
+    CHECK(contents.find("\"grade\":true") != std::string::npos);
     CHECK(contents.find("\"retarder\":true") != std::string::npos);
     CHECK(contents.find("\"motor_brake\":true") != std::string::npos);
     CHECK(contents.find("\"shift_purpose\":5") != std::string::npos);
