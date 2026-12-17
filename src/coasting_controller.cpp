@@ -394,7 +394,7 @@ bool CoastingController::should_start_cruise_sailing(
     const float overspeed = speed - cruise_target_speed;
     // Enter just above the set speed, with a small noise margin and headroom
     // below the hard overspeed safety exit.
-    // Outside this window, remain in gear rather than immediately selecting
+    // The upper bound keeps headroom before the 2.5 m/s overspeed exit.
     // neutral only to request restoration on the next telemetry frame.
     if (current_gear <= 1 || speed < MIN_SAILING_SPEED_MPS ||
         overspeed < CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS ||
