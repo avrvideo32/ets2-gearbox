@@ -1,21 +1,14 @@
-# EcoDrive TODO — latest log audit
+# EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-17  
-Base reviewed: `main` at `36e8eb530aed45e741e9f827d44708a3485102f5` (includes merged PR #39 pedal-gated cruise recovery)  
-Latest log reviewed: `ecodrive7.log` (5,594 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo)  
-Working branch: `fix/cruise-entry-coast-multishift`  
-Validation baseline: historical CI runs are listed below; this branch still requires its own CI and in-game validation.
+Current source reviewed: `main` at `29c14767268355a74a8970130adde0ff92f5a000`.  
+Latest log reviewed: `ecodrive7.log` (5,594 lines; uploaded 2026-12-16; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
+Open change: [PR #41](https://github.com/avrvideo32/ets2-gearbox/pull/41) (`fix/cruise-entry-coast-multishift`) is not part of `main`; its behavior must not be described as merged.  
+Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
+
+Older log reviews and implementation history below are retained as historical evidence. Current priorities from the December 17 codebase audit are recorded at the end. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
 This checklist records issues found by comparing the latest log with the current source. Items are not marked complete until the stated code/tests or in-game checks have actually passed.
-
-## Latest block review: `ecodrive7.log` — remaining work after PR #39
-
-- **Cruise-sailing entry:** eligibility still reused the 60-update in-gear zero-throttle debounce and required +1.5 m/s above the set speed. This branch starts on the first eligible frame at +0.25 m/s with both throttle channels released; the upper +2.0 m/s window remains below the +2.5 m/s overspeed safety exit.
-- **In-gear coasting multi-step:** the controller calculated a two-gear destination (e.g. 12 -> 10) but requested only the first adjacent downshift, then waited for another coasting evaluation and post-shift grace. The target now flows into Shifter's existing acknowledgement-paced multi-step transaction. Every next pulse waits for real gear telemetry and rechecks the next landing RPM at the latest speed.
-- **Cruise 10/11 hunting:** some attempted economy upshifts would land the next known ratio below the adaptive economy RPM floor, then the low-RPM rule shifted back down. Others occurred while road speed was still materially below the cruise target. Economy upshifts now require predicted landing RPM at or above the adaptive floor when next-ratio data are available, and speed within 0.5 m/s of the set speed.
-- **Supric reference:** [Supric's public forum notes](https://forum.scssoft.com/viewtopic.php?start=110&t=49772) describe simulated sequential key presses and a throttle-adaptive shift map; he reports full throttle can make shifts roughly twice as fast. This is not a direct gear-number setter, and no universal safe fixed delay is published. EcoDrive therefore queues the next pulse immediately after telemetry acknowledges the prior gear instead of guessing an interval.
-- **SCS Smart Sequential:** [SCS documents the in-game option](https://blog.scssoft.com/2022/05/euro-truck-simulator-2-144-update.html) as shifting multiple gears from one sequential input based on torque or speed. Validate with the setting both disabled and enabled; the plugin should still require safe gear telemetry before advancing its own sequence.
-- **Validation still open:** regression tests were added for early cruise entry, two-step coasting, changed-speed RPM safety, and both economy-upshift guards. GitHub Actions / CTest and in-game tests must pass before these changes are considered validated.
 
 ## Architecture simplification
 
@@ -24,6 +17,25 @@ This checklist records issues found by comparing the latest log with the current
   - **Automated validation:** GitHub Actions run [#562](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49774223878) passed Windows Debug and Release builds, CTest in both configurations, and Release DLL artifact upload.
   - **Runtime validation:** no behavior change is intended; standstill takeoff, loaded cruise, coasting and recovery still require in-game checks after installing the build.
 
+
+
+## Latest block review: `ecodrive7.log`
+
+The latest committed run contains 5,594 lines from a 12-forward-gear Mercedes-Benz New Actros carrying approximately 20,991 kg. It is useful evidence for the current `main` baseline, but it predates the unmerged PR #41 and does not validate that PR's changes.
+
+- **Startup and telemetry:** required telemetry is initially reported missing/stale, then control resumes when current samples arrive. The optional retarder channel remains unavailable and is correctly reported as `N/A`.
+- **Cruise sailing:** two Neutral-sailing cycles are recorded. Both confirm Neutral, enter the Automatic handoff, receive a safe game-selected gear 12 (predicted landing RPM approximately 1,050 and 1,043), emit the return-to-Sequential toggle, and queue cruise resume. No neutral-restore timeout appears in this run.
+- **In-gear coasting:** 46 coast-downshift requests appear. PR #41 changes the calculated multi-gear coast target into one telemetry-acknowledged sequence: each adjacent downshift waits for the actual gear readback, and the next step is rechecked against current-speed landing RPM.
+- **Multi-upshift:** no `MULTI UPSHIFT` diagnostic appears. A dedicated acceleration run is still needed for M1; absence from this log is not proof that the feature is broken.
+- **Fuel:** the largest visible `FuelMinuteSamples` value is 31. This confirms that minute checkpoints are being counted, not that the resulting fuel-consumption magnitude is accurate. Keep the dashboard comparison open.
+- **Cruise-economy rejections:** six rejected upshifts are recorded. Continue the heavy-cargo hill validation in M2/M25 and check that protective downshifts remain available.
+### PR #41 — branch changes and validation status
+
+- **Cruise-sailing entry:** the branch removes the ordinary 60-update in-gear coast debounce from cruise sailing. With physical and effective throttle released, it starts on the first eligible frame at least 0.25 m/s above the cruise target; the +2.5 m/s overspeed exit remains a separate safety limit.
+- **Cruise-economy anti-hunting:** when the next gear ratio is available, the branch requires predicted landing RPM to meet the adaptive economy floor. It also delays economy upshifts until road speed is within 0.5 m/s of the cruise target. Protective load downshifts remain available, and the existing behavior is retained when ratio data are unavailable.
+- **Sequential input research:** [Supric's public AT-plugin notes](https://forum.scssoft.com/viewtopic.php?start=110&t=49772) describe simulated sequential key presses and throttle-adaptive timing; they do not establish a universal safe fixed delay. EcoDrive advances its coasting sequence on gear-telemetry acknowledgement instead. [SCS's Smart Sequential documentation](https://blog.scssoft.com/2022/05/euro-truck-simulator-2-144-update.html) should be included in manual checks with the option both enabled and disabled.
+- **Automated coverage added in the branch:** immediate cruise-sailing entry, acknowledged two-step coasting, changed-speed landing-RPM rejection, and the landing-RPM / cruise-target economy-upshift guards.
+- **Validation remains open:** PR #41 still needs its own Windows Debug/Release CI and CTest results, followed by focused in-game checks. The existing `ecodrive7.log` predates the branch and is not evidence that these changes work in ETS2.
 
 
 ## Historical block review: `ecodrive6.log`
@@ -88,7 +100,7 @@ The new file contains one run with 1,328 lines. It reports a Mercedes-Benz New A
 ## New findings from `ecodrive3.log`
 
 - [x] **P1 — Preserve cruise-economy rejection blocks across plugin shifts.** `Shifter::on_gear_update` clears the failed-gear block only on the external/manual takeover path; normal plugin acknowledgements and paced multi-shift progress do not clear it. An explicit external selection into/above the rejected gear clears both the gear block and the associated uphill cooldown. Regression tests `shifter_cruise_economy_rejection_block_survives_plugin_ack_into_rejected_gear` and `shifter_cruise_economy_rejection_block_survives_return_downshift_but_clears_when_rejected_gear_is_selected` cover both behaviours. **Already implemented on main; this TODO entry was stale.**
-- [ ] **P1 — Replace per-frame fuel accumulation with once-per-minute sampling.** The fuel channel may keep its latest cached value updated by telemetry, but trip accounting should compare that value only once every 60 seconds. The first valid sample establishes a baseline; each later minute sample compares against that baseline and records a positive decrease as fuel consumed. If the reading increases, treat it as refuelling or a tank-level adjustment and rebase without subtracting previously counted consumption. Do not maintain a per-frame pending-drop accumulator. Keep this cadence independent of the configurable trip-report interval, and preserve separate job/session totals plus the existing truck-change baseline reset. This is deliberately a coarse trip estimate, not a precision fuel model.
+- [x] **P1 — Implement once-per-minute fuel accounting.** The cached fuel channel may update frequently, but `TripTracker` compares the accepted reading with its baseline only at 60-second checkpoints. The first valid sample establishes the baseline; positive decreases accumulate as consumption, while an increase rebases for refuelling/tank adjustment without subtracting previously counted use. The cadence is independent of the report interval and job/session totals remain separate. Automated coverage includes minute cadence, refuelling/rebasing, invalid readings, truck changes, and independent job/session cadence (`trip_tracker_samples_fuel_once_per_minute_not_per_frame`, `trip_tracker_rebases_fuel_after_vehicle_change_without_clearing_session_totals`, `trip_tracker_ignores_invalid_fuel_without_corrupting_minute_baseline`, `trip_tracker_job_and_session_fuel_cadence_reset_independently`). **Only in-game accuracy validation remains open** under the fuel-validation items.
   - **Automated proof required:** first-sample baseline; no additional sample before 60 seconds; one sample at/after the minute boundary; a multi-frame decrease counted as one minute-to-minute delta; refuel/tank increase rebases cleanly; invalid readings do not corrupt the baseline; vehicle rebaseline and tracker reset clear the timer correctly.
   - **In-game proof required:** compare the estimate with the in-game fuel display over several minutes of ordinary driving. Check that the total is plausible, not that it matches every small display fluctuation.
   - **Status:** implemented with independent job/session minute timers; deterministic boundary, sparse-sample, refuel, invalid-reading, truck-reset, and job-reset regressions added. In-game comparison remains open.
@@ -257,7 +269,7 @@ The file contains **two concatenated runtime sessions**, not one continuous sess
 - The eight telemetry samples above 2,300 RPM in session 2 are concentrated immediately after the gear-2 takeover at line 4989. The highest is 12,313 RPM at line 4994. This is a safety warning, not proof of mechanical over-rev without a reliable simultaneous clutch/ratio interpretation.
 - Latest CI passing verifies builds/tests, not that semantic clutch, gear, cruise or retarder inputs behave correctly in ETS2/ATS.
 
-## Suggested work order
+## Historical suggested work order — ecodrive6 baseline (superseded by the current work order below)
 
 1. **Fix cruise-economy upshift behavior on climbs.** Add a speed-trend/load gate and stronger failed-ratio hysteresis, then run the synthetic hill-hunting regression tests before the next in-game drive.
 2. **Make neutral takeover safe and diagnose the 0 -> 1 command.** Preserve PR #11's protected timeout/retry behavior; do not release clutch on an unsafe gear-2 takeover. Reproduce the first-step input issue on the New Actros, then compare the user's sequential/manual setup with a second transmission configuration.
@@ -363,7 +375,7 @@ The following decisions were collected in the case-by-case codebase review. They
 - **Case 23 — Coasting entry:** begin coasting as soon as the existing entry conditions and safety checks are satisfied. Do not add an arbitrary extra waiting period or weaken an existing safety prerequisite.
 - **Case 24 — Throttle interruption:** any throttle press while neutral coasting immediately ends the coasting state and starts the normal safe gear-reengagement path. Do not add a debounce or discretionary delay to this exit.
 - **Case 25 — Cruise-speed recovery:** use the saved cruise target only as needed to decide when safe gear re-engagement should begin. Once the drivetrain is re-engaged, let the game's cruise control recover speed. EcoDrive must not add its own throttle input or independently chase the set speed.
-- **Case 26 — Avoid unnecessary mode changes:** preserve the gearbox mode that was active before the handoff. If the gearbox is already in Automatic, leave it there and let ETS2's automatic transmission select the gear; do not toggle to Automatic again or force a Sequential round-trip. If EcoDrive changes a known Sequential session to Automatic for game-side gear selection, return to Sequential after a safe gear is confirmed. Emit only the transitions needed to enter and restore the original mode; do not toggle redundantly.
+- **Case 26 — Avoid unnecessary mode changes (SDK limitation):** the current SCS SDK does not expose a reliable gearbox-mode readback, so EcoDrive cannot know whether the game was already in Automatic or reliably capture the original mode. Do not claim that an emitted toggle proves the game changed mode or that the original mode was preserved. Until a trustworthy mode signal exists, use one explicit, documented startup assumption; log every toggle as an emitted command plus the resulting *assumed* mode. Do not infer mode from gear telemetry or send a speculative inverse toggle. If future API support makes the mode observable, preserve the actual starting mode and avoid redundant Automatic/Sequential round trips. Document the limitation and test the supported startup assumption in M21–M26.
 - **Case 27 — Mode-switch failure:** if a required mode-switch command cannot be emitted, abort the handoff immediately. Do not retry indefinitely, continue to a gear command in an unknown mode, or send a speculative inverse toggle. Cancel pending handoff inputs and leave the ordinary controller in a safe, non-conflicting state.
 - **Case 28 — Mode-state assumption:** the SCS SDK does not expose a reliable current gearbox-mode readback. Treat successful emission of the mode-toggle input as success for the plugin's *assumed* mode state, but log it as an emitted command, not proof that the game changed mode.
 - **Case 29 — External mode changes during handoff:** do not attempt to infer or react to manual mode-key presses during an active handoff; the SDK provides no readback to reconcile them. The controller continues from its tracked assumption. Manual mode toggling during the handoff is unsupported and must be documented as such.
@@ -375,7 +387,7 @@ The following decisions were collected in the case-by-case codebase review. They
 - **Case 36 — Stale telemetry:** briefly retain the last valid value during a channel's existing freshness grace period; after it expires, mark that channel unavailable and disable only the logic that depends on it. Never authorize a safety-critical command using a stale value beyond the grace period.
 - **Case 38 — Truck/transmission change:** reuse an exact or safely compatible knowledge profile, but reset vehicle-specific baselines and transient state (for example fuel baseline and live calibration/sample windows). Do not carry measurements across incompatible configurations.
 - **Case 39 — Corrupt persistence:** recover valid records from a partially corrupt or mixed-quality file and discard only invalid records. Validate each record and the schema before applying it; preserve unrelated valid truck/profile data and write back a sanitized file safely.
-- **Case 40 — Temporary inactivity/input loss:** clear all pending commands and transient control/handoff state when the plugin or input device becomes inactive. Do not replay old mode, Drive, gear or clutch commands on reactivation. Persistent learned knowledge remains saved. Reinitialize mode-dependent control only from a safe, documented startup assumption; do not guess at an unobservable live mode.
+- **Case 40 — Temporary inactivity/input loss:** clear all not-yet-emitted commands and transient control/handoff state when the plugin or input device becomes inactive. Do not replay old mode, Drive, gear, cruise-resume or clutch commands on reactivation. If a button press was already emitted to SCS, still deliver its normal release so no key remains stuck; preserving that release is not permission to replay the next queued command. Persistent learned knowledge remains saved. Reinitialize mode-dependent control only from a safe, documented startup assumption; do not guess at an unobservable live mode.
 
 ### Required automated regression coverage
 
@@ -398,3 +410,73 @@ This section is a design record only. Runtime implementation, unit/integration t
 - [x] CI Debug/Release builds and CTest pass (workflow run #579).
 - [ ] In-game test and review the first five-minute profile/log across flat roads, hills, cargo loads, and real gear changes.
 
+
+
+## Codebase-wide audit follow-ups — 2026-12-17
+
+This section supersedes the older suggested work order above. It is based on the `main` source at `29c1476`, the current TODO and architecture/configuration documentation, 250 unit-test cases, the open PR #41, and the complete 5,594-line `ecodrive7.log`. It distinguishes merged implementation from proposed PR work and from behavior that still requires ETS2/ATS validation.
+
+### P1 — Finish current control work before adding new shift strategies
+
+- [ ] **P1 — Review and complete PR #41 before treating its behavior as part of main.** The open PR proposes earlier cruise-sailing entry (first eligible frame at least 0.25 m/s above set speed), acknowledged multi-step in-gear coasting toward its calculated safe target, and two cruise-economy upshift guards (predicted next-gear landing RPM and waiting until speed is close to the cruise target). Review its diff and tests, require passing Debug/Release CI, then validate in game. Do not mark the PR's changes as implemented on `main` until it is merged.
+  - **In-game proof:** use M1 for acceleration/multi-upshift behavior, M13 for cruise sailing and recovery, and a dedicated non-cruise coast run for the two-step downshift sequence. Check that each adjacent gear is acknowledged before the next pulse, current-speed landing RPM is rechecked, and driver/brake/cruise intervention cancels the remaining sequence.
+  - **Log baseline:** `ecodrive7.log` has 46 in-gear coast-downshift requests but no `MULTI UPSHIFT` diagnostic. It contains two successful-looking Automatic handoff cycles, but predates PR #41.
+
+- [ ] **P1 — Make Case 40 the actual inactivity/input-loss behavior.** The current implementation contradicts the approved requirement: `InputDevice::on_active(false)` calls `cancel_pending_commands()` with defaults that preserve pending `transemi` and `geardrive`, and the ordinary coasting reset preserves an in-flight Automatic handoff. The current unit test `input_device_temporary_cancel_preserves_but_lifecycle_cancel_drops_mode_and_drive_inputs` also asserts preservation, which is the opposite of Case 40.
+  - On temporary inactivity, discard all not-yet-emitted commands (including mode toggle, Drive, gear and cruise-resume), clear transient shift/coast/recovery/mode-handoff state, and keep persistent learning/catalogue data intact. Do not send an inverse toggle to compensate for an unknown mode.
+  - If SCS has already received a button press, preserve only the pending release needed to release that exact input on the next valid poll. Never preserve or replay a subsequent unsent command.
+  - On reactivation, do not resume an old handoff. Re-enable mode-dependent control only from the documented startup assumption and current fresh telemetry.
+  - **Automated proof:** replace the preservation-oriented inactivity test; cover inactivity before an input is emitted, after a press but before release, between `transemi` and `geardrive`, with a gear step queued, and repeated inactive/active cycles. Assert no stale toggle/Drive/gear/clutch command is replayed and any already-emitted press is released.
+  - **In-game proof:** M14/M24, including pause/menu, semantic input deactivation, and Input API shutdown/re-registration during an active handoff.
+
+- [ ] **P1 — Make the Automatic handoff's mode assumption and stuck state observable.** The SDK has no reliable active-mode readback. Keep the existing safety rule of not returning to Sequential while the game may still be in Neutral, but distinguish clearly between a queued toggle, a toggle actually emitted, and a mode merely assumed by EcoDrive.
+  - Add rate-limited diagnostics while waiting for Automatic to select a safe forward gear: elapsed wait, current gear/speed, whether `transemi` and `geardrive` were emitted, last rejected gear and its rejection reason (missing ratio, rolling floor or predicted RPM). Do not produce a message only once and then leave a long wait unexplained.
+  - Provide a documented, deliberate manual recovery/abort procedure that does not issue a speculative inverse toggle or an unsafe Sequential gear pulse. A timeout may change diagnostics/status, but must not automatically change modes or release a safety hold.
+  - Test mode-toggle queue failure, input inactivity during the handoff, pre-Drive gear readback, an unsafe game-selected gear, a safe gear after speed changes, and manual intervention. M22–M26 remain in-game validation.
+
+- [ ] **P1 — Add deterministic telemetry trace capture and replay.** Current component tests cover many isolated transitions, but the normal text log does not contain every control-frame input needed to reproduce a state-machine sequence exactly.
+  - Add an opt-in, compact trace containing normalized control-frame telemetry, truck/transmission descriptor and ratios, configuration snapshot, freshness/availability flags, emitted semantic inputs, gear acknowledgements, shift purpose/state transitions, and source build/commit identifier.
+  - Keep tracing disabled by default; use buffered writes, bounded file size/rotation, and no unbounded in-memory accumulation. Avoid adding synchronous heavy file I/O to the SCS callback path.
+  - Build a replay runner that feeds captured frames through the same decision code used at runtime and records requested commands/state transitions. It must not simulate success by directly assigning a gear; acknowledgements must come from the trace.
+  - **Golden regressions:** capture representative traces for cruise 11→12→11 hunting, in-gear coasting, cruise-sailing Neutral/Automatic recovery, manual gear takeover, stale telemetry, and input-device inactivity. Verify that a fix changes only the intended decisions and that the trace is deterministic across repeated runs.
+
+- [ ] **P1 — Recover valid persistence records when one record is corrupt (Case 39).** `TruckKnowledgeCatalog::load_from_stream()` currently rejects the entire catalogue on a malformed/duplicate `CARD`, `JOB` or `GEAR` row; `AdaptiveLearner::load_from_stream()` similarly rejects a profile if any bucket row is invalid. One damaged row can therefore make otherwise valid records unavailable.
+  - Keep fail-closed behavior for an invalid schema/header or an untrustworthy file structure. Where record boundaries are independent, validate each complete record in temporary storage, retain valid records, skip malformed/duplicate/out-of-range records, and skip dependent JOB/GEAR records whose CARD was rejected.
+  - Never partially mutate the live catalogue/profile while parsing. Report counts of retained, rejected and dependent records; write a sanitized snapshot atomically only after the recovered in-memory data passes full validation.
+  - Preserve valid unrelated truck cards, load history, gear observations and adaptive buckets. Keep backward-compatible schema migration and never overwrite a good existing file with an empty catalogue after a parse error.
+  - **Automated proof:** mixed valid/invalid files, corrupt first/middle/last rows, duplicate IDs, orphan JOB/GEAR rows, unknown record types, truncated final rows, invalid headers, all-invalid files, and atomic-write failure/retry.
+
+### P2 — Improve data quality and developer observability
+
+- [ ] **P2 — Add robust quality statistics and outlier handling to per-gear observations.** The current truck catalogue stores per-gear means for acceleration, RPM, speed, throttle and grade but does not store spread or sample-quality information for those observations. Add bounded variance/quality summaries and reject non-finite, stale, physically implausible or clearly isolated samples before they distort the profile.
+  - Keep load and downhill/level/uphill bands separate. Prefer robust/bounded updates over allowing one anomalous acceleration sample to move a long-lived mean materially.
+  - Continue treating per-gear observations as diagnostic only until the validation in the per-gear pipeline section passes and a separate controlled recommendation design is approved.
+  - **Automated proof:** outlier rejection, stable versus noisy samples, count/variance persistence, legacy catalogue migration, and proof that diagnostic profiles do not influence shifting.
+
+- [ ] **P2 — Reconcile README, architecture, configuration and manual-validation documentation with current code.** There are known conflicts: cruise-sailing entry thresholds/policy differ between the README, architecture notes and PR #41; saved-target crossing is described as a recovery trigger in older documentation; inactivity docs require clearing transient handoff state while code/tests preserve pending mode/Drive; gearbox mode is described as though the original mode can be read even though the SDK provides no readback; and truck warm-up wording must consistently state the current 300-second requirement.
+  - Make each document distinguish `main` behavior, open PR behavior, experimental/disabled behavior, and unverified in-game behavior.
+  - Update M1/M13/M14/M22–M26 expectations only after the implementation contract is settled. Do not describe an emitted mode toggle as confirmed game-mode readback.
+  - Check README, `docs/ARCHITECTURE.md`, `docs/CONFIGURATION.md`, and `docs/MANUAL_VALIDATION.md` together.
+
+- [ ] **P2 — Rename misleading ratio-availability helper.** `PowertrainContext::has_exact_ratios()` currently returns true when at least one usable ratio exists, not when every forward gear has an exact ratio. Rename it to communicate that it means usable ratio data (or change the semantics only after auditing all callers), and keep complete/contiguous-ratio checks explicit where multi-step calculations require them.
+  - **Automated proof:** tests distinguish any usable ratio, complete ratios, contiguous ratios and missing intermediate gears; verify every call site retains its intended safety behavior.
+
+### Existing planned work retained (do not duplicate)
+
+The following useful features are already tracked in **Future improvements — self-improving truck and gearbox knowledge** above; this audit does not create duplicate TODOs for them:
+- Compatible cross-truck knowledge priors with strict transmission geometry, confidence and donor isolation.
+- Shift-quality scoring, including lugging, excessive RPM, weak acceleration and 12→11→12 hunting.
+- Fuel-efficiency comparisons between neutral sailing, in-gear coasting/engine braking and powered cruise, after fuel accuracy is validated.
+- Inspectable truck knowledge with scoped reset/export controls.
+- Gradual, explainable learned adjustments with confidence gates and rollback.
+
+### Current execution order
+
+1. Complete PR #41 review, CI and focused in-game tests.
+2. Resolve Case 40 so unsent commands and transient handoff state cannot survive inactivity; preserve only the release of a button already emitted.
+3. Improve Automatic-handoff diagnostics and document a safe manual recovery path without adding a timer-driven mode fallback.
+4. Implement partial-corruption persistence recovery (Case 39).
+5. Build opt-in telemetry trace capture and deterministic replay.
+6. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
+7. Reconcile documentation and finish the corresponding manual checks.
+8. Return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
