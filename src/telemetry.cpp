@@ -179,6 +179,28 @@ Telemetry::Telemetry(InputDevice& input_device, std::string config_path)
 {
 }
 
+void Telemetry::reset_control_state_after_input_inactivity()
+{
+    // Do not let a queued toggle, Drive selection, gear step, cruise-resume or
+    // clutch hold survive an input-device interruption. The input callback
+    // already clears the command slots; repeat it here to close any race with
+    // a telemetry frame that was being processed at the same time.
+    input_device_.cancel_pending_commands(false, false);
+    shifter_.reset();
+    coasting_.reset(false);
+    adaptive_learner_.cancel_observation();
+
+    previous_speed_ = std::fabs(speed_.load(std::memory_order_relaxed));
+    previous_gear_ = gear_.load(std::memory_order_relaxed);
+    previous_cruise_ = cruise_control_.load(std::memory_order_relaxed);
+    speed_delta_ = 0.0f;
+    throttle_active_ = false;
+    throttle_active_updates_ = 0.0f;
+    throttle_inactive_updates_ = 0.0f;
+
+    log("EcoDrive: input inactivity discarded unsent commands and transient gearbox/coasting state; a prior Automatic handoff will not resume.");
+}
+
 void Telemetry::on_input_device_shutdown()
 {
     // The input API is going away independently of telemetry. Its shutdown
@@ -188,18 +210,25 @@ void Telemetry::on_input_device_shutdown()
     shifter_.reset();
     coasting_.reset(false);
     adaptive_learner_.cancel_observation();
+    handled_input_inactivity_generation_ = input_device_.inactivity_generation();
 }
 
 void Telemetry::reset_runtime_state()
 {
-    // Telemetry can be restarted while the SCS semantic input device and the
-    // game's gearbox mode remain alive. Preserve an in-flight Automatic
-    // handoff as one transaction rather than forgetting the mode but leaving
-    // ETS2 in Automatic. The separate Input API shutdown hook explicitly
-    // drops this state when the semantic device itself is removed.
-    input_device_.cancel_pending_commands();
+    // A telemetry reinitialization with a live input device may preserve an
+    // in-flight handoff. If the device is already inactive, abandon it just
+    // like any other input interruption.
+    const std::uint64_t inactivity_generation =
+        input_device_.inactivity_generation();
+    const bool inactivity_since_last_reset =
+        inactivity_generation != handled_input_inactivity_generation_;
+    const bool preserve_handoff =
+        !input_device_.is_inactive() && !inactivity_since_last_reset;
+    handled_input_inactivity_generation_ = inactivity_generation;
+    input_device_.cancel_pending_commands(
+        preserve_handoff, preserve_handoff);
     shifter_.reset();
-    coasting_.reset();
+    coasting_.reset(preserve_handoff);
     adaptive_learner_.cancel_observation();
 
     powertrain_context_ = {};
@@ -1172,25 +1201,29 @@ void Telemetry::on_frame_end()
             open_file_log();
     }
 
+    // The callback generation catches a brief deactivate/reactivate cycle
+    // even when telemetry never receives a frame while the device is inactive.
+    const auto clear_new_input_inactivity = [this]()
+    {
+        const std::uint64_t generation = input_device_.inactivity_generation();
+        if (generation == handled_input_inactivity_generation_)
+            return;
+
+        handled_input_inactivity_generation_ = generation;
+        reset_control_state_after_input_inactivity();
+    };
+    clear_new_input_inactivity();
+
     if (input_device_.is_inactive())
     {
+        // Close the race where the inactive callback arrives after the first
+        // generation sample but before this frame's activity check.
+        clear_new_input_inactivity();
         if (!input_inactive_warning_active_)
         {
             log("EcoDrive: semantic input device inactive; automatic control paused.");
             input_inactive_warning_active_ = true;
         }
-
-        input_device_.cancel_pending_commands();
-        shifter_.reset();
-        coasting_.reset();
-        adaptive_learner_.cancel_observation();
-        previous_speed_ = std::fabs(speed_.load(std::memory_order_relaxed));
-        previous_gear_ = gear_.load(std::memory_order_relaxed);
-        previous_cruise_ = cruise_control_.load(std::memory_order_relaxed);
-        speed_delta_ = 0.0f;
-        throttle_active_ = false;
-        throttle_active_updates_ = 0.0f;
-        throttle_inactive_updates_ = 0.0f;
         return;
     }
 
@@ -1224,9 +1257,9 @@ void Telemetry::on_frame_end()
             telemetry_stale_warning_active_ = true;
         }
 
-        input_device_.cancel_pending_commands();
+        input_device_.cancel_pending_commands(true, true);
         shifter_.reset();
-        coasting_.reset();
+        coasting_.reset(true);
         adaptive_learner_.cancel_observation();
 
         // Re-establish sample baselines while paused, so the first recovered

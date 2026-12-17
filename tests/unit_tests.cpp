@@ -3820,8 +3820,9 @@ TEST_CASE(automatic_handoff_reset_after_safe_gear_keeps_sequential_return_and_cr
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!coasting.is_restore_in_progress());
 
-    // Model a temporary telemetry interruption before the return toggle
-    // could be emitted. The unsent transemi and post-neutral intent survive.
+    // Model a telemetry-only pause while the semantic input device stays
+    // active. Its pending return toggle and handoff intentionally survive;
+    // a real input-device inactive callback now cancels them.
     input.cancel_pending_commands();
     coasting.reset();
     CHECK(coasting.is_automatic_gearbox_handoff());
@@ -5769,7 +5770,159 @@ TEST_CASE(input_device_gear_drive_emits_geardrive_press_and_release)
     CHECK_EQ(event.value_bool.value, 0);
 }
 
-TEST_CASE(input_device_temporary_cancel_preserves_but_lifecycle_cancel_drops_mode_and_drive_inputs)
+TEST_CASE(input_device_deactivation_discards_all_unemitted_command_slots)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    const std::uint64_t generation = input.inactivity_generation();
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    CHECK(input.request_command(InputDevice::Command::cruise_resume));
+    CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+
+    host.set_active(false);
+    CHECK_EQ(input.inactivity_generation(), generation + 1);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Repeated inactive/active cycles must not replay any part of the old work.
+    host.set_active(true);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    host.set_active(false);
+    CHECK_EQ(input.inactivity_generation(), generation + 2);
+    host.set_active(true);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(input_device_deactivation_discards_unemitted_priority_gear_step)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    CHECK(input.request_priority_gear_step(InputDevice::Command::gear_down));
+    host.set_active(false);
+    host.set_active(true);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(input_device_deactivation_preserves_only_release_of_already_emitted_press)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 1);
+
+    // The mode-toggle press has reached SCS; Drive has not.
+    host.set_active(false);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    host.set_active(true);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(input_device_deactivation_clears_unemitted_clutch_but_releases_applied_clutch)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    scs_input_event_t event{};
+    input.set_clutch_hold(true);
+    host.set_active(false);
+    host.set_active(true);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    input.set_clutch_hold(true);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
+
+    host.set_active(false);
+    host.set_active(true);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(telemetry_clears_transient_control_state_after_brief_input_inactivity)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    // Telemetry does not see an inactive frame here. The generation marker
+    // must still force a reset before control can resume.
+    fixture.input_host.set_active(false);
+    fixture.input_host.set_active(true);
+    fixture.emit_required_samples(
+        1200.0f, 18.0f, 0.0f, 0.0f, 0.0f, 6, 0.0f);
+    CHECK(fixture.host.emit_frame_end());
+
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("input inactivity discarded unsent commands and transient gearbox/coasting state") != std::string::npos;
+        }));
+}
+
+TEST_CASE(input_device_cancel_pending_commands_can_explicitly_preserve_handoff_inputs)
 {
     InputDevice input;
     scs_input_event_t event{};
@@ -7901,8 +8054,8 @@ TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_resto
     input.cancel_pending_commands();
     shifter.reset();
     coasting.reset();
-    // Temporary telemetry/input reset preserves the whole in-flight mode
-    // and Drive selection transaction, not just the Auto flag.
+    // A telemetry-only reset with the input device still active preserves the
+    // whole in-flight mode and Drive selection transaction, not just the flag.
     CHECK(coasting.is_cruise_sailing());
     CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());

@@ -269,9 +269,9 @@ public:
         int effective_max_gear,
         const PowertrainContext& context = {}) const;
 
-    // Runtime resets (input inactivity / engine stop) preserve an in-flight
-    // Automatic handoff so the mode cannot become desynchronized. A true
-    // telemetry lifecycle reset passes false and starts from Sequential.
+    // A normal telemetry pause/restart may preserve an in-flight Automatic
+    // handoff. Input-device inactivity and Input API removal must pass false:
+    // unsent commands are discarded and the old transaction is not resumed.
     void reset(bool preserve_automatic_gearbox_handoff = true);
 
 private:
