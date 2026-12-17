@@ -483,7 +483,7 @@ void TelemetryTraceRecorder::writer_loop()
         std::ostringstream header;
         header << "{\"type\":\"session\",\"schema\":1,\"build_id\":";
         write_json_string(header, build_id_);
-        header << ",\"format\":\"jsonl\",\"max_bytes\":";
+        header << ",\"format\":\"jsonl\",\"max_bytes\":"
             << maximum_bytes_.load(std::memory_order_acquire) << '}';
         if (!write_line(header.str()))
         {
