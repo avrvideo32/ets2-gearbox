@@ -37,6 +37,9 @@ struct ShiftControlFrame
 class ShiftControlProcessor
 {
 public:
+    // Paused, stale or incomplete snapshots remain useful diagnostics but
+    // must not be sent through the decision processor during replay.
+    static bool is_replayable_frame(const TelemetryTraceFrame& frame) noexcept;
     static ShiftControlFrame from_trace_frame(const TelemetryTraceFrame& frame);
 
     static void update(
