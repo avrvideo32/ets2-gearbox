@@ -483,7 +483,7 @@ public:
         TruckGearShiftAdjustment result;
         if (index >= cards_.size() ||
             current_gear < 1 ||
-            current_gear >= cards_[index].descriptor.forward_gears ||
+            current_gear > cards_[index].descriptor.forward_gears ||
             !std::isfinite(cargo_mass_kg) || cargo_mass_kg < 0.0f ||
             !std::isfinite(grade_percent) || std::fabs(grade_percent) > 25.0f ||
             !std::isfinite(throttle) || throttle < 0.0f || throttle > 1.0f ||
