@@ -424,11 +424,9 @@ This section supersedes the older suggested work order above. It was initially b
 - [x] **P1 — Implement Case 40 inactivity/input-loss cancellation (open PR #42).** When SCS marks the semantic input device inactive, EcoDrive now discards every command that has not yet been emitted, including mode-toggle, Drive, gear-step, cruise-resume and pending clutch requests. The matching release for a button already emitted to SCS is preserved; no later unsent command survives. The input-device inactivity generation also catches a quick deactivate/reactivate cycle between telemetry frames and clears transient shifter, coasting, recovery and handoff state. Persistent learning/catalogue data is untouched. Telemetry-only stale-data pauses remain distinct and may preserve a handoff while the input device stays active.
   - **Automated proof complete:** PR #42 adds regression coverage for queued commands, priority gear steps, a press interrupted before its release, an unsent Drive follow-up, pending/applied clutch states, repeated inactivity cycles, and a brief transition between telemetry frames. Debug/Release build and CTest passed in workflow #50037203116 (head `cc42b61`).
   - **In-game proof remains open:** M14/M24, including pause/menu, semantic input deactivation, and Input API shutdown/re-registration during an active handoff. Do not treat the CI result as proof of real SCS callback timing or actual game-mode state.
-- [ ] **P1 — Make the Automatic handoff's mode assumption and stuck state observable.** The SDK has no reliable active-mode readback. Keep the existing safety rule of not returning to Sequential while the game may still be in Neutral, but distinguish clearly between a queued toggle, a toggle actually emitted, and a mode merely assumed by EcoDrive.
-  - Add rate-limited diagnostics while waiting for Automatic to select a safe forward gear: elapsed wait, current gear/speed, whether `transemi` and `geardrive` were emitted, last rejected gear and its rejection reason (missing ratio, rolling floor or predicted RPM). Do not produce a message only once and then leave a long wait unexplained.
-  - Provide a documented, deliberate manual recovery/abort procedure that does not issue a speculative inverse toggle or an unsafe Sequential gear pulse. A timeout may change diagnostics/status, but must not automatically change modes or release a safety hold.
-  - Test mode-toggle queue failure, input inactivity during the handoff, pre-Drive gear readback, an unsafe game-selected gear, a safe gear after speed changes, and manual intervention. M22–M26 remain in-game validation.
-
+- [x] **P1 — Make the Automatic handoff's mode assumption and stuck state observable (implemented in open PR #43).** The SDK has no reliable active-mode readback, so the existing no-fallback safety rule remains intact. PR #43 adds five-second, elapsed-time-based diagnostics for the handoff phase, elapsed wait, current gear/speed, queued-versus-emitted `transemi` and `geardrive` state, and the last rejected gear/reason (invalid/missing ratio, rolling/configured minimum, or predicted RPM). The message explicitly says that key emission is not game-mode confirmation. It does not change modes, issue Sequential gear pulses, or release a safety hold based on time.
+  - **Automated proof complete:** PR #43 tests the reporting cadence, queued/emitted distinction, the Drive stage, blocked mode-toggle retry after input reactivation, predicted-RPM rejection and rolling-floor rejection. Debug/Release builds and CTest passed in workflow #50039169307 (head `7be91db`).
+  - **In-game proof remains open:** M23, including diagnostics during an extended Automatic wait, both original gearbox-mode assumptions, and the documented stopped-vehicle manual recovery procedure. M22–M26 remain in-game validation; do not treat an emitted toggle as actual mode readback.
 - [ ] **P1 — Add deterministic telemetry trace capture and replay.** Current component tests cover many isolated transitions, but the normal text log does not contain every control-frame input needed to reproduce a state-machine sequence exactly.
   - Add an opt-in, compact trace containing normalized control-frame telemetry, truck/transmission descriptor and ratios, configuration snapshot, freshness/availability flags, emitted semantic inputs, gear acknowledgements, shift purpose/state transitions, and source build/commit identifier.
   - Keep tracing disabled by default; use buffered writes, bounded file size/rotation, and no unbounded in-memory accumulation. Avoid adding synchronous heavy file I/O to the SCS callback path.
@@ -464,10 +462,9 @@ The following useful features are already tracked in **Future improvements — s
 - Gradual, explainable learned adjustments with confidence gates and rollback.
 
 ### Current execution order
-1. Complete PR #42 review/merge and perform the outstanding M14/M24 in-game validation.
-2. Improve Automatic-handoff diagnostics and document a safe manual recovery path without adding a timer-driven mode fallback.
-3. Implement partial-corruption persistence recovery (Case 39).
-4. Build opt-in telemetry trace capture and deterministic replay.
-5. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
-6. Reconcile all documentation and finish the corresponding manual checks.
-7. Return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
+1. Complete PR #42 and PR #43 review/merge, then perform the outstanding M14/M23/M24/M26 in-game validation.
+2. Implement partial-corruption persistence recovery (Case 39).
+3. Build opt-in telemetry trace capture and deterministic replay.
+4. Improve per-gear observation quality/outlier handling while keeping those profiles diagnostic.
+5. Reconcile all documentation and finish the corresponding manual checks.
+6. Return to the already-tracked cross-truck learning, shift-quality, fuel comparison and profile-inspection features when the foundations above are reliable.
