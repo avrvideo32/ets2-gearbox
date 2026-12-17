@@ -7832,7 +7832,8 @@ TEST_CASE(shifter_load_downshift_history_clears_after_accumulated_realistic_spee
 
 TEST_CASE(shifter_hillclimb_downshift_setting_can_disable_hillclimb_shift)
 {
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 5.0f;
     auto prepare_hillclimb = [&](Shifter& shifter, Config& config,
                                  AdaptiveLearner& learner) {
         // Thirty steady samples establish the delayed early response.
