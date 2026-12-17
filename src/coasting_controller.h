@@ -214,6 +214,17 @@ public:
         const Config& config,
         const std::function<void(const char*)>& logger);
 
+    // Emits a rate-limited status while the game-side Automatic handoff is
+    // pending. This is diagnostic only: it never changes mode or releases
+    // a safety hold based on elapsed time.
+    void update_automatic_handoff_diagnostics(
+        const InputDevice& input,
+        int current_gear,
+        float current_speed,
+        float elapsed_updates,
+        const Config& config,
+        const std::function<void(const char*)>& logger);
+
     bool accept_automatic_gear_selection(
         InputDevice& input,
         int confirmed_gear,
@@ -275,6 +286,15 @@ public:
     void reset(bool preserve_automatic_gearbox_handoff = true);
 
 private:
+    enum class AutomaticGearRejectionReason : std::uint8_t
+    {
+        none = 0,
+        invalid_gear_or_ratio,
+        below_rolling_floor,
+        below_configured_minimum,
+        predicted_rpm_out_of_range
+    };
+
     bool in_gear_coasting_ = false;
     bool cruise_sailing_pending_ = false;
     bool cruise_sailing_active_ = false;
@@ -284,6 +304,10 @@ private:
     bool automatic_gearbox_handoff_ = false;
     bool automatic_gearbox_wait_logged_ = false;
     int automatic_gearbox_rejected_gear_ = 0;
+    AutomaticGearRejectionReason automatic_gearbox_rejection_reason_ =
+        AutomaticGearRejectionReason::none;
+    float automatic_gearbox_wait_updates_ = 0.0f;
+    float automatic_gearbox_diagnostic_updates_ = 0.0f;
     std::uint64_t automatic_gearbox_toggle_sequence_ = 0;
     bool automatic_gearbox_return_pending_ = false;
     std::uint64_t automatic_gearbox_return_toggle_sequence_ = 0;
