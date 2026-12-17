@@ -392,7 +392,8 @@ bool CoastingController::should_start_cruise_sailing(
 
     const float speed = std::fabs(current_speed);
     const float overspeed = speed - cruise_target_speed;
-    // Enter only in a window separated from both restore exits by 0.5 m/s.
+    // Enter just above the set speed, with a small noise margin and headroom
+    // below the hard overspeed safety exit.
     // Outside this window, remain in gear rather than immediately selecting
     // neutral only to request restoration on the next telemetry frame.
     if (current_gear <= 1 || speed < MIN_SAILING_SPEED_MPS ||
