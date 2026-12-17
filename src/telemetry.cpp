@@ -1796,7 +1796,8 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
     }
 
     const auto try_load = [
-        this, &invalid_file_found, &discard_out_of_range_learning](
+        this, &invalid_file_found, &discard_out_of_range_learning,
+        &log_recovered_records](
         const std::string& path, bool legacy) -> bool
     {
         if (path.empty())
