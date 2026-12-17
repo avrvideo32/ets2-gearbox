@@ -31,6 +31,8 @@ Trace capture is independent of the regular text logger. Its frames are queued t
 | `max_forward_gear` | 16 | 1–32 | User-configured upper gear limit, further limited by the forward-gear count reported by the truck configuration. |
 | `takeoff_gear` | 1 | 1–8, then limited by available gears | Base takeoff gear. Cargo-mass logic can select a lower takeoff gear for heavy loads. |
 
+Strong acceleration adds at most 150 RPM to the configured upshift threshold; the effective normal upshift threshold is capped at 1,550 RPM after grade/load adjustments. The guarded early cruise-acceleration upshift additionally requires the next gear's predicted landing RPM to be at least 75 RPM above the adaptive economy floor.
+
 ## Multi-upshift
 
 | Key | Default | Clamped range | Current behavior |
@@ -57,7 +59,7 @@ Moving re-engagement selects a ratio-backed gear near 1250 RPM, capped at 1700 R
 
 In-gear coasting remains available outside cruise control. It requests up to the configured number of RPM-safe downshifts, one at a time, while remaining in a forward gear. It is suppressed during driver throttle, braking, the post-shift grace period, and sufficiently steep uphill grades. If no safe lower gear is available, no in-gear coasting shift is attempted.
 
-The separate neutral-recovery helper remains for a neutral state entered outside the normal coasting strategy. While moving above 2.5 m/s, recovery requires exact gearbox and differential ratios and selects a gear near 1250 RPM (capped at 1700 RPM) whose calculated landing RPM is at least 150 RPM below the configured engine RPM limit. If speed telemetry is invalid, ratios are unavailable, or no ratio-backed gear is safe, recovery is deferred rather than using a speed-only guess. At or below 2.5 m/s, the configured takeoff gear is used.
+The separate neutral-recovery helper remains for a neutral state entered outside the normal coasting strategy. While moving above 2.5 m/s, recovery requires exact gearbox and differential ratios and selects a gear near 1250 RPM (capped at 1700 RPM) whose calculated landing RPM is at least 150 RPM below the configured engine RPM limit. If speed telemetry is invalid, ratios are unavailable, or no ratio-backed gear is safe, recovery is deferred rather than using a speed-only guess. At or below 2.5 m/s, the configured takeoff gear is used. During cruise recovery, this upshift-safety gate does not suppress protective brake, low-RPM, or sustained-load downshifts; it continues to block unrelated upshifts until a safe recovery gear can be selected.
 
 Recovery holds the clutch while selecting the safe gear and advances one gear at a time, waiting for each gear telemetry acknowledgement before sending the next shift. The clutch is released only after the target is confirmed; a timeout or external gear change aborts the sequence and releases the clutch.
 

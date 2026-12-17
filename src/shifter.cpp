@@ -42,6 +42,7 @@ constexpr float CRUISE_ECONOMY_SPEED_LOSS_DELTA = 0.003f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED = 12.0f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED = 18.0f;
 constexpr float CRUISE_ECONOMY_TARGET_TOLERANCE_MPS = 0.5f;
+constexpr float CRUISE_ACCELERATION_UPSHIFT_LANDING_MARGIN_RPM = 75.0f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_GAIN_MPS = 0.15f;
 constexpr float NEUTRAL_RECOVERY_UPSHIFT_RPM = 1800.0f;
 constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
@@ -723,96 +724,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         post_neutral_hold_log_updates_ = 0.0f;
     }
 
-    if (coasting.is_post_neutral_recovery())
+    if (coasting.is_post_neutral_recovery() &&
+        post_shift_drive_grace_updates_ > 0.0f)
     {
-        if (post_shift_drive_grace_updates_ > 0)
-            return;
-
-        if (cruise)
-        {
-            const int target = find_post_neutral_cruise_gear(
-                g, effective_max_gear, s, cruise_target, context);
-            if (target > g)
-            {
-                post_neutral_hold_logged_ = false;
-                post_neutral_hold_log_updates_ = 0.0f;
-                const unsigned steps = static_cast<unsigned>(target - g);
-                if (!input.request_priority_gear_step(InputDevice::Command::gear_up))
-                    return;
-
-                const float current_landing =
-                    context.calculate_engine_rpm(target, s);
-                const float cruise_landing =
-                    context.calculate_engine_rpm(target, cruise_target);
-
-                shift_in_progress_ = true;
-                requested_gear_ = target;
-                shift_purpose_ = ShiftPurpose::automatic;
-                shift_wait_updates_ = 0;
-                set_multi_shift_active(steps > 1, g, steps > 1);
-
-                if (config.shift_logging && logger)
-                {
-                    char message[280];
-                    std::snprintf(
-                        message, sizeof(message),
-                        "EcoDrive: CRUISE RECOVERY %d -> %d | speed %.2f | cruise target %.2f m/s | landing RPM %.0f / %.0f | safe ceiling %.0f",
-                        g, target, s, cruise_target, current_landing,
-                        cruise_landing, post_neutral_recovery_rpm_ceiling(context));
-                    logger(message);
-                }
-            }
-            else if (config.shift_logging && logger &&
-                     (!post_neutral_hold_logged_ ||
-                      post_neutral_hold_log_updates_ <= 0.0f))
-            {
-                char message[280];
-                std::snprintf(
-                    message, sizeof(message),
-                    "EcoDrive: cruise recovery held | current gear %d | speed %.2f m/s | saved target %.2f m/s | candidates %d-%d checked | none are RPM-safe at both speeds (RPM limit %.0f)",
-                    g, s, cruise_target, g + 1, effective_max_gear,
-                    context.rpm_limit);
-                logger(message);
-                post_neutral_hold_logged_ = true;
-                post_neutral_hold_log_updates_ = 120.0f;
-            }
-
-            // Do not fall through to ordinary cruise-economy logic when the
-            // recovery selector cannot prove a safe gear at both speeds.
-            return;
-        }
-
-        if (r <= NEUTRAL_RECOVERY_EXIT_RPM)
-        {
-            coasting.set_post_neutral_recovery(false);
-        }
-        else if (r >= NEUTRAL_RECOVERY_UPSHIFT_RPM &&
-                 g < effective_max_gear &&
-                 !manual_brake_active)
-        {
-            // Without cruise, only take the immediate recovery upshift when
-            // the next gear is ratio-verified and safe at the current speed.
-            const float landing = context.calculate_engine_rpm(g + 1, s);
-            const float rpm_ceiling = post_neutral_recovery_rpm_ceiling(context);
-            if (context.has_ratio_for_gear(g + 1) &&
-                std::isfinite(landing) &&
-                landing >= POST_NEUTRAL_RECOVERY_MIN_RPM &&
-                landing <= rpm_ceiling &&
-                input.request_command(InputDevice::Command::gear_up))
-            {
-                shift_in_progress_ = true;
-                requested_gear_ = g + 1;
-                shift_purpose_ = ShiftPurpose::automatic;
-                shift_wait_updates_ = 0;
-            }
-            return;
-        }
-        else
-        {
-            // Keep the post-recovery gate active rather than letting an
-            // unrelated automatic upshift override the safe recovery plan.
-            return;
-        }
+        return;
     }
 
     float grade_rpm_bias = 0.0f;
@@ -1034,18 +949,111 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             return;
         }
     }
-    // Under meaningful acceleration, let the engine use more of its RPM
-    // range before shifting. Cruise economy remains on its separate lower-RPM
-    // path, and the final threshold is still capped at 2,000 RPM.
+
+    // Recovery may prefer a gear that is safe at both the current speed and
+    // saved cruise target. That preference must never suppress the protective
+    // brake/low-RPM/load downshifts handled above.
+    if (coasting.is_post_neutral_recovery())
+    {
+        if (cruise)
+        {
+            const int target = find_post_neutral_cruise_gear(
+                g, effective_max_gear, s, cruise_target, context);
+            if (target > g)
+            {
+                post_neutral_hold_logged_ = false;
+                post_neutral_hold_log_updates_ = 0.0f;
+                const unsigned steps = static_cast<unsigned>(target - g);
+                if (!input.request_priority_gear_step(InputDevice::Command::gear_up))
+                    return;
+
+                const float current_landing =
+                    context.calculate_engine_rpm(target, s);
+                const float cruise_landing =
+                    context.calculate_engine_rpm(target, cruise_target);
+
+                shift_in_progress_ = true;
+                requested_gear_ = target;
+                shift_purpose_ = ShiftPurpose::automatic;
+                shift_wait_updates_ = 0;
+                set_multi_shift_active(steps > 1, g, steps > 1);
+
+                if (config.shift_logging && logger)
+                {
+                    char message[280];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "EcoDrive: CRUISE RECOVERY %d -> %d | speed %.2f | cruise target %.2f m/s | landing RPM %.0f / %.0f | safe ceiling %.0f",
+                        g, target, s, cruise_target, current_landing,
+                        cruise_landing, post_neutral_recovery_rpm_ceiling(context));
+                    logger(message);
+                }
+            }
+            else if (config.shift_logging && logger &&
+                     (!post_neutral_hold_logged_ ||
+                      post_neutral_hold_log_updates_ <= 0.0f))
+            {
+                char message[280];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: cruise recovery held | current gear %d | speed %.2f m/s | saved target %.2f m/s | candidates %d-%d checked | none are RPM-safe at both speeds (RPM limit %.0f)",
+                    g, s, cruise_target, g + 1, effective_max_gear,
+                    context.rpm_limit);
+                logger(message);
+                post_neutral_hold_logged_ = true;
+                post_neutral_hold_log_updates_ = 120.0f;
+            }
+
+            // After the protective downshift checks above, do not fall through
+            // to ordinary cruise-economy logic when no recovery gear is safe.
+            return;
+        }
+
+        if (r <= NEUTRAL_RECOVERY_EXIT_RPM)
+        {
+            coasting.set_post_neutral_recovery(false);
+        }
+        else if (r >= NEUTRAL_RECOVERY_UPSHIFT_RPM &&
+                 g < effective_max_gear &&
+                 !manual_brake_active)
+        {
+            // Without cruise, only take the immediate recovery upshift when
+            // the next gear is ratio-verified and safe at the current speed.
+            const float landing = context.calculate_engine_rpm(g + 1, s);
+            const float rpm_ceiling = post_neutral_recovery_rpm_ceiling(context);
+            if (context.has_ratio_for_gear(g + 1) &&
+                std::isfinite(landing) &&
+                landing >= POST_NEUTRAL_RECOVERY_MIN_RPM &&
+                landing <= rpm_ceiling &&
+                input.request_command(InputDevice::Command::gear_up))
+            {
+                shift_in_progress_ = true;
+                requested_gear_ = g + 1;
+                shift_purpose_ = ShiftPurpose::automatic;
+                shift_wait_updates_ = 0;
+            }
+            return;
+        }
+        else
+        {
+            // Keep the post-recovery gate active rather than letting an
+            // unrelated automatic upshift override the safe recovery plan.
+            return;
+        }
+    }
+
+    // Strong acceleration gets a modest RPM allowance, not a 400 RPM
+    // extension. Keep the effective threshold in the established economy /
+    // drivability band even on steep grades or with heavy cargo.
     const float acceleration_rpm_bias =
         t >= MULTI_UPSHIFT_STRONG_THROTTLE &&
         speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN
-            ? 400.0f
+            ? 150.0f
             : 0.0f;
     const float normal_upshift_rpm = std::clamp(
         config.upshift_rpm + acceleration_rpm_bias +
             grade_rpm_bias * 0.35f + cargo_rpm_bias,
-        950.0f, 2000.0f);
+        950.0f, 1550.0f);
     
     const bool exact_landing_ok =
         g >= effective_max_gear ||
@@ -1124,8 +1132,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // Cruise normally holds the current ratio until near the set speed so
     // it does not trade away acceleration while still recovering speed. On a
     // strong, positive-speed pull, however, that rule can hold an unnecessarily
-    // low gear all the way to 2,000 RPM. Permit one conservative early upshift
-    // only when the next ratio retains a clear RPM margin above the economy floor.
+    // low gear well past the economy threshold. Permit one conservative early
+    // upshift when the next ratio remains safely above the adaptive economy floor.
     const bool cruise_acceleration_upshift =
         cruise &&
         !is_coasting &&
@@ -1133,7 +1141,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN &&
         r >= normal_upshift_rpm &&
         economy_landing_ok &&
-        next_economy_landing_rpm >= adaptive_floor + 150.0f;
+        next_economy_landing_rpm >=
+            adaptive_floor + CRUISE_ACCELERATION_UPSHIFT_LANDING_MARGIN_RPM;
     const bool cruise_speed_close_enough =
         std::isfinite(cruise_target) &&
         cruise_target > 0.1f &&
