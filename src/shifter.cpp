@@ -762,7 +762,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         context.grade_percent >= UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD &&
         t >= effective_hillclimb_throttle;
     const bool uphill_speed_stable =
-        speed_delta >= -CRUISE_SPEED_TOLERANCE;
+        speed_delta >= -CRUISE_ECONOMY_SPEED_LOSS_DELTA;
     // Never upshift while high-demand uphill speed is actually falling. If
     // speed is stable, allow the engine to work up to the power-shift ceiling.
     const bool uphill_upshift_block =
