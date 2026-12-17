@@ -326,18 +326,60 @@ namespace ecodrive
             device->on_active(active);
     }
 
-    void InputDevice::log_input_event(unsigned input_index, bool pressed) const
+    void InputDevice::record_emitted_event(unsigned input_index, bool pressed)
     {
+        if (emitted_event_write_ - emitted_event_read_ >= EMITTED_EVENT_CAPACITY)
+        {
+            ++emitted_event_read_;
+            ++emitted_event_dropped_;
+        }
+
+        InputEventRecord& record =
+            emitted_event_ring_[emitted_event_write_ % EMITTED_EVENT_CAPACITY];
+        record.sequence = ++emitted_event_sequence_;
+        record.input_index = input_index;
+        record.pressed = pressed;
+        ++emitted_event_write_;
+    }
+
+    std::size_t InputDevice::drain_emitted_events(
+        InputEventRecord* destination,
+        std::size_t capacity,
+        std::uint64_t& dropped_since_last_drain)
+    {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        dropped_since_last_drain =
+            emitted_event_dropped_ - emitted_event_dropped_reported_;
+        emitted_event_dropped_reported_ = emitted_event_dropped_;
+
+        if (!destination || capacity == 0)
+            return 0;
+
+        std::size_t count = 0;
+        while (emitted_event_read_ < emitted_event_write_ && count < capacity)
+        {
+            destination[count++] =
+                emitted_event_ring_[emitted_event_read_ % EMITTED_EVENT_CAPACITY];
+            ++emitted_event_read_;
+        }
+        return count;
+    }
+
+    void InputDevice::log_input_event(unsigned input_index, bool pressed)
+    {
+        record_emitted_event(input_index, pressed);
+
         const char* name = nullptr;
         switch (input_index)
         {
         case INPUT_GEAR_UP: name = "gearup"; break;
         case INPUT_GEAR_DOWN: name = "geardown"; break;
         case INPUT_NEUTRAL: name = "gear0"; break;
+        case INPUT_CRUISE_RESUME: name = "cruise_resume"; break;
         case INPUT_CLUTCH: name = "dclutch"; break;
         case INPUT_GEARBOX_MODE_TOGGLE: name = "transemi"; break;
         case INPUT_GEAR_DRIVE: name = "geardrive"; break;
-        default: return;
+        default: name = "unknown"; break;
         }
 
         char message[112];
@@ -486,6 +528,7 @@ namespace ecodrive
             event_info->value_bool.value = 1;
             release_input_index_ = INPUT_CRUISE_RESUME;
             release_pending_ = true;
+            log_input_event(INPUT_CRUISE_RESUME, true);
 
             {
                 char message[128];
@@ -530,6 +573,7 @@ namespace ecodrive
             event_info->value_bool.value = 1;
             release_input_index_ = INPUT_CRUISE_RESUME;
             release_pending_ = true;
+            log_input_event(INPUT_CRUISE_RESUME, true);
             log_message("EcoDrive: INPUT cruiectrlres -> PRESS (compat)");
             return SCS_RESULT_ok;
 
