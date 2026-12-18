@@ -88,8 +88,11 @@ public:
         float sim_throttle, bool driver_wants_drive, bool cruise_active,
         bool brake_active, const PowertrainContext& context) const;
     void observe_cruise_state(bool cruise_active);
+    void on_cruise_target_sample(
+        float previous_target_speed,
+        float target_speed,
+        float elapsed_updates);
     void on_neutralize_failed(InputDevice& input);
-    static constexpr float CRUISE_SAILING_MAX_OVERSPEED_MPS = 2.5f;
     // Start near the cruise set speed while filtering only small telemetry noise.
     static constexpr float CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS = 0.25f;
     static constexpr float CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS = 2.0f;
@@ -332,6 +335,9 @@ private:
     int restore_minimum_gear_ = 0;
 
     float remembered_cruise_speed_ = 0.0f;
+    // Blocks re-entry after cruise set-speed adjustments and successful
+    // cruise recovery so the newly resumed setpoint can settle.
+    float cruise_sailing_entry_hold_updates_ = 0.0f;
     float neutral_entry_speed_ = 0.0f;
     float neutral_entry_rpm_ = 0.0f;
 
