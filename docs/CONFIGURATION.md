@@ -24,14 +24,14 @@ Trace capture is independent of the regular text logger. Its frames are queued t
 
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
-| `upshift_rpm` | 1200 | 800–2500 RPM | Base threshold for normal upshifts. The runtime applies grade/load bias and then clamps the effective normal upshift threshold to 950–1550 RPM. |
+| `upshift_rpm` | 1200 | 800–2500 RPM | Base threshold for normal upshifts. Cargo and truck-specific learned biases may adjust it, but the effective normal upshift threshold is capped at 1300 RPM (minimum 950 RPM). Existing configs set above 1300 are safely capped by the controller. |
 | `downshift_rpm` | 900 | 500–2000 RPM | General low-RPM downshift threshold. The truck must be under sustained power demand with stable or falling speed. This value also contributes to the target RPM for brake and retarder downshifts. |
 | `min_upshift_throttle` | 0.10 | 0.01–1.00 | Minimum effective throttle for a normal automatic upshift. |
 | `automatic_shift_cooldown_ms` | 250 | 50–5000 ms | Minimum time between normal automatic upshifts. |
 | `max_forward_gear` | 16 | 1–32 | User-configured upper gear limit, further limited by the forward-gear count reported by the truck configuration. |
 | `takeoff_gear` | 1 | 1–8, then limited by available gears | Base takeoff gear. Cargo-mass logic can select a lower takeoff gear for heavy loads. |
 
-Strong acceleration adds at most 150 RPM to the configured normal upshift threshold; the effective normal upshift threshold is capped at 1,550 RPM after grade/load adjustments. Cruise acceleration below the set speed uses a separate rule: with strong throttle demand and rising road speed, it may upshift once the next gear's ratio-backed landing RPM is at or above the adaptive cruise floor. It does not wait for the higher normal upshift threshold or require an extra landing-RPM reserve above that floor. The adaptive floor, including truck-specific learned bias, is bounded to 950–1,200 RPM while adaptive learning is enabled. Speed-loss, failed-gear, load, uphill, braking, speed-limit and cooldown protections remain in force.
+The effective normal upshift threshold includes cargo and truck-specific learned bias, then is clamped to 950–1,300 RPM. Strong throttle does not add a separate 150 RPM allowance to ordinary shifts. The separate 1,550 RPM uphill hold limit applies only to uphill protection, not the normal upshift trigger. Cruise acceleration below the set speed uses a separate rule: with strong throttle demand and rising road speed, it may upshift once the next gear's ratio-backed landing RPM is at or above the adaptive cruise floor. It does not wait for the higher normal upshift threshold or require an extra landing-RPM reserve above that floor. The adaptive floor, including truck-specific learned bias, is bounded to 950–1,200 RPM while adaptive learning is enabled. Speed-loss, failed-gear, load, uphill, braking, speed-limit and cooldown protections remain in force.
 
 ## Multi-upshift
 
