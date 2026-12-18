@@ -31,7 +31,7 @@ Trace capture is independent of the regular text logger. Its frames are queued t
 | `max_forward_gear` | 16 | 1–32 | User-configured upper gear limit, further limited by the forward-gear count reported by the truck configuration. |
 | `takeoff_gear` | 1 | 1–8, then limited by available gears | Base takeoff gear. Cargo-mass logic can select a lower takeoff gear for heavy loads. |
 
-Strong acceleration adds at most 150 RPM to the configured upshift threshold; the effective normal upshift threshold is capped at 1,550 RPM after grade/load adjustments. The guarded early cruise-acceleration upshift additionally requires the next gear's predicted landing RPM to be at least 75 RPM above the adaptive economy floor.
+Strong acceleration adds at most 150 RPM to the configured normal upshift threshold; the effective normal upshift threshold is capped at 1,550 RPM after grade/load adjustments. Cruise acceleration below the set speed uses a separate rule: with strong throttle demand and rising road speed, it may upshift once the next gear's ratio-backed landing RPM is at or above the adaptive cruise floor. It does not wait for the higher normal upshift threshold or require an extra landing-RPM reserve above that floor. The adaptive floor, including truck-specific learned bias, is bounded to 950–1,200 RPM while adaptive learning is enabled. Speed-loss, failed-gear, load, uphill, braking, speed-limit and cooldown protections remain in force.
 
 ## Multi-upshift
 
