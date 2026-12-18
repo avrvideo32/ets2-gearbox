@@ -548,3 +548,13 @@ The following useful features are already tracked in **Future improvements — s
 5. Preserve and compare requested command intents, actually emitted input edges, and telemetry gear acknowledgements as separate replay outputs.
 6. Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity.
 7. Perform the outstanding M14/M22–M26 in-game validation, improve per-gear observation quality/outlier handling, and reconcile documentation before returning to the already-tracked learning and fuel-comparison features.
+
+### Latest log follow-up: `ecodrive13.log` — high RPM during gears 9–11 cruise acceleration
+
+- The 12-gear New Actros reaches 1,382 RPM before 9→10, 1,354 RPM before 10→11, and 1,391 RPM before 11→12 while accelerating toward an 80 km/h cruise target. The corresponding landing RPMs are approximately 1,077, 1,087 and 1,105 RPM.
+- The guarded early-cruise path still required the ordinary upshift threshold and an additional 75 RPM above the adaptive landing floor. Those overlapping conditions delayed the acceleration upshifts even when the next ratio was already safe at the configured cruise floor.
+- [x] Use the adaptive cruise floor for early strong-acceleration upshifts instead of the ordinary normal-upshift threshold. Require a valid next-gear ratio and a predicted landing RPM at or above the adaptive floor, but remove the extra 75 RPM reserve that caused unnecessary high-RPM holding.
+- [x] Keep the adaptive cruise floor, including truck-specific learned upshift bias, capped at 1,200 RPM with a 950 RPM lower bound. Ordinary non-cruise upshifts and protective load/uphill/speed-loss/braking/failed-gear guards remain unchanged.
+- [x] Add regression coverage for an early upshift below the configured 1,350 RPM normal threshold, a landing only slightly above the economy floor, a landing below the floor, and the 1,200 RPM ceiling after a positive truck-learning bias.
+- [ ] **In-game validation required:** repeat a loaded cruise acceleration run through gears 9–12. Check that the shifts happen earlier than in `ecodrive13.log`, landing RPM stays at or above the adaptive floor, speed continues recovering toward the cruise target, and no new 12→11→12 hunting or loaded-uphill weakness appears. Compare the shift RPM and speed-loss observations before changing the floor further.
+

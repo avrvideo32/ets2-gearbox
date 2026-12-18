@@ -42,7 +42,6 @@ constexpr float CRUISE_ECONOMY_SPEED_LOSS_DELTA = 0.003f;
 constexpr float CRUISE_ECONOMY_SPEED_LOSS_UPDATES_REQUIRED = 12.0f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_UPDATES_REQUIRED = 18.0f;
 constexpr float CRUISE_ECONOMY_TARGET_TOLERANCE_MPS = 0.5f;
-constexpr float CRUISE_ACCELERATION_UPSHIFT_LANDING_MARGIN_RPM = 75.0f;
 constexpr float CRUISE_ECONOMY_SPEED_RECOVERY_GAIN_MPS = 0.15f;
 constexpr float NEUTRAL_RECOVERY_UPSHIFT_RPM = 1800.0f;
 constexpr float NEUTRAL_RECOVERY_EXIT_RPM = 1600.0f;
@@ -1172,8 +1171,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     {
         adaptive_floor = learner.calculate_cruise_rpm_floor(
             g, speed_delta, t, config.cruise_economy_min_rpm);
+        // Truck-specific learned bias may refine the adaptive floor, but the
+        // cruise economy working band must remain bounded at 950-1200 RPM.
         adaptive_floor = std::clamp(
-            adaptive_floor + learned_upshift_rpm_bias, 950.0f, 1350.0f);
+            adaptive_floor + learned_upshift_rpm_bias, 950.0f, 1200.0f);
     }
     const bool failed_gear_blocked =
         cruise_block_updates_ > 0 && cruise_blocked_upshift_gear_ == g + 1;
@@ -1186,20 +1187,20 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         (std::isfinite(next_economy_landing_rpm) &&
          next_economy_landing_rpm >= adaptive_floor);
     // Cruise normally holds the current ratio until near the set speed so
-    // it does not trade away acceleration while still recovering speed. On a
-    // strong, positive-speed pull, however, that rule can hold an unnecessarily
-    // low gear well past the economy threshold. Permit one conservative early
-    // upshift when the next ratio remains safely above the adaptive economy floor.
+    // it does not trade away acceleration while recovering speed. Under strong,
+    // positive-speed acceleration, permit an early single-step upshift as soon
+    // as the next ratio can keep the engine at or above the adaptive cruise
+    // economy floor. Do not apply the ordinary upshift threshold or an extra
+    // landing-RPM reserve here: both were keeping gears 9-11 unnecessarily high.
     const bool cruise_acceleration_upshift =
         cruise &&
         !is_coasting &&
         !uphill_upshift_block &&
         t >= MULTI_UPSHIFT_STRONG_THROTTLE &&
         speed_delta >= MULTI_UPSHIFT_MIN_SPEED_GAIN &&
-        r >= normal_upshift_rpm &&
         economy_landing_ok &&
-        next_economy_landing_rpm >=
-            adaptive_floor + CRUISE_ACCELERATION_UPSHIFT_LANDING_MARGIN_RPM;
+        context.has_ratio_for_gear(g + 1) &&
+        next_economy_landing_rpm >= adaptive_floor;
     const bool cruise_speed_close_enough =
         std::isfinite(cruise_target) &&
         cruise_target > 0.1f &&
@@ -1240,8 +1241,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             char message[224];
             std::snprintf(
                 message, sizeof(message),
-                "EcoDrive: CRUISE acceleration upshift %d -> %d | RPM %.0f -> %.0f | speed %.2f / target %.2f m/s",
-                g, g + 1, r, next_economy_landing_rpm, s, cruise_target);
+                "EcoDrive: CRUISE acceleration upshift %d -> %d | RPM %.0f -> %.0f | floor %.0f | speed %.2f / target %.2f m/s",
+                g, g + 1, r, next_economy_landing_rpm, adaptive_floor, s, cruise_target);
             logger(message);
         }
         if (config.adaptive_learning_enabled && !learner.is_observation_pending())

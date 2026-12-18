@@ -7491,34 +7491,44 @@ TEST_CASE(shifter_allows_safe_cruise_acceleration_upshift_before_reaching_target
 {
     Config config;
     config.adaptive_learning_enabled = false;
+    // The configured normal threshold is intentionally higher than the
+    // observed current RPM: strong cruise acceleration must use its economy
+    // floor and ratio-backed landing check instead.
+    config.upshift_rpm = 1350.0f;
     Shifter shifter;
     InputDevice input;
     CoastingController coasting;
     AdaptiveLearner learner;
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context;
+    context.differential_ratio = 2.73f;
+    context.wheel_radius = 0.5f;
+    context.rpm_limit = 2300.0f;
+    context.forward_ratios = {
+        15.0f, 11.638f, 9.024f, 7.035f, 5.644f, 4.400f,
+        3.393f, 2.645f, 2.051f, 1.599f, 1.283f, 1.000f
+    };
 
-    // Cruise is still materially below its target, but the truck is pulling
-    // strongly, speed is rising, and the next ratio lands between 75 and
-    // 150 RPM above the economy floor. The smaller reserve should be enough.
-    constexpr float speed = 13.22f;
-    constexpr float cruise_target = 15.5f;
+    // Mirrors the New Actros 11th->12th ratio pair from ecodrive13.log:
+    // the next gear lands just above 1000 RPM while current RPM is below 1350.
+    constexpr float speed = 19.5f;
+    constexpr float cruise_target = 22.22f;
     constexpr float speed_delta = 0.02f;
     constexpr float throttle = 0.80f;
-    const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
-    const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
+    const float current_gear_rpm = context.calculate_engine_rpm(11, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(12, speed);
     CHECK(speed < cruise_target - 0.5f);
-    CHECK(current_gear_rpm >= config.upshift_rpm + 150.0f);
-    CHECK(current_gear_rpm < config.upshift_rpm + 400.0f);
-    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm + 75.0f);
-    CHECK(next_gear_rpm < config.cruise_economy_min_rpm + 150.0f);
+    CHECK(current_gear_rpm < config.upshift_rpm);
+    CHECK(current_gear_rpm > config.cruise_economy_min_rpm);
+    CHECK(next_gear_rpm >= config.cruise_economy_min_rpm);
+    CHECK(next_gear_rpm < config.cruise_economy_min_rpm + 75.0f);
 
     shifter.update_automatic_shifter(
-        input, 4, current_gear_rpm, speed, speed_delta, throttle, 0.0f,
-        true, cruise_target, true, 1, false, 6,
+        input, 11, current_gear_rpm, speed, speed_delta, throttle, 0.0f,
+        true, cruise_target, true, 1, false, 12,
         config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.requested_gear(), 12);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
 
     scs_input_event_t event{};
@@ -7562,7 +7572,7 @@ TEST_CASE(shifter_keeps_current_cruise_gear_when_speed_is_falling_under_load)
         SCS_RESULT_not_found);
 }
 
-TEST_CASE(shifter_requires_extra_landing_rpm_margin_for_early_cruise_upshift)
+TEST_CASE(shifter_allows_early_cruise_upshift_without_extra_landing_reserve)
 {
     Config config;
     config.adaptive_learning_enabled = false;
@@ -7581,8 +7591,39 @@ TEST_CASE(shifter_requires_extra_landing_rpm_margin_for_early_cruise_upshift)
     CHECK(next_gear_rpm >= config.cruise_economy_min_rpm);
     CHECK(next_gear_rpm < config.cruise_economy_min_rpm + 75.0f);
 
-    // The next gear is technically above the economy floor, but does not have
-    // enough reserve to justify an early upshift while still below target.
+    // A landing just above the economy floor is safe. The old extra 75 RPM
+    // reserve unnecessarily kept the current gear during cruise acceleration.
+    shifter.update_automatic_shifter(
+        input, 5, current_gear_rpm, speed, 0.02f, 0.80f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+}
+
+
+TEST_CASE(shifter_blocks_early_cruise_upshift_when_landing_is_below_adaptive_floor)
+{
+    Config config;
+    config.adaptive_learning_enabled = false;
+    config.cruise_economy_min_rpm = 1200.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    constexpr float speed = 17.8f;
+    constexpr float cruise_target = 22.0f;
+    const float current_gear_rpm = context.calculate_engine_rpm(5, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(6, speed);
+    CHECK(current_gear_rpm > config.upshift_rpm);
+    CHECK(next_gear_rpm < config.cruise_economy_min_rpm);
+
+    // Strong acceleration is not permission to lug the engine: the next
+    // ratio must still land at or above the configured cruise floor.
     shifter.update_automatic_shifter(
         input, 5, current_gear_rpm, speed, 0.02f, 0.80f, 0.0f,
         true, cruise_target, true, 1, false, 6,
@@ -7595,6 +7636,37 @@ TEST_CASE(shifter_requires_extra_landing_rpm_margin_for_early_cruise_upshift)
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 }
+
+
+TEST_CASE(shifter_caps_learned_cruise_floor_at_1200_rpm)
+{
+    Config config;
+    config.cruise_economy_min_rpm = 1200.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.learned_upshift_rpm_bias = 75.0f;
+
+    constexpr float speed = 18.1f;
+    constexpr float cruise_target = 22.0f;
+    const float current_gear_rpm = context.calculate_engine_rpm(5, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(6, speed);
+    CHECK(next_gear_rpm >= 1200.0f);
+    CHECK(next_gear_rpm < 1275.0f);
+
+    // The truck-specific positive bias must not push the live cruise floor
+    // above the learner's documented 1200 RPM upper bound.
+    shifter.update_automatic_shifter(
+        input, 5, current_gear_rpm, speed, 0.02f, 0.80f, 0.0f,
+        true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+}
+
 
 TEST_CASE(shifter_blocks_cruise_economy_upshift_while_materially_below_cruise_target)
 {
