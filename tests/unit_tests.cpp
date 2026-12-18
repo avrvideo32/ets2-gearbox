@@ -7499,26 +7499,36 @@ TEST_CASE(shifter_allows_safe_cruise_acceleration_upshift_before_reaching_target
     InputDevice input;
     CoastingController coasting;
     AdaptiveLearner learner;
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context;
+    context.differential_ratio = 2.73f;
+    context.wheel_radius = 0.5f;
+    context.rpm_limit = 2300.0f;
+    context.forward_ratios = {
+        15.0f, 11.638f, 9.024f, 7.035f, 5.644f, 4.400f,
+        3.393f, 2.645f, 2.051f, 1.599f, 1.283f, 1.000f
+    };
 
-    constexpr float speed = 11.6f;
-    constexpr float cruise_target = 15.5f;
+    // Mirrors the New Actros 11th->12th ratio pair from ecodrive13.log:
+    // the next gear lands just above 1000 RPM while current RPM is below 1350.
+    constexpr float speed = 19.5f;
+    constexpr float cruise_target = 22.22f;
     constexpr float speed_delta = 0.02f;
     constexpr float throttle = 0.80f;
-    const float current_gear_rpm = context.calculate_engine_rpm(4, speed);
-    const float next_gear_rpm = context.calculate_engine_rpm(5, speed);
+    const float current_gear_rpm = context.calculate_engine_rpm(11, speed);
+    const float next_gear_rpm = context.calculate_engine_rpm(12, speed);
     CHECK(speed < cruise_target - 0.5f);
     CHECK(current_gear_rpm < config.upshift_rpm);
     CHECK(current_gear_rpm > config.cruise_economy_min_rpm);
     CHECK(next_gear_rpm >= config.cruise_economy_min_rpm);
+    CHECK(next_gear_rpm < config.cruise_economy_min_rpm + 75.0f);
 
     shifter.update_automatic_shifter(
-        input, 4, current_gear_rpm, speed, speed_delta, throttle, 0.0f,
-        true, cruise_target, true, 1, false, 6,
+        input, 11, current_gear_rpm, speed, speed_delta, throttle, 0.0f,
+        true, cruise_target, true, 1, false, 12,
         config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.requested_gear(), 12);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
 
     scs_input_event_t event{};
