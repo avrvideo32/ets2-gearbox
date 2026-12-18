@@ -1173,8 +1173,6 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
                     restore_reason = "cruise-control torque demand";
                 else if (cruise_cancel_exit)
                     restore_reason = "cruise control cancelled";
-                else if (overspeed_exit)
-                    restore_reason = "cruise overspeed safety threshold";
                 else
                     restore_reason = "effective-torque or low-speed safety request";
 
