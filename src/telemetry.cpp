@@ -1138,10 +1138,6 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             const bool driver_exit =
                 manual_driver_wants_drive() ||
                 driver_throttle > THROTTLE_RELEASE_THRESHOLD;
-            const bool brake_exit =
-                shifter_.is_brake_active() ||
-                context.motor_brake_active ||
-                context.retarder_level > 0;
             const bool cruise_demand_exit =
                 cruise_active() && sim_throttle > 0.05f;
             const bool cruise_cancel_exit =
@@ -1154,21 +1150,18 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
                     sim_throttle,
                     manual_driver_wants_drive(),
                     cruise_active(),
-                    shifter_.is_brake_active(),
+                    false,
                     context))
             {
                 const bool resume_cruise =
-                    !brake_exit && !cruise_cancel_exit &&
+                    !cruise_cancel_exit &&
                     (driver_exit || cruise_demand_exit);
                 const bool force_restore =
-                    driver_exit || brake_exit || cruise_demand_exit ||
-                    cruise_cancel_exit;
+                    driver_exit || cruise_demand_exit || cruise_cancel_exit;
 
                 const char* restore_reason = nullptr;
                 if (driver_exit)
                     restore_reason = "driver pedal request";
-                else if (brake_exit)
-                    restore_reason = "brake/retarder safety exit";
                 else if (cruise_demand_exit)
                     restore_reason = "cruise-control torque demand";
                 else if (cruise_cancel_exit)
