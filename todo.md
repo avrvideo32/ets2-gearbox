@@ -572,7 +572,7 @@ The following useful features are already tracked in **Future improvements — s
 ### PR #56 follow-up — service braking during Neutral cruise sailing
 
 - [x] Remove service-brake pedal input as a Neutral-sailing recovery trigger. A brief brake tap now slows the truck without selecting a gear or ending Neutral sailing.
-- [x] Keep retarder and motor-brake requests as separate recovery triggers because their intended engine-braking effect requires a connected drivetrain.
-- [x] Keep low-speed recovery unchanged.
-- [x] Add regression coverage and manual scenario M32.
-- [ ] In-game validation: briefly brake while sailing, confirm Neutral/Automatic remains active, then verify low-speed recovery and retarder/motor-brake behavior separately.
+- [x] Ignore automatic retarder and engine-brake activity as Neutral-sailing entry blockers and recovery triggers, matching the user's automatic-assist setup.
+- [x] Keep low-speed safety recovery unchanged.
+- [x] Add regression coverage for service brake, retarder and engine-brake activity during Neutral sailing.
+- [ ] In-game validation: confirm service brake, automatic retarder and automatic engine brake do not engage a gear while sailing; separately verify accelerator recovery and low-speed safety recovery.
