@@ -1138,12 +1138,6 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             const bool driver_exit =
                 manual_driver_wants_drive() ||
                 driver_throttle > THROTTLE_RELEASE_THRESHOLD;
-            // Service-brake taps are allowed during Neutral sailing. Engine
-            // braking still requests a gear because it cannot provide its
-            // intended retardation while the transmission is in Neutral.
-            const bool engine_brake_exit =
-                context.motor_brake_active ||
-                context.retarder_level > 0;
             const bool cruise_demand_exit =
                 cruise_active() && sim_throttle > 0.05f;
             const bool cruise_cancel_exit =
@@ -1160,17 +1154,14 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
                     context))
             {
                 const bool resume_cruise =
-                    !engine_brake_exit && !cruise_cancel_exit &&
+                    !cruise_cancel_exit &&
                     (driver_exit || cruise_demand_exit);
                 const bool force_restore =
-                    driver_exit || engine_brake_exit || cruise_demand_exit ||
-                    cruise_cancel_exit;
+                    driver_exit || cruise_demand_exit || cruise_cancel_exit;
 
                 const char* restore_reason = nullptr;
                 if (driver_exit)
                     restore_reason = "driver pedal request";
-                else if (engine_brake_exit)
-                    restore_reason = "retarder/motor-brake request";
                 else if (cruise_demand_exit)
                     restore_reason = "cruise-control torque demand";
                 else if (cruise_cancel_exit)
