@@ -3597,6 +3597,38 @@ TEST_CASE(cruise_sailing_starts_as_soon_as_speed_exceeds_target_with_released_pe
         true, config, context));
 }
 
+TEST_CASE(cruise_sailing_waits_three_seconds_after_each_cruise_speed_decrease)
+{
+    Config config;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    // The first decrease starts a three-second hold.
+    coasting.on_cruise_target_sample(20.0f, 19.0f, 1.0f);
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12,
+        19.5f, 19.0f, true, config, context));
+
+    // A second decrease during that window restarts the full hold.
+    coasting.on_cruise_target_sample(19.0f, 19.0f, 179.0f);
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12,
+        19.5f, 19.0f, true, config, context));
+    coasting.on_cruise_target_sample(19.0f, 18.0f, 1.0f);
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12,
+        18.5f, 18.0f, true, config, context));
+
+    coasting.on_cruise_target_sample(18.0f, 18.0f, 179.0f);
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12,
+        18.5f, 18.0f, true, config, context));
+    coasting.on_cruise_target_sample(18.0f, 18.0f, 1.0f);
+    CHECK(coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 12,
+        18.5f, 18.0f, true, config, context));
+}
+
 TEST_CASE(cruise_sailing_start_rejects_speeds_outside_the_valid_hysteresis_window)
 {
     Config config;
@@ -3691,9 +3723,12 @@ TEST_CASE(cruise_sailing_waits_for_driver_input_and_honors_safety_exits)
     CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 20.0f, 0.0f, 0.0f, false, false, false, context));
 
-    // The hard overspeed and low-speed limits remain automatic safety exits.
-    CHECK(coasting.should_restore_from_cruise_sailing(
+    // Exceeding the saved cruise target alone must not end free coasting.
+    // Low speed remains an automatic safety exit.
+    CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 22.6f, 0.0f, 0.0f, false, false, false, context));
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 30.0f, 0.0f, 0.0f, false, false, false, context));
     CHECK(coasting.should_restore_from_cruise_sailing(
         0, 2.0f, 0.0f, 0.0f, false, false, false, context));
 
@@ -4335,7 +4370,8 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
     // starts the Automatic recovery.
     coasting.start_restore_if_needed(
         input, 0, 22.0f, 0.20f, false, true, false,
-        1, 6, config, logger, context);
+        1, 6, config, logger, context,
+        true, true, "driver pedal request");
     CHECK(coasting.is_restore_in_progress());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK_EQ(coasting.restore_target_gear(), 6);
@@ -4433,6 +4469,32 @@ TEST_CASE(coasting_automatic_handoff_accepts_dynamic_safe_gear_after_drive_is_em
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Cruise must resume after the pedal-triggered recovery returns to
+    // Sequential, and the just-resumed target must not immediately re-enter
+    // Neutral while the speed settles.
+    CHECK(!coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 4,
+        14.4f, 14.0f, true, config, context));
+    coasting.on_cruise_target_sample(0.0f, 14.0f, 180.0f);
+    CHECK(coasting.should_start_cruise_sailing(
+        false, 0.0f, false, 0.0f, 0.0f, 4,
+        14.4f, 14.0f, true, config, context));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 3u);
     CHECK_EQ(event.value_bool.value, 0);
 }
 
