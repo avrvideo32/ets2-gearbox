@@ -567,3 +567,12 @@ The following useful features are already tracked in **Future improvements — s
 - [x] Debounce cruise set-speed decreases for three seconds, restarting the holdoff after each additional decrease. The holdoff is measured in update-equivalents and does not erase itself when the game clears cruise to zero on Neutral entry.
 - [x] Add regression coverage for overspeed-only Neutral retention, repeated cruise-speed decreases, pedal recovery cruise resume, and the post-resume sailing holdoff.
 - [ ] **In-game validation required:** use a downhill long enough to exceed the saved cruise target by more than 5 m/s without accelerator input; confirm EcoDrive remains in Neutral until pedal/power demand or a brake/retarder intervention. Then test quick multiple cruise set-speed decreases and a pedal recovery; confirm cruise resumes once, with no immediate Neutral re-entry.
+
+
+### PR #56 follow-up — service braking during Neutral cruise sailing
+
+- [x] Remove service-brake pedal input as a Neutral-sailing recovery trigger. A brief brake tap now slows the truck without selecting a gear or ending Neutral sailing.
+- [x] Keep retarder and motor-brake requests as separate recovery triggers because their intended engine-braking effect requires a connected drivetrain.
+- [x] Keep low-speed recovery unchanged.
+- [x] Add regression coverage and manual scenario M32.
+- [ ] In-game validation: briefly brake while sailing, confirm Neutral/Automatic remains active, then verify low-speed recovery and retarder/motor-brake behavior separately.
