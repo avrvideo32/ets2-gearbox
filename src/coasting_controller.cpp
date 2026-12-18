@@ -12,6 +12,7 @@ constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 constexpr float IN_GEAR_COASTING_MIN_SPEED = 4.5f;
 constexpr float NEUTRAL_COASTING_RESTORE_SPEED = 2.5f;
 constexpr float RESTORE_THROTTLE_DEBOUNCE_UPDATES = 4.0f;
+constexpr float CRUISE_SAILING_ENTRY_HOLD_UPDATES = 180.0f; // 3 seconds at 60 Hz
 constexpr float COAST_DOWNSHIFT_RPM_MARGIN = 200.0f;
 constexpr float COAST_DOWNSHIFT_FALLBACK_RATIO = 1.20f;
 constexpr unsigned MAX_NEUTRAL_RESTORE_FAILURES = 3;
@@ -382,7 +383,8 @@ bool CoastingController::should_start_cruise_sailing(
 
     if (!config.cruise_sailing_enabled || shift_in_progress ||
         in_gear_coasting_ || cruise_sailing_pending_ || cruise_sailing_active_ ||
-        restore_in_progress_ || !cruise_active)
+        restore_in_progress_ || cruise_sailing_entry_hold_updates_ > 0.0f ||
+        !cruise_active)
         return false;
 
     if (!std::isfinite(current_speed) || !std::isfinite(cruise_target_speed) ||
@@ -473,18 +475,44 @@ bool CoastingController::should_restore_from_cruise_sailing(
     if (!std::isfinite(current_speed) || remembered_cruise_speed_ <= 0.1f)
         return false;
 
-    // The saved cruise target is a reference, not a command to re-engage.
-    // Stay in Neutral as speed falls through that target; restore only for a
-    // driver/power request or the hard overspeed / low-speed safety exits.
-    const float speed = std::fabs(current_speed);
-    return speed >= remembered_cruise_speed_ + CRUISE_SAILING_MAX_OVERSPEED_MPS ||
-           speed <= NEUTRAL_COASTING_RESTORE_SPEED;
+    // The saved cruise target is only a reference. Do not select a gear
+    // simply because downhill speed exceeds it: remain in Neutral until the
+    // driver/power request, a brake/retarder intervention, or the low-speed
+    // safety exit above requests recovery.
+    return std::fabs(current_speed) <= NEUTRAL_COASTING_RESTORE_SPEED;
 }
 
 void CoastingController::observe_cruise_state(bool cruise_active)
 {
     if (cruise_sailing_active_ && cruise_active)
         cruise_active_seen_during_sailing_ = true;
+}
+
+void CoastingController::on_cruise_target_sample(
+    float previous_target_speed,
+    float target_speed,
+    float elapsed_updates)
+{
+    const float elapsed = std::isfinite(elapsed_updates)
+        ? std::max(0.0f, elapsed_updates)
+        : 0.0f;
+
+    // Only compare two active setpoints. Neutral sailing itself clears the
+    // game's cruise channel to zero; that transition must not erase a pending
+    // set-speed debounce.
+    if (std::isfinite(previous_target_speed) &&
+        std::isfinite(target_speed) &&
+        previous_target_speed > 0.1f &&
+        target_speed > 0.1f &&
+        target_speed < previous_target_speed - 0.1f)
+    {
+        cruise_sailing_entry_hold_updates_ =
+            CRUISE_SAILING_ENTRY_HOLD_UPDATES;
+        return;
+    }
+
+    cruise_sailing_entry_hold_updates_ = std::max(
+        0.0f, cruise_sailing_entry_hold_updates_ - elapsed);
 }
 
 void CoastingController::on_neutralize_failed(InputDevice& input)
@@ -802,6 +830,9 @@ void CoastingController::update_restore_logic(
         post_neutral_recovery_ = true;
 
         const bool resume_cruise = resume_cruise_after_restore_;
+        if (resume_cruise)
+            cruise_sailing_entry_hold_updates_ =
+                CRUISE_SAILING_ENTRY_HOLD_UPDATES;
         resume_cruise_after_restore_ = false;
         cruise_sailing_pending_ = false;
         cruise_sailing_active_ = false;
@@ -1273,6 +1304,9 @@ bool CoastingController::accept_automatic_gear_selection(
         ? resume_cruise_after_restore_
         : remembered_cruise_speed_ > 0.10f &&
           !cruise_active_seen_during_sailing_;
+    if (resume_cruise)
+        cruise_sailing_entry_hold_updates_ =
+            CRUISE_SAILING_ENTRY_HOLD_UPDATES;
 
     input.cancel_gear_command();
     input.cancel_gear_drive_command();
@@ -1590,6 +1624,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const int saved_restore_target = restore_target_gear_;
     const int saved_restore_minimum = restore_minimum_gear_;
     const float saved_cruise_speed = remembered_cruise_speed_;
+    const float saved_cruise_entry_hold = cruise_sailing_entry_hold_updates_;
     const float saved_neutral_entry_speed = neutral_entry_speed_;
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
     const bool saved_cruise_sailing_active = cruise_sailing_active_;
@@ -1613,6 +1648,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
 
     remembered_gear_ = 0;
     remembered_cruise_speed_ = 0.0f;
+    cruise_sailing_entry_hold_updates_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
     cruise_sailing_pending_ = false;
@@ -1666,6 +1702,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     {
         remembered_gear_ = saved_remembered_gear;
         remembered_cruise_speed_ = saved_cruise_speed;
+        cruise_sailing_entry_hold_updates_ = saved_cruise_entry_hold;
         neutral_entry_speed_ = saved_neutral_entry_speed;
         neutral_entry_rpm_ = saved_neutral_entry_rpm;
         cruise_sailing_active_ = saved_cruise_sailing_active;
