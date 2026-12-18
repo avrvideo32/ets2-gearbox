@@ -1135,9 +1135,6 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
     {
         if (coasting_.is_cruise_sailing())
         {
-            const float cruise_target = coasting_.remembered_cruise_speed();
-            const bool overspeed_exit = cruise_target > 0.1f &&
-                speed_abs >= cruise_target + CoastingController::CRUISE_SAILING_MAX_OVERSPEED_MPS;
             const bool driver_exit =
                 manual_driver_wants_drive() ||
                 driver_throttle > THROTTLE_RELEASE_THRESHOLD;
@@ -1161,11 +1158,11 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
                     context))
             {
                 const bool resume_cruise =
-                    !driver_exit && !brake_exit && !cruise_cancel_exit &&
-                    overspeed_exit;
+                    !brake_exit && !cruise_cancel_exit &&
+                    (driver_exit || cruise_demand_exit);
                 const bool force_restore =
                     driver_exit || brake_exit || cruise_demand_exit ||
-                    cruise_cancel_exit || overspeed_exit;
+                    cruise_cancel_exit;
 
                 const char* restore_reason = nullptr;
                 if (driver_exit)
@@ -1881,6 +1878,8 @@ void Telemetry::on_frame_end()
     // the initial activation transition.
     if (cruise > CRUISE_ACTIVE_SPEED_THRESHOLD)
         input_device_.notify_cruise_active();
+
+    coasting_.on_cruise_target_sample(previous_cruise_, cruise, elapsed_updates);
 
     if (cruise != previous_cruise_)
     {
