@@ -3580,13 +3580,14 @@ TEST_CASE(cruise_sailing_starts_as_soon_as_speed_exceeds_target_with_released_pe
         false, 0.0f, false, 0.0f, 0.0f, 1, 21.0f, 20.0f,
         true, config, context));
 
+    // Automatic engine-brake and retarder activity must not block sailing.
     context.motor_brake_active = true;
-    CHECK(!coasting.should_start_cruise_sailing(
+    CHECK(coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
     context.motor_brake_active = false;
     context.retarder_level = 1;
-    CHECK(!coasting.should_start_cruise_sailing(
+    CHECK(coasting.should_start_cruise_sailing(
         false, 0.0f, false, 0.0f, 0.0f, 12, 21.0f, 20.0f,
         true, config, context));
 
@@ -3742,10 +3743,14 @@ TEST_CASE(cruise_sailing_waits_for_driver_input_and_honors_safety_exits)
     CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 21.5f, 0.0f, 0.0f, false, false, true, context));
 
-    // Engine braking remains a separate recovery request.
+    // Automatic engine-brake and retarder activity do not end Neutral sailing.
     PowertrainContext engine_brake_context = context;
     engine_brake_context.motor_brake_active = true;
-    CHECK(coasting.should_restore_from_cruise_sailing(
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 21.5f, 0.0f, 0.0f, false, false, false, engine_brake_context));
+    engine_brake_context.motor_brake_active = false;
+    engine_brake_context.retarder_level = 2;
+    CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 21.5f, 0.0f, 0.0f, false, false, false, engine_brake_context));
 
     // Direct restore calls must not reintroduce the removed saved-speed exit.
