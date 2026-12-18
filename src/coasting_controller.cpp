@@ -379,6 +379,7 @@ bool CoastingController::should_start_cruise_sailing(
     float current_speed, float cruise_target_speed, bool cruise_active,
     const Config& config, const PowertrainContext& context) const
 {
+    (void)context; // Automatic retarder/engine-brake inputs do not block Neutral sailing.
     constexpr float MIN_SAILING_SPEED_MPS = 8.0f;
 
     if (!config.cruise_sailing_enabled || shift_in_progress ||
@@ -404,7 +405,6 @@ bool CoastingController::should_start_cruise_sailing(
         return false;
 
     if (drive_grace_updates > 0.0f || brake_active ||
-        context.motor_brake_active || context.retarder_level > 0 ||
         driver_throttle > THROTTLE_RELEASE_THRESHOLD ||
         sim_throttle > THROTTLE_RELEASE_THRESHOLD)
         return false;
@@ -460,6 +460,8 @@ bool CoastingController::should_restore_from_cruise_sailing(
     float sim_throttle, bool driver_wants_drive, bool cruise_active,
     bool brake_active, const PowertrainContext& context) const
 {
+    (void)brake_active;
+    (void)context; // Retarder and motor-brake activity must not end Neutral sailing.
     constexpr float EFFECTIVE_THROTTLE_DEMAND = 0.05f;
 
     if (!cruise_sailing_active_ || current_gear != 0 || restore_in_progress_)
@@ -467,7 +469,6 @@ bool CoastingController::should_restore_from_cruise_sailing(
 
     if (driver_wants_drive ||
         (std::isfinite(driver_throttle) && driver_throttle > THROTTLE_RELEASE_THRESHOLD) ||
-        context.motor_brake_active || context.retarder_level > 0 ||
         (std::isfinite(sim_throttle) && sim_throttle > EFFECTIVE_THROTTLE_DEMAND) ||
         (cruise_active_seen_during_sailing_ && !cruise_active))
         return true;
@@ -477,8 +478,7 @@ bool CoastingController::should_restore_from_cruise_sailing(
 
     // The saved cruise target is only a reference. Do not select a gear
     // simply because downhill speed exceeds it: remain in Neutral until the
-    // driver/power request, a brake/retarder intervention, or the low-speed
-    // safety exit above requests recovery.
+    // driver/power request or the low-speed safety exit above requests recovery.
     return std::fabs(current_speed) <= NEUTRAL_COASTING_RESTORE_SPEED;
 }
 
