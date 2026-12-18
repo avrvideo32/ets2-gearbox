@@ -58,7 +58,7 @@ The plugin registers its own semantic input device and sends gear, neutral, clut
 | `transemi` | Toggle between Sequential and Automatic for the neutral-sailing handoff. |
 | `geardrive` | Select Drive while ETS2 is handling gear selection in Automatic. |
 | `dclutch` | Hold/release the clutch during plugin-managed recovery. |
-| `cruiectrlres` | Resume cruise after a safe gear has been confirmed. |
+| `cruiectrlres` | Request cruise resume when the recovery policy allows it, after safe gear selection. |
 
 Keep your normal **accelerator/throttle** control assigned in ETS2, whether it is a keyboard key, controller trigger, or pedal. When cruise sailing has put the truck in Neutral, pressing the accelerator is the driver's request to re-engage: EcoDrive exits Neutral and starts the safe gear-restoration path. It selects a gear appropriate for current road speed and transmission ratios; it does not simply force the previously remembered gear, and it does not generate throttle input on the driver's behalf. Your normal brake and cruise-control bindings should also remain available for ordinary driving and safety intervention.
 
