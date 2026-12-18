@@ -8611,6 +8611,29 @@ TEST_CASE(shifter_strong_acceleration_keeps_normal_upshift_in_the_economy_band)
     CHECK(at_threshold_shifter.is_shift_in_progress());
 }
 
+TEST_CASE(shifter_caps_normal_upshift_threshold_at_1300_rpm)
+{
+    Config config;
+    config.multi_upshift_enabled = false;
+    config.upshift_rpm = 1350.0f;
+    const PowertrainContext context = standard_powertrain();
+
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+
+    // The user's existing 1350 RPM config is retained, but the controller's
+    // normal upshift threshold is now capped at 1300 RPM.
+    shifter.update_automatic_shifter(
+        input, 3, 1301.0f, 15.0f, 0.10f, 0.20f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+}
+
 TEST_CASE(shifter_applies_only_bounded_learned_rpm_threshold_adjustments)
 {
     Config config;
