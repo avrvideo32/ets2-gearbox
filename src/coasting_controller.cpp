@@ -467,7 +467,7 @@ bool CoastingController::should_restore_from_cruise_sailing(
 
     if (driver_wants_drive ||
         (std::isfinite(driver_throttle) && driver_throttle > THROTTLE_RELEASE_THRESHOLD) ||
-        brake_active || context.motor_brake_active || context.retarder_level > 0 ||
+        context.motor_brake_active || context.retarder_level > 0 ||
         (std::isfinite(sim_throttle) && sim_throttle > EFFECTIVE_THROTTLE_DEMAND) ||
         (cruise_active_seen_during_sailing_ && !cruise_active))
         return true;
