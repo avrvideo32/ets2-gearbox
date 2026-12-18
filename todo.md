@@ -558,3 +558,12 @@ The following useful features are already tracked in **Future improvements — s
 - [x] Add regression coverage for an early upshift below the configured 1,350 RPM normal threshold, a landing only slightly above the economy floor, a landing below the floor, and the 1,200 RPM ceiling after a positive truck-learning bias.
 - [ ] **In-game validation required:** repeat a loaded cruise acceleration run through gears 9–12. Check that the shifts happen earlier than in `ecodrive13.log`, landing RPM stays at or above the adaptive floor, speed continues recovering toward the cruise target, and no new 12→11→12 hunting or loaded-uphill weakness appears. Compare the shift RPM and speed-loss observations before changing the floor further.
 
+
+
+### P1 log follow-up — cruise-sailing recovery and set-speed debounce (`ecodrive15.log`)
+
+- [x] Remove the saved-cruise-target overspeed trigger as a reason to leave Neutral. On the downhill sequence around line 1295, it caused Automatic to select 12th before the driver requested power. Brake, retarder/motor-brake, cruise torque demand and low-speed safety exits remain.
+- [x] Resume the saved cruise target after a driver-pedal recovery once a safe forward gear and the original gearbox mode are confirmed. Prevent immediate re-entry into Neutral for three seconds after a successful resume.
+- [x] Debounce cruise set-speed decreases for three seconds, restarting the holdoff after each additional decrease. The holdoff is measured in update-equivalents and does not erase itself when the game clears cruise to zero on Neutral entry.
+- [x] Add regression coverage for overspeed-only Neutral retention, repeated cruise-speed decreases, pedal recovery cruise resume, and the post-resume sailing holdoff.
+- [ ] **In-game validation required:** use a downhill long enough to exceed the saved cruise target by more than 5 m/s without accelerator input; confirm EcoDrive remains in Neutral until pedal/power demand or a brake/retarder intervention. Then test quick multiple cruise set-speed decreases and a pedal recovery; confirm cruise resumes once, with no immediate Neutral re-entry.
