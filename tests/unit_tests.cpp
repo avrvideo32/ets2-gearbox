@@ -3738,8 +3738,15 @@ TEST_CASE(cruise_sailing_waits_for_driver_input_and_honors_safety_exits)
         0, 21.5f, 0.0f, 0.1f, false, false, false, context));
     CHECK(coasting.should_restore_from_cruise_sailing(
         0, 21.5f, 0.0f, 0.0f, true, false, false, context));
-    CHECK(coasting.should_restore_from_cruise_sailing(
+    // A service-brake tap must not end Neutral sailing.
+    CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 21.5f, 0.0f, 0.0f, false, false, true, context));
+
+    // Engine braking remains a separate recovery request.
+    PowertrainContext engine_brake_context = context;
+    engine_brake_context.motor_brake_active = true;
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 21.5f, 0.0f, 0.0f, false, false, false, engine_brake_context));
 
     // Direct restore calls must not reintroduce the removed saved-speed exit.
     coasting.start_restore_if_needed(
