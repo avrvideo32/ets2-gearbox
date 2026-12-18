@@ -1101,7 +1101,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // stable-speed hold and sustained-speed-loss downshift paths above.
     const float normal_upshift_rpm = std::clamp(
         config.upshift_rpm + cargo_rpm_bias + learned_upshift_rpm_bias,
-        950.0f, 1350.0f);
+        950.0f, 1300.0f);
     
     const bool exact_landing_ok =
         g >= effective_max_gear ||
