@@ -730,10 +730,14 @@ void Shifter::on_speed_sample(
     if (shift_quality_evaluator_.on_sample(
             std::fabs(new_speed), current_rpm, current_gear, throttle,
             last_brake_sample_, last_effective_clutch_, context.retarder_level,
-            context.motor_brake_active, elapsed, &quality_score) &&
-        config.shift_logging && logger)
+            context.motor_brake_active, elapsed, &quality_score))
     {
-        char message[320];
+        // Preserve the completed result for the active truck card even when
+        // human-readable shift logging is disabled.
+        completed_quality_scores_.push_back(quality_score);
+        if (config.shift_logging && logger)
+        {
+            char message[320];
         std::snprintf(
             message, sizeof(message),
             "EcoDrive: SHIFT QUALITY purpose=%d gear=%d->%d score=%.0f rpm=%.0f..%.0f speed_delta=%.2f flags=%s%s%s%s%s grade=%.1f%% cargo=%.0fkg",
@@ -747,7 +751,8 @@ void Shifter::on_speed_sample(
             quality_score.weak_acceleration ? "WEAK_ACCEL " : "",
             quality_score.quick_reversal ? "QUICK_REVERSAL " : "",
             quality_score.grade_percent, quality_score.cargo_mass_kg);
-        logger(message);
+            logger(message);
+        }
     }
 
     // Advance adaptive learning exactly once for each telemetry sample.
