@@ -9632,6 +9632,12 @@ TEST_CASE(shifter_multi_upshift_waits_for_delayed_telemetry_then_falls_back_from
     CHECK(!input.is_clutch_held());
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+
+    // Burst ownership is relinquished at the grace boundary; the fallback
+    // command is queued on the following telemetry update.
+    shifter.on_gear_update(
+        input, 4, 4, 6, config, coasting, learner, tracker, quiet_log);
     CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
 
     scs_input_event_t event{};
@@ -9679,6 +9685,9 @@ TEST_CASE(shifter_multi_upshift_zero_progress_fallback_uses_acknowledged_single_
     shifter.on_gear_update(
         input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!input.gear_burst_active());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+    shifter.on_gear_update(
+        input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
     CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
 
     scs_input_event_t event{};
