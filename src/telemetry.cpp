@@ -1910,6 +1910,62 @@ void Telemetry::on_frame_end()
             current_stamp - grade_stamp <= REQUIRED_TELEMETRY_STALE_NS;
     }
 
+    // A compatible donor may provide only a small RPM-floor hint during
+    // destination warm-up. It cannot directly request a gear, populate local
+    // counters, or bypass the current truck's live ratio/RPM safety checks.
+    if (config_.adaptive_learning_enabled &&
+        config_.cruise_economy_enabled &&
+        config_.grade_detection_enabled &&
+        active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
+        !truck_knowledge_catalog_.training_complete(active_truck_card_index_) &&
+        borrowed_adaptive_prior_.has_data() &&
+        !shifter_.is_shift_in_progress() &&
+        !coasting_.is_cruise_sailing() &&
+        cruise > CRUISE_ACTIVE_SPEED_THRESHOLD &&
+        current_gear >= 1 && current_gear < effective_max_gear() &&
+        context.has_ratio_for_gear(current_gear + 1) &&
+        grade_fresh && acceleration_fresh && gear_stable_for_learning &&
+        speed_abs >= 5.0f && sim_throttle >= 0.10f &&
+        clutch <= 0.05f && brake <= 0.02f &&
+        !context.motor_brake_active && context.retarder_level == 0)
+    {
+        const TruckKnowledgeCard& destination =
+            truck_knowledge_catalog_.cards()[active_truck_card_index_];
+        if (!destination.borrowed_source_identity.empty() &&
+            destination.borrowed_confidence >= 0.50f)
+        {
+            const float time_progress = std::clamp(
+                static_cast<float>(destination.valid_driving_seconds) /
+                    static_cast<float>(
+                        TruckKnowledgeCatalog::NEW_TRUCK_TRAINING_SECONDS),
+                0.0f, 1.0f);
+            const float sample_progress = std::clamp(
+                static_cast<float>(destination.accepted_observations) /
+                    static_cast<float>(
+                        TruckKnowledgeCatalog::NEW_TRUCK_MIN_OBSERVATIONS),
+                0.0f, 1.0f);
+            const float local_progress =
+                std::min(time_progress, sample_progress);
+            const auto now_wall = time_source_->wall_now().time_since_epoch();
+            const std::uint64_t now_unix_seconds =
+                static_cast<std::uint64_t>(
+                    std::max<std::int64_t>(
+                        0,
+                        std::chrono::duration_cast<std::chrono::seconds>(
+                            now_wall).count()));
+            context.learned_upshift_rpm_bias =
+                borrowed_adaptive_prior_.calculate_borrowed_cruise_rpm_floor_nudge(
+                    current_gear, speed_delta_, sim_throttle,
+                    context.cargo_mass_kg, context.grade_percent,
+                    cruise, context.rpm_limit,
+                    destination.borrowed_confidence,
+                    local_progress, now_unix_seconds);
+            context.learned_upshift_confidence =
+                context.learned_upshift_rpm_bias == 0.0f
+                    ? 0.0f : destination.borrowed_confidence;
+        }
+    }
+
     // Apply learned guidance only for a warmed-up exact truck card and fresh,
     // steady, powered telemetry. Cargo and grade are matched to the same bands
     // used by observation collection; missing context simply falls back.
