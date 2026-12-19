@@ -3681,7 +3681,7 @@ TEST_CASE(persistence_store_recovers_deferred_snapshot_after_store_reconstructio
     std::filesystem::remove_all(root);
 }
 
-TEST_CASE(persistence_store_ignores_corrupt_or_out_of_scope_retry_journals)
+TEST_CASE(persistence_store_ignores_corrupt_retry_journal)
 {
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() /
@@ -3702,6 +3702,39 @@ TEST_CASE(persistence_store_ignores_corrupt_or_out_of_scope_retry_journals)
     }
     PersistenceStore recovered(module_path, executable_path);
     CHECK_EQ(recovered.pending_snapshot_count(), 0u);
+
+    // A structurally valid journal must still reject paths outside the two
+    // persistence-owned filename families, even when they share the directory.
+    const std::string out_of_scope_path = "ecodrive.cfg";
+    const std::string payload = "must-not-overwrite-config";
+    std::string out_of_scope_journal("ECDPSJ01", 8);
+    const auto append_u32_test = [&out_of_scope_journal](std::uint32_t value)
+    {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            out_of_scope_journal.push_back(
+                static_cast<char>((value >> shift) & 0xffu));
+    };
+    const auto append_u64_test = [&out_of_scope_journal](std::uint64_t value)
+    {
+        for (unsigned shift = 0; shift < 64; shift += 8)
+            out_of_scope_journal.push_back(
+                static_cast<char>((value >> shift) & 0xffu));
+    };
+    append_u32_test(1u);
+    append_u32_test(1u);
+    append_u32_test(static_cast<std::uint32_t>(out_of_scope_path.size()));
+    append_u64_test(static_cast<std::uint64_t>(payload.size()));
+    out_of_scope_journal += out_of_scope_path;
+    out_of_scope_journal += payload;
+    {
+        std::ofstream out_of_scope(
+            journal, std::ios::out | std::ios::trunc | std::ios::binary);
+        out_of_scope.write(
+            out_of_scope_journal.data(),
+            static_cast<std::streamsize>(out_of_scope_journal.size()));
+    }
+    PersistenceStore rejected(module_path, executable_path);
+    CHECK_EQ(rejected.pending_snapshot_count(), 0u);
 
     std::filesystem::remove_all(root);
 }
