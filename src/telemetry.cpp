@@ -1854,6 +1854,7 @@ void Telemetry::on_frame_end()
     // Quality feedback is valid only for the current stable, powered frame.
     // Never carry a prior frame's nudge through braking, shifting or stale data.
     context.shift_quality_cruise_rpm_nudge = 0.0f;
+    context.shift_quality_cruise_rpm_qualified = false;
     const float pitch_grade_percent = context.grade_percent;
     // Sanitize the context once at the telemetry boundary. Every controller and
     // learner downstream sees zero when grade is disabled, stale or invalid;
@@ -1989,7 +1990,8 @@ void Telemetry::on_frame_end()
         context.shift_quality_cruise_rpm_nudge =
             truck_knowledge_catalog_.cruise_quality_rpm_nudge(
                 active_truck_card_index_, current_gear, current_gear + 1,
-                context.grade_percent, context.cargo_mass_kg);
+                context.grade_percent, context.cargo_mass_kg,
+                &context.shift_quality_cruise_rpm_qualified);
     }
 
     // Observe real gear changes, including driver-selected shifts. These samples
