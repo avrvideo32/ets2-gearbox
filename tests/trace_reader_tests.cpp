@@ -1,6 +1,8 @@
 #include "trace_reader.h"
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -66,6 +68,21 @@ int main()
         require(replay.context.forward_ratios.size() == 6, "ratio count mismatch");
         require(replay.context.learned_upshift_rpm_bias == -12.0f, "learned bias mismatch");
         require(replay.config.multi_upshift_max_gear == 10, "configuration mismatch");
+
+        std::cout << "[trace-reader] open trace file" << std::endl;
+        const std::filesystem::path file_path =
+            std::filesystem::temp_directory_path() / "ecodrive_trace_reader_smoke.jsonl";
+        {
+            std::ofstream file(file_path, std::ios::binary | std::ios::trunc);
+            require(file.is_open(), "could not create trace reader test file");
+            file << make_trace();
+            require(file.good(), "could not write trace reader test file");
+        }
+        ecodrive::TelemetryTraceSession file_session;
+        require(reader.read_file(file_path.string(), options, file_session, error),
+            error.c_str());
+        require(file_session.frames.size() == 1, "file reader returned the wrong frame count");
+        std::filesystem::remove(file_path);
 
         std::cout << "[trace-reader] reject schema 1" << std::endl;
         std::istringstream old_schema(make_trace(1));
