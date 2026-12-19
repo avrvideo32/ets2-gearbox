@@ -3598,6 +3598,24 @@ TEST_CASE(cruise_sailing_starts_as_soon_as_speed_exceeds_target_with_released_pe
         true, config, context));
 }
 
+TEST_CASE(powertrain_context_requires_complete_contiguous_forward_ratios)
+{
+    PowertrainContext context = standard_powertrain();
+    CHECK(context.has_complete_forward_ratios(6));
+    CHECK(!context.has_complete_forward_ratios(7));
+    CHECK(!context.has_complete_forward_ratios(0));
+    CHECK(!context.has_complete_forward_ratios(33));
+
+    context.forward_ratios[2] = 0.0f;
+    CHECK(!context.has_complete_forward_ratios(6));
+    context.forward_ratios[2] = 2.2f;
+    context.forward_ratios[5] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!context.has_complete_forward_ratios(6));
+
+    context.forward_ratios.clear();
+    CHECK(!context.has_complete_forward_ratios(6));
+}
+
 TEST_CASE(cruise_sailing_waits_three_seconds_after_each_cruise_speed_decrease)
 {
     Config config;
@@ -11235,3 +11253,91 @@ TEST_CASE(coasting_reset_does_not_invent_cruise_cancellation_before_active_obser
     CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 20.0f, 0.0f, 0.0f, false, false, false, context));
 }
+
+
+TEST_CASE(automatic_handoff_accepts_verified_takeoff_gear_at_standstill_and_crawl_speed)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    const PowertrainContext context = standard_powertrain();
+
+    for (const float speed : {0.0f, 0.25f, 0.50f})
+    {
+        InputDevice input;
+        CoastingController coasting;
+        CHECK(coasting.start_cruise_sailing(
+            input, 6, 20.0f, 1300.0f, 19.0f, config, quiet_log));
+
+        scs_input_event_t event{};
+        // Deliver Neutral, then confirm it to start the Automatic handoff.
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 2u);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.value_bool.value, 0);
+        coasting.on_shift_confirmed(
+            input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+        CHECK(coasting.is_automatic_gearbox_handoff());
+
+        // Emit the Automatic mode toggle so the following gear readback is
+        // evaluated as a game-selected selection, not a pre-existing gear.
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 5u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.value_bool.value, 0);
+
+        // A taller-than-takeoff gear is not a valid launch selection.
+        CHECK(!coasting.accept_automatic_gear_selection(
+            input, 3, 6, speed, context, config, quiet_log));
+        CHECK(coasting.is_automatic_gearbox_handoff());
+
+        // A ratio-verified lower gear is safe and may be accepted even though
+        // its calculated engine RPM is below the normal 500 RPM moving floor.
+        CHECK(coasting.accept_automatic_gear_selection(
+            input, 1, 6, speed, context, config, quiet_log));
+        CHECK(!coasting.is_automatic_gearbox_handoff());
+        CHECK(!input.is_clutch_held());
+    }
+}
+
+TEST_CASE(automatic_handoff_does_not_apply_crawl_takeoff_rpm_bypass_above_standstill_threshold)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 20.0f, 1300.0f, 19.0f, config, quiet_log));
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+
+    // At 0.51 m/s the ordinary moving-gear RPM floor is active again.
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 2, 6, 0.51f, context, config, quiet_log));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+}
+
