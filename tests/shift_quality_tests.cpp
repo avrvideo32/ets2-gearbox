@@ -80,6 +80,42 @@ int main()
     if (score.speed_loss || score.weak_acceleration)
         return 10;
 
+    // A brake pulse in the middle of the window remains a braking context
+    // even after the driver releases the pedal before the final sample.
+    evaluator.begin_confirmed_shift(
+        ShiftPurpose::automatic, 9, 10, 30.0f, 0.0f, 12000.0f, 2300.0f);
+    evaluator.on_sample(30.0f, 1500.0f, 10, 0.0f, 0.0f, 0.0f,
+                        0, false, 1.0f);
+    for (int i = 0; i < 120; ++i)
+    {
+        const bool mid_window_braking = i >= 30 && i < 60;
+        const float speed = 30.0f - 0.01f * static_cast<float>(i + 1);
+        const bool completed = evaluator.on_sample(
+            speed, 1500.0f, 10, 0.0f,
+            mid_window_braking ? 0.8f : 0.0f, 0.0f,
+            0, false, 1.0f, &score);
+        if (completed && (score.speed_loss || score.weak_acceleration))
+            return 13;
+    }
+
+    // Peak throttle is used for the entire observation, not just the final
+    // frame. A loaded upshift that stops accelerating remains visible after
+    // the throttle is eased near the end of the window.
+    evaluator.begin_confirmed_shift(
+        ShiftPurpose::cruise_economy, 10, 11, 30.0f, 0.0f, 12000.0f, 2300.0f);
+    evaluator.on_sample(30.0f, 1600.0f, 11, 0.7f, 0.0f, 0.0f,
+                        0, false, 1.0f);
+    bool peak_throttle_completed = false;
+    for (int i = 0; i < 120; ++i)
+    {
+        const float throttle = i < 60 ? 0.7f : 0.0f;
+        peak_throttle_completed = evaluator.on_sample(
+            30.0f, 1600.0f, 11, throttle, 0.0f, 0.0f,
+            0, false, 1.0f, &score);
+    }
+    if (!peak_throttle_completed || !score.weak_acceleration)
+        return 14;
+
     // An interrupted/clutch-disengaged observation is censored, not scored.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::automatic, 5, 6, 20.0f, 0.0f, 0.0f, 2300.0f);
