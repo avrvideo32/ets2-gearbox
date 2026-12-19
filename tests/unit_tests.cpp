@@ -582,6 +582,19 @@ struct TelemetryTestAccess
         return telemetry.learning_file_path_;
     }
 
+    static void queue_pending_snapshot(
+        Telemetry& telemetry,
+        const std::string& path,
+        const std::string& contents)
+    {
+        telemetry.persistence_store_.remember_pending_snapshot(path, contents);
+    }
+
+    static std::size_t pending_snapshot_count(const Telemetry& telemetry)
+    {
+        return telemetry.persistence_store_.pending_snapshot_count();
+    }
+
     static std::string module_path()
     {
         char path[32768]{};
@@ -882,6 +895,46 @@ struct TelemetryIntegrationFixture
             CHECK(host.emit_float("truck.effective.clutch", clutch));
     }
 };
+}
+
+
+TEST_CASE(telemetry_shutdown_warns_when_deferred_persistence_snapshots_remain_unsaved)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    if (fixture.initialization_result != SCS_RESULT_ok)
+        return;
+
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() /
+            "ecodrive_telemetry_shutdown_pending_retry_test";
+    std::filesystem::remove_all(root);
+    const std::filesystem::path blocked_destination =
+        root / "blocked-snapshot.dat";
+    std::filesystem::create_directories(blocked_destination);
+
+    // Replacing an existing directory with the snapshot file is not allowed
+    // on Windows, so the final retry remains pending deterministically.
+    TelemetryTestAccess::queue_pending_snapshot(
+        fixture.telemetry,
+        blocked_destination.u8string(),
+        "deferred snapshot that cannot be written");
+
+    CHECK_EQ(TelemetryTestAccess::pending_snapshot_count(fixture.telemetry), 1u);
+    fixture.telemetry.shutdown();
+
+    CHECK_EQ(TelemetryTestAccess::pending_snapshot_count(fixture.telemetry), 1u);
+    const auto warning = std::find_if(
+        fixture.host.log_messages.begin(),
+        fixture.host.log_messages.end(),
+        [](const std::string& message)
+        {
+            return message.find(
+                "unsaved after the final shutdown retry") != std::string::npos;
+        });
+    CHECK(warning != fixture.host.log_messages.end());
+
+    std::filesystem::remove_all(root);
 }
 
 
