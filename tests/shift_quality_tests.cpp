@@ -4,6 +4,8 @@
 
 using namespace ecodrive;
 
+#define FAIL(code) do { std::cerr << "shift_quality_tests failed at check " << code << '\n'; return code; } while (false)
+
 namespace
 {
 bool run_observation(
@@ -41,60 +43,100 @@ int main()
         ShiftPurpose::load_downshift, ShiftPurpose::retarder_downshift,
         ShiftPurpose::cruise_economy, ShiftPurpose::coast_downshift};
     for (ShiftPurpose purpose : purposes)
-        if (!ShiftQualityEvaluator::supports(purpose)) return 1;
+        if (!ShiftQualityEvaluator::supports(purpose)) FAIL(1);
     if (ShiftQualityEvaluator::supports(ShiftPurpose::restore) ||
         ShiftQualityEvaluator::supports(ShiftPurpose::neutralize) ||
-        ShiftQualityEvaluator::supports(ShiftPurpose::none)) return 2;
+        ShiftQualityEvaluator::supports(ShiftPurpose::none)) FAIL(2);
 
     // A successful loaded downshift is observed without changing policy.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::load_downshift, 7, 6, 20.0f, 4.0f, 20000.0f, 2300.0f);
     if (!run_observation(evaluator, score, 20.0f, 20.4f, 1500.0f, 0.8f, 6))
-        return 3;
+        FAIL(3);
     if (score.score != 100.0f || score.purpose != ShiftPurpose::load_downshift)
-        return 4;
+        FAIL(4);
 
     // RPM and weak-acceleration evidence is captured for a cruise upshift.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::cruise_economy, 11, 12, 30.0f, 0.0f, 20000.0f, 2300.0f);
     if (!run_observation(evaluator, score, 30.0f, 29.6f, 2200.0f, 0.7f, 12))
-        return 5;
+        FAIL(5);
     if (!score.high_rpm || !score.speed_loss || !score.weak_acceleration ||
         score.score >= 60.0f)
-        return 6;
+        FAIL(6);
 
     // A rapid reversal is recorded as hunting, but remains diagnostic only.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::automatic, 12, 11, 29.6f, 0.0f, 20000.0f, 2300.0f);
     if (!run_observation(evaluator, score, 29.6f, 29.8f, 1300.0f, 0.2f, 11))
-        return 7;
+        FAIL(7);
     if (!score.quick_reversal || score.score > 70.0f)
-        return 8;
+        FAIL(8);
 
     // A driver/brake-driven speed loss must not be classified as poor
     // acceleration; the braking context suppresses that component.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::brake_downshift, 8, 6, 25.0f, -2.0f, 10000.0f, 2300.0f);
     if (!run_observation(evaluator, score, 25.0f, 23.0f, 1700.0f, 0.0f, 6, 0.8f))
-        return 9;
+        FAIL(9);
     if (score.speed_loss || score.weak_acceleration)
-        return 10;
+        FAIL(10);
+
+    // A brake pulse in the middle of the window remains a braking context
+    // even after the driver releases the pedal before the final sample.
+    evaluator.begin_confirmed_shift(
+        ShiftPurpose::automatic, 9, 10, 30.0f, 0.0f, 12000.0f, 2300.0f);
+    evaluator.on_sample(30.0f, 1500.0f, 10, 0.0f, 0.0f, 0.0f,
+                        0, false, 1.0f);
+    for (int i = 0; i < 120; ++i)
+    {
+        const bool mid_window_braking = i >= 30 && i < 60;
+        const float speed = 30.0f - 0.01f * static_cast<float>(i + 1);
+        const bool completed = evaluator.on_sample(
+            speed, 1500.0f, 10, 0.0f,
+            mid_window_braking ? 0.8f : 0.0f, 0.0f,
+            0, false, 1.0f, &score);
+        if (completed && (score.speed_loss || score.weak_acceleration))
+            FAIL(13);
+    }
+
+    // Peak throttle is used for the entire observation, not just the final
+    // frame. A loaded upshift that stops accelerating remains visible after
+    // the throttle is eased near the end of the window.
+    evaluator.begin_confirmed_shift(
+        ShiftPurpose::cruise_economy, 10, 11, 30.0f, 0.0f, 12000.0f, 2300.0f);
+    evaluator.on_sample(30.0f, 1600.0f, 11, 0.7f, 0.0f, 0.0f,
+                        0, false, 1.0f);
+    bool peak_throttle_completed = false;
+    for (int i = 0; i <= 120; ++i)
+    {
+        const float throttle = i < 60 ? 0.7f : 0.0f;
+        if (evaluator.on_sample(
+                30.0f, 1600.0f, 11, throttle, 0.0f, 0.0f,
+                0, false, 1.0f, &score))
+        {
+            peak_throttle_completed = true;
+            break;
+        }
+    }
+    if (!peak_throttle_completed || !score.weak_acceleration)
+        FAIL(14);
 
     // An interrupted/clutch-disengaged observation is censored, not scored.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::automatic, 5, 6, 20.0f, 0.0f, 0.0f, 2300.0f);
     evaluator.on_sample(20.0f, 1300.0f, 6, 0.5f, 0.0f, 0.5f,
                         0, false, 1.0f);
-    if (evaluator.observation_pending()) return 11;
+    if (evaluator.observation_pending()) FAIL(11);
 
     const auto& load = evaluator.aggregate(ShiftPurpose::load_downshift);
     const auto& cruise = evaluator.aggregate(ShiftPurpose::cruise_economy);
     const auto& automatic = evaluator.aggregate(ShiftPurpose::automatic);
     const auto& brake = evaluator.aggregate(ShiftPurpose::brake_downshift);
-    if (load.completed != 1 || cruise.completed != 1 ||
-        automatic.completed != 1 || brake.completed != 1 ||
+    if (load.completed != 1 || cruise.completed != 2 ||
+        automatic.completed != 2 || brake.completed != 1 ||
         cruise.poor != 1 || automatic.quick_reversals != 1)
-        return 12;
+        FAIL(12);
 
     std::cout << "Shift quality evaluator tests passed\n";
     return 0;

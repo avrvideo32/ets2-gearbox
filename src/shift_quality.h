@@ -91,6 +91,8 @@ public:
         last_speed_mps_ = start_speed_mps;
         updates_ = 0.0f;
         sampled_ = false;
+        braking_context_seen_ = false;
+        peak_throttle_ = 0.0f;
         if (last_from_gear_ == to_gear && last_to_gear_ == from_gear &&
             updates_since_last_shift_ <= REVERSAL_WINDOW_UPDATES)
             result_.quick_reversal = true;
@@ -131,6 +133,14 @@ public:
             return false;
         }
 
+        // Context is accumulated across the whole observation window. A brief
+        // brake/retarder event must not disappear merely because it ended
+        // before the final sample; likewise, use the highest observed throttle
+        // when judging whether an upshift accelerated weakly under load.
+        peak_throttle_ = std::max(peak_throttle_, throttle);
+        braking_context_seen_ = braking_context_seen_ || brake > 0.05f ||
+                                retarder_level > 0 || motor_brake_active;
+
         if (!sampled_)
         {
             sampled_ = true;
@@ -149,14 +159,13 @@ public:
 
         result_.net_speed_change_mps = last_speed_mps_ - start_speed_mps_;
         const bool upshift = result_.to_gear > result_.from_gear;
-        const bool braking_context = brake > 0.05f || retarder_level > 0 ||
-                                     motor_brake_active;
+        const bool braking_context = braking_context_seen_;
         result_.low_rpm = result_.minimum_rpm < result_.rpm_limit * 0.35f;
         result_.high_rpm = result_.peak_rpm > result_.rpm_limit * 0.92f;
         result_.speed_loss = upshift && !braking_context &&
                              result_.net_speed_change_mps <= -0.25f;
         result_.weak_acceleration = upshift && !braking_context &&
-                                   throttle >= 0.35f &&
+                                   peak_throttle_ >= 0.35f &&
                                    result_.net_speed_change_mps < 0.05f;
 
         // Conservative diagnostic weights only. No score feeds the shifter.
@@ -190,6 +199,8 @@ public:
     {
         active_ = false;
         sampled_ = false;
+        braking_context_seen_ = false;
+        peak_throttle_ = 0.0f;
         updates_ = 0.0f;
         updates_since_last_shift_ = REVERSAL_WINDOW_UPDATES + 1.0f;
         last_from_gear_ = 0;
@@ -214,6 +225,8 @@ private:
 
     bool active_ = false;
     bool sampled_ = false;
+    bool braking_context_seen_ = false;
+    float peak_throttle_ = 0.0f;
     float updates_ = 0.0f;
     float updates_since_last_shift_ = REVERSAL_WINDOW_UPDATES + 1.0f;
     float start_speed_mps_ = 0.0f;
