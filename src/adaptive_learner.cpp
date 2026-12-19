@@ -428,7 +428,7 @@ std::size_t AdaptiveLearner::discard_observations_above_rpm(float maximum_rpm)
     return discarded;
 }
 
-float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_delta, float throttle, float base_floor_rpm) const
+float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_delta, float throttle, float base_floor_rpm, bool include_learned_observations) const
 {
     float floor = std::clamp(base_floor_rpm, ECONOMY_FLOOR_MIN_RPM, ECONOMY_FLOOR_MAX_RPM);
 
@@ -443,7 +443,7 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
 
     // Keep collecting observations during a new-truck warm-up, but do not
     // let a tiny or borrowed sample set alter live shift recommendations.
-    if (!recommendations_enabled_)
+    if (!recommendations_enabled_ || !include_learned_observations)
         return floor;
 
     if (current_gear + 1 < static_cast<int>(LEARNING_GEAR_COUNT))
