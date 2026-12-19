@@ -1065,7 +1065,8 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
         }
     }
 
-    if (driver_throttle_available &&
+    const bool cruise_sailing_candidate =
+        driver_throttle_available &&
         coasting_.should_start_cruise_sailing(
             shift_prog,
             shifter_.post_shift_drive_grace_updates(),
@@ -1077,19 +1078,40 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             cruise,
             cruise_active(),
             config_,
-            context) &&
-        coasting_.start_cruise_sailing(
-            input_device_, current_gear, speed_abs, rpm, cruise, config_, logger))
+            context);
+
+    if (cruise_sailing_candidate)
     {
-        shift_prog = true;
-        req_gear = 0;
-        purpose = ShiftPurpose::neutralize;
-        wait_updates = 0.0f;
-        shifter_.set_shift_in_progress(true);
-        shifter_.set_requested_gear(0);
-        shifter_.set_shift_purpose(ShiftPurpose::neutralize);
-        shifter_.set_shift_wait_updates(0.0f);
-        shifter_.set_multi_shift_active(false, 0);
+        if (!context.has_complete_forward_ratios(max_gear))
+        {
+            // Do not enter Neutral unless every forward ratio up to this
+            // truck's effective limit can validate the game's Automatic pick.
+            if (!cruise_sailing_ratio_warning_active_)
+                log("EcoDrive: cruise sailing withheld; forward transmission ratios are incomplete, so an Automatic recovery gear cannot be verified.");
+            cruise_sailing_ratio_warning_active_ = true;
+        }
+        else
+        {
+            cruise_sailing_ratio_warning_active_ = false;
+            if (coasting_.start_cruise_sailing(
+                    input_device_, current_gear, speed_abs, rpm, cruise, config_, logger))
+            {
+                shift_prog = true;
+                req_gear = 0;
+                purpose = ShiftPurpose::neutralize;
+                wait_updates = 0.0f;
+                shifter_.set_shift_in_progress(true);
+                shifter_.set_requested_gear(0);
+                shifter_.set_shift_purpose(ShiftPurpose::neutralize);
+                shifter_.set_shift_wait_updates(0.0f);
+                shifter_.set_multi_shift_active(false, 0);
+            }
+        }
+    }
+    else if (!coasting_.is_cruise_sailing_pending() &&
+             !coasting_.is_cruise_sailing())
+    {
+        cruise_sailing_ratio_warning_active_ = false;
     }
 
     if (coasting_.is_in_gear_coasting())
