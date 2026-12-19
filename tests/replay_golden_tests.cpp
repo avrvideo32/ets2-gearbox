@@ -242,6 +242,10 @@ ReplayOutput run_multi_upshift_burst()
     intermediate.config.skip_upshift_max_cargo_kg = 50000.0f;
     intermediate.forward_ratios[5] = 2.9f;
     replay.run(intermediate); // first gear-up RELEASE; gear 4 acknowledged
+
+    // Subsequent frames must report gear 4 as both current and previous;
+    // otherwise the replay falsely presents the same gear change repeatedly.
+    intermediate.previous_gear = 4;
     replay.run(intermediate); // inter-pulse gap
     replay.run(intermediate); // second gear-up PRESS
 
