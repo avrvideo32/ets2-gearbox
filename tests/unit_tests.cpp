@@ -5811,6 +5811,21 @@ TEST_CASE(cruise_sailing_speed_limit_exit_ignores_disabled_or_stale_limit_data)
         InputDevice input;
         CoastingController coasting;
         enter_sailing(coasting, input);
+        PowertrainContext no_limit = context;
+        no_limit.speed_limit_mps = 0.0f;
+        const char* reason = nullptr;
+        bool safety_exit = true;
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 30.0f, 0.0f, 0.0f, false, false, false, no_limit,
+            config, 10.0f, true, false, false, &reason, &safety_exit,
+            true, 0.10f));
+        CHECK(!safety_exit);
+    }
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
         Config disabled = config;
         disabled.speed_limit_awareness_enabled = false;
         const char* reason = nullptr;
