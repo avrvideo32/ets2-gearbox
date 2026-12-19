@@ -269,7 +269,10 @@ public:
 
     bool is_post_neutral_recovery() const noexcept
     {
-        return sailing_phase_ == SailingPhase::post_neutral_recovery;
+        // Preserve the post-neutral safety gate until a queued cruise-resume
+        // request has been accepted by SCS.
+        return sailing_phase_ == SailingPhase::cruise_resume_pending ||
+               sailing_phase_ == SailingPhase::post_neutral_recovery;
     }
 
     void set_post_neutral_recovery(bool v);
