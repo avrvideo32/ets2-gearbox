@@ -13805,10 +13805,14 @@ TEST_CASE(telemetry_input_deactivation_during_automatic_handoff_locks_out_contro
     CHECK(TelemetryTestAccess::start_automatic_handoff(fixture.telemetry));
     CHECK(TelemetryTestAccess::gearbox_mode_toggle_pending(fixture.telemetry));
 
-    // The SCS device drops while the game-side mode is uncertain.
+    // The SCS device drops while the game-side mode is uncertain. A
+    // counter edited while inactive is consumed as a rejected request.
     fixture.input_host.set_active(false);
+    TelemetryTestAccess::set_resync_request(fixture.telemetry, 1);
     CHECK(fixture.host.emit_frame_end());
     CHECK(TelemetryTestAccess::resync_required(fixture.telemetry));
+    CHECK(!TelemetryTestAccess::process_resync_request(
+        fixture.telemetry, 1, 0.0f));
 
     fixture.input_host.set_active(true);
     fixture.emit_required_samples(
@@ -13826,7 +13830,7 @@ TEST_CASE(telemetry_input_deactivation_during_automatic_handoff_locks_out_contro
 
     // The driver confirms Sequential and a forward gear while stopped, then
     // advances the counter. This frame clears the lockout without input.
-    TelemetryTestAccess::set_resync_request(fixture.telemetry, 1);
+    TelemetryTestAccess::set_resync_request(fixture.telemetry, 2);
     fixture.emit_required_samples(
         900.0f, 0.0f, 0.0f, 0.0f, 0.5f, 1, 0.0f);
     CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
