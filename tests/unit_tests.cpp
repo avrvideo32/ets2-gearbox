@@ -13066,6 +13066,10 @@ TEST_CASE(truck_knowledge_reset_card_preserves_identity_and_other_cards_and_expo
         other_index, 2, 18000.0f, 0.50f, 1300.0f, 18.0f, 0.50f, 0.0f));
     catalogue.cards()[active_index].borrowed_source_identity = "donor";
     catalogue.cards()[active_index].borrowed_source_profile_fingerprint = "donor-fingerprint";
+    catalogue.cards()[active_index].borrowed_similarity_score = 0.25f;
+    catalogue.cards()[active_index].borrowed_confidence = 0.75f;
+    catalogue.cards()[active_index].borrowed_evidence_timestamp_unix_seconds = 1000u;
+    catalogue.cards()[active_index].borrowed_evidence_age_seconds = 120u;
 
     std::ostringstream one_card_snapshot;
     CHECK(catalogue.save_card_to_stream(active_index, one_card_snapshot));
@@ -15718,10 +15722,18 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
 
     TruckKnowledgeCatalog exported_catalogue;
     std::istringstream exported_card_input(card_export_contents);
-    CHECK(exported_catalogue.load_from_stream(exported_card_input));
-    CHECK_EQ(exported_catalogue.cards().size(), 1u);
-    CHECK_EQ(exported_catalogue.cards()[0].descriptor.identity, active.identity);
-    CHECK_EQ(exported_catalogue.cards()[0].wheel_radius_samples, 20u);
+    const bool exported_card_loaded =
+        exported_catalogue.load_from_stream(exported_card_input);
+    CHECK(exported_card_loaded);
+    if (exported_card_loaded && exported_catalogue.cards().size() == 1u)
+    {
+        CHECK_EQ(exported_catalogue.cards()[0].descriptor.identity, active.identity);
+        CHECK_EQ(exported_catalogue.cards()[0].wheel_radius_samples, 20u);
+    }
+    else
+    {
+        CHECK_EQ(exported_catalogue.cards().size(), 1u);
+    }
     std::cerr << "[PROFILE ADMIN] export files reloaded successfully\n";
 
     // Both counters changed in this config transaction: export is processed
