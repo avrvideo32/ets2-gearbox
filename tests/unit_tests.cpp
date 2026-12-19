@@ -13788,6 +13788,10 @@ TEST_CASE(telemetry_gearbox_mode_resync_supports_manual_mode_correction_without_
 
     // The SDK cannot report an unrelated manual mode change. The driver's
     // explicit acknowledgement resets assumptions without synthesizing input.
+    // The value persisted at plugin startup is a baseline, not a replay.
+    TelemetryTestAccess::set_resync_counter_baseline(telemetry, 3);
+    TelemetryTestAccess::set_resync_request(telemetry, 3);
+    CHECK(!TelemetryTestAccess::process_resync_request(telemetry, 2, 0.0f));
     TelemetryTestAccess::set_resync_request(telemetry, 4);
     CHECK(TelemetryTestAccess::process_resync_request(telemetry, 2, 0.0f));
     CHECK(!TelemetryTestAccess::resync_required(telemetry));
