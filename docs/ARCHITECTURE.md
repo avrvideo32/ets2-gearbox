@@ -112,9 +112,9 @@ After the return keypress, a required cruise restart passes through
 resume command is accepted by the input device. When cruise restart is not
 required, the flow moves directly to post-neutral recovery. A Sequential
 restore outside cruise sailing uses `gear_restore` before the same
-cruise-resume/post-neutral completion stages. `completed` and `aborted`
-are terminal outcomes for that transaction; a new sailing entry may begin
-from either. Input-device inactivity uses the non-preserving reset path and
+cruise-resume/post-neutral completion stages. `completed` and `aborted` are terminal outcomes for that transaction; a
+new sailing entry may also replace a recovered post-neutral phase once the
+post-recovery entry hold has expired. Input-device inactivity uses the non-preserving reset path and
 abandons any assumed mode handoff. A telemetry-only reset may preserve an
 active Automatic handoff and its associated ratio/input sequence snapshot.
 
