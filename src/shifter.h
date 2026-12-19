@@ -207,6 +207,9 @@ private:
     ShiftPurpose shift_purpose_ = ShiftPurpose::none;
     float shift_wait_updates_ = 0.0f;
     float standstill_stable_updates_ = 0.0f;
+    bool standstill_launch_correction_pending_ = false;
+    int standstill_launch_gear_ = 0;
+    float standstill_launch_grace_updates_ = 0.0f;
 
     std::chrono::steady_clock::time_point last_automatic_shift_time_{};
 
