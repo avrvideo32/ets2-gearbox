@@ -7250,6 +7250,21 @@ TEST_CASE(telemetry_trace_reader_validates_schema_build_and_reconstructs_process
     options.allow_build_mismatch = true;
     CHECK(reader.read_file(path.string(), options, session, error));
 
+    InputDevice replay_input;
+    Shifter replay_shifter;
+    CoastingController replay_coasting;
+    AdaptiveLearner replay_learner;
+    TripTracker replay_trip_tracker;
+    TelemetryFrameProcessor replay_processor(
+        replay_input, replay_shifter, replay_coasting,
+        replay_learner, replay_trip_tracker);
+    CHECK(reader.process_frame(
+        session.frames[0],
+        replay_processor,
+        std::chrono::steady_clock::time_point{},
+        [](const char*) {},
+        error));
+
     std::ifstream saved(path, std::ios::binary);
     const std::string contents(
         (std::istreambuf_iterator<char>(saved)),
@@ -7271,21 +7286,6 @@ TEST_CASE(telemetry_trace_reader_validates_schema_build_and_reconstructs_process
     std::istringstream truncated(contents.substr(0, end_position));
     CHECK(!reader.read_stream(truncated, options, session, error));
     CHECK(error.find("end marker is missing") != std::string::npos);
-
-    InputDevice replay_input;
-    Shifter replay_shifter;
-    CoastingController replay_coasting;
-    AdaptiveLearner replay_learner;
-    TripTracker replay_trip_tracker;
-    TelemetryFrameProcessor replay_processor(
-        replay_input, replay_shifter, replay_coasting,
-        replay_learner, replay_trip_tracker);
-    CHECK(reader.process_frame(
-        session.frames[0],
-        replay_processor,
-        std::chrono::steady_clock::time_point{},
-        [](const char*) {},
-        error));
 
     std::filesystem::remove_all(directory);
 }
