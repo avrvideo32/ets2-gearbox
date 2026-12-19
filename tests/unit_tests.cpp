@@ -13878,3 +13878,35 @@ TEST_CASE(telemetry_input_shutdown_during_automatic_handoff_requires_new_resync_
     input.shutdown();
     g_fake_scs_input_host = nullptr;
 }
+
+
+TEST_CASE(telemetry_gearbox_mode_resync_requires_an_explicit_scs_active_callback)
+{
+    InputDevice input;
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+    TelemetryTestAccess::set_resync_request(telemetry, 1);
+
+    // Unknown is not treated as active. The token is consumed and the lockout
+    // remains until the SCS device has explicitly reported active.
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    TelemetryTestAccess::set_resync_request(telemetry, 2);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    CHECK(!TelemetryTestAccess::resync_required(telemetry));
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
