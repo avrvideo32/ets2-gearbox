@@ -3564,16 +3564,18 @@ TEST_CASE(persistence_store_atomic_failure_preserves_previous_file_and_retries_s
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() / "ecodrive_persistence_atomic_failure";
     std::filesystem::create_directories(root);
-    const std::filesystem::path target = root / "truck-profile.dat";
-    const std::string target_utf8 = target.u8string();
-    {
-        std::ofstream original(target, std::ios::binary);
-        original << "previous-valid-snapshot";
-    }
 
     PersistenceStore store(
         (root / "renamed-plugin.dll").u8string(),
         (root / "ets2.exe").u8string());
+    const std::string target_utf8 =
+        store.learning_path_for_id("atomic-failure-test-profile");
+    const std::filesystem::path target =
+        native_path_from_utf8(target_utf8);
+    {
+        std::ofstream original(target, std::ios::binary);
+        original << "previous-valid-snapshot";
+    }
 
     // Deny FILE_SHARE_DELETE so the final atomic replacement fails on Windows.
     // The failed save must leave the complete prior file untouched.
@@ -3739,12 +3741,14 @@ TEST_CASE(persistence_store_newer_save_cannot_be_overwritten_by_concurrent_defer
         std::filesystem::temp_directory_path() /
             "ecodrive_persistence_retry_order";
     std::filesystem::create_directories(root);
-    const std::filesystem::path target = root / "truck-profile.dat";
-    const std::string target_utf8 = target.u8string();
 
     PersistenceStore store(
         (root / "renamed-plugin.dll").u8string(),
         (root / "ets2.exe").u8string());
+    const std::string target_utf8 =
+        store.learning_path_for_id("persistence-retry-order-profile");
+    const std::filesystem::path target =
+        native_path_from_utf8(target_utf8);
     {
         std::ofstream initial(target, std::ios::out | std::ios::trunc | std::ios::binary);
         initial << "initial";
