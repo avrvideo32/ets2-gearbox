@@ -11017,7 +11017,7 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
     std::stringstream saved;
     CHECK(catalog.save_to_stream(saved));
     CHECK(saved.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
-    CHECK(saved.str().find("PRIOR 0 \\"donor-truck\\"") != std::string::npos);
+    CHECK(saved.str().find("PRIOR 0 \"donor-truck\"") != std::string::npos);
 
     TruckKnowledgeCatalog restored;
     CHECK(restored.load_from_stream(saved));
@@ -11039,7 +11039,7 @@ TEST_CASE(truck_knowledge_v3_migrates_without_borrowed_prior_provenance)
 {
     std::istringstream legacy(
         "ECODRIVE_TRUCK_KNOWLEDGE 3\n"
-        "CARD \\"legacy-v3\\" \\"\\" \\"\\" 2 3.0 2300 0 0 300 30 1 1900000000 2 3.0 1.0\n");
+        "CARD \"legacy-v3\" \"\" \"\" 2 3.0 2300 0 0 300 30 1 1900000000 2 3.0 1.0\n");
     TruckKnowledgeCatalog catalog;
     CHECK(catalog.load_from_stream(legacy));
     CHECK_EQ(catalog.cards().size(), 1u);

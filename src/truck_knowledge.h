@@ -841,7 +841,7 @@ public:
                        << card.borrowed_similarity_score << ' '
                        << card.borrowed_confidence << ' '
                        << card.borrowed_evidence_timestamp_unix_seconds
-                       << '\\n';
+                       << '\n';
             }
             for (std::size_t band = 0; band < card.load_history.size(); ++band)
             {
