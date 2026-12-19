@@ -67,7 +67,9 @@ public:
         const PowertrainContext& context = {},
         float elapsed_updates = 1.0f,
         float driver_clutch_input = -1.0f,
-        int selected_start_gear = 0);
+        int selected_start_gear = 0,
+        float driver_throttle = -1.0f,
+        bool driver_throttle_available = false);
 
     void on_gear_update(
         InputDevice& input,
@@ -204,6 +206,13 @@ private:
     int cruise_shift_from_gear_ = 0;
     float cruise_shift_start_target_speed_ = 0.0f;
     float cruise_shift_start_throttle_ = 0.0f;
+    float cruise_shift_start_rpm_ = 0.0f;
+    float cruise_shift_start_grade_ = 0.0f;
+    float cruise_shift_start_cargo_mass_kg_ = 0.0f;
+    float cruise_shift_start_driver_throttle_ = -1.0f;
+    bool cruise_shift_start_driver_throttle_available_ = false;
+    int cruise_shift_start_retarder_level_ = 0;
+    bool cruise_shift_start_motor_brake_active_ = false;
 
     // Block cruise-economy upshifts while road speed is persistently falling.
     // Flat speed is not recovery: require a sustained positive trend and

@@ -10,12 +10,13 @@ on:
     types: [opened, synchronize, reopened]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
-
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,10 +42,20 @@ jobs:
           name: ets2-gearbox-release
           path: build/Release/*.dll
 
-      # Each successful push to main (including a merged pull request) creates
-      # a uniquely tagged preview release. Explicit v* tag pushes remain supported.
+  publish:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Release DLL
+        uses: actions/download-artifact@v4
+        with:
+          name: ets2-gearbox-release
+          path: release
+
       - name: Publish GitHub Release
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref == 'refs/heads/main' && format('v0.1.0-preview.{0}', github.run_number) || github.ref_name }}
@@ -54,7 +65,7 @@ jobs:
           make_latest: false
           fail_on_unmatched_files: true
           overwrite_files: true
-          files: build/Release/*.dll
+          files: release/*.dll
           body: |
             EcoDrive Windows x64 release build.
 

@@ -1281,7 +1281,8 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             min_gear, minimum_gear_locked,
             max_gear, config_, coasting_, adaptive_learner_, logger,
             context, elapsed_updates, player_clutch_input,
-            frame.selected_start_gear);
+            frame.selected_start_gear,
+            frame.driver_throttle, frame.driver_throttle_available);
     }
 }
 
@@ -2173,7 +2174,7 @@ void Telemetry::on_frame_end()
         char learned_shift_text[144];
         std::snprintf(
             learned_shift_text, sizeof(learned_shift_text),
-            "up %+0f rpm (%.2f/%llu) down +%.0f rpm (%.2f/%llu)",
+            "up %+.0f rpm (%.2f/%llu) down +%.0f rpm (%.2f/%llu)",
             context.learned_upshift_rpm_bias,
             context.learned_upshift_confidence,
             static_cast<unsigned long long>(context.learned_upshift_samples),
@@ -2643,31 +2644,11 @@ void Telemetry::open_file_log()
 
     if (!file_log_.is_open())
     {
-        // Get the module containing this plugin, not the ETS2 executable.
-        HMODULE module = GetModuleHandleA("ecodrive.dll");
-        if (!module)
-        {
-            char probe[MAX_PATH]{};
-            if (GetModuleFileNameA(nullptr, probe, MAX_PATH) > 0)
-            {
-                std::string exe_path(probe);
-                const std::size_t pos = exe_path.find_last_of("\\/");
-                if (pos != std::string::npos)
-                    file_log_path_ = exe_path.substr(0, pos + 1) + "ecodrive.log";
-            }
-        }
-        else
-        {
-            char buffer[MAX_PATH]{};
-            const DWORD length = GetModuleFileNameA(module, buffer, MAX_PATH);
-            if (length > 0 && length < MAX_PATH)
-            {
-                std::string path(buffer, length);
-                const std::size_t pos = path.find_last_of("\\/");
-                if (pos != std::string::npos)
-                    file_log_path_ = path.substr(0, pos + 1) + "ecodrive.log";
-            }
-        }
+        const std::string module_path = current_module_path();
+        const std::size_t separator = module_path.find_last_of("\\/");
+        if (separator != std::string::npos)
+            file_log_path_ =
+                module_path.substr(0, separator + 1) + "ecodrive.log";
 
         if (!file_log_path_.empty())
         {

@@ -30,6 +30,8 @@ if(MSVC)
         _CRT_SECURE_NO_WARNINGS
         WIN32_LEAN_AND_MEAN
         NOMINMAX
+        _USRDLL
+        SCS_PLUGIN_EXPORTS
     )
 
     target_link_options(ecodrive PRIVATE
@@ -43,8 +45,7 @@ set_target_properties(ecodrive PROPERTIES
 )
 
 add_compile_definitions(
-    WIN32 _WINDOWS _USRDLL UNICODE _UNICODE NOMINMAX
-    SCS_PLUGIN_EXPORTS
+    WIN32 _WINDOWS UNICODE _UNICODE NOMINMAX
     _CRT_SECURE_NO_WARNINGS
     _WIN32_WINNT=0x0601
 )

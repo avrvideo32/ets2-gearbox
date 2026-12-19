@@ -292,11 +292,14 @@ public:
         const double total =
             static_cast<double>(card.wheel_radius_samples) +
             static_cast<double>(accepted);
+        const double previous_total =
+            static_cast<double>(card.calibrated_wheel_radius) *
+            static_cast<double>(card.wheel_radius_samples);
+        const double incoming_total =
+            static_cast<double>(radius) * static_cast<double>(accepted);
         card.calibrated_wheel_radius = card.wheel_radius_samples == 0
             ? radius
-            : static_cast<float>(
-                (card.calibrated_wheel_radius * card.wheel_radius_samples +
-                 radius * accepted) / total);
+            : static_cast<float>((previous_total + incoming_total) / total);
         card.wheel_radius_samples += accepted;
         return true;
     }

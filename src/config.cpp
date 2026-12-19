@@ -64,9 +64,12 @@ std::string get_dll_directory()
 {
     HMODULE module = nullptr;
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(&get_dll_directory), &module)) return {};
-    char path[MAX_PATH]{};
-    const DWORD length = GetModuleFileNameA(module, path, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH) return {};
+    // Match telemetry's module-path helper so renamed DLLs and long install
+    // paths resolve consistently for configuration and runtime data.
+    char path[32768]{};
+    const DWORD length = GetModuleFileNameA(
+        module, path, static_cast<DWORD>(sizeof(path)));
+    if (length == 0 || length >= sizeof(path)) return {};
     std::string result(path, length);
     const std::size_t slash = result.find_last_of("\\/");
     if (slash == std::string::npos) return {};
@@ -522,9 +525,19 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
 
     upshift_rpm = std::clamp(upshift_rpm, 800.0f, 2500.0f);
     downshift_rpm = std::clamp(downshift_rpm, 500.0f, 2000.0f);
+    const float clamped_downshift_rpm = downshift_rpm;
     if (downshift_rpm >= upshift_rpm - 100.0f)
     {
         downshift_rpm = std::max(500.0f, upshift_rpm - 150.0f);
+        if (downshift_rpm != clamped_downshift_rpm)
+        {
+            char message[192];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive config: downshift_rpm %.0f adjusted to %.0f RPM to remain below upshift_rpm %.0f.",
+                clamped_downshift_rpm, downshift_rpm, upshift_rpm);
+            write_log(log, message);
+        }
     }
 
     min_upshift_throttle = std::clamp(min_upshift_throttle, 0.01f, 1.0f);

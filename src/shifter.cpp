@@ -86,7 +86,7 @@ int find_post_neutral_cruise_gear(
     const PowertrainContext& context)
 {
     if (!context.has_ratio_for_gear(current_gear) ||
-        !context.has_exact_ratios() ||
+        !context.has_usable_ratio_data() ||
         !std::isfinite(current_speed) ||
         !std::isfinite(cruise_target_speed) ||
         current_speed <= 0.1f ||
@@ -201,11 +201,9 @@ int find_safe_downshift_target(
     if (minimum_landing_rpm >= rpm_limit)
         return 0;
 
-    // Walk downward from the current gear. Use exact RPM only for the
-    // specific candidate being considered. At the first missing/invalid
-    // ratio, estimate one adjacent step from the last verified RPM and stop;
-    // never skip an unknown intermediate gear.
-    float source_rpm = current_rpm;
+    // Walk downward from the current gear. Every selected target needs its
+    // own verified ratio; never substitute an assumed ratio multiplier or
+    // skip across an unknown intermediate gear.
     for (int candidate = current_gear - 1; candidate >= 1; --candidate)
     {
         float landing = 0.0f;
@@ -217,12 +215,10 @@ int find_safe_downshift_target(
         }
         else
         {
-            if (!std::isfinite(source_rpm) || source_rpm <= 0.0f)
-                return 0;
-            landing = source_rpm * 1.20f;
-            return (landing >= minimum_landing_rpm && landing <= rpm_limit)
-                ? candidate
-                : 0;
+            // A fixed multiplier cannot prove landing RPM for all 12/16-speed
+            // mod transmissions. Do not approve a safety-critical downshift
+            // from an assumed ratio; wait until this candidate is verifiable.
+            return 0;
         }
 
         if (landing > rpm_limit)
@@ -230,7 +226,6 @@ int find_safe_downshift_target(
         if (landing >= minimum_landing_rpm)
             return candidate;
 
-        source_rpm = landing;
     }
     return 0;
 }
@@ -652,11 +647,18 @@ void Shifter::on_speed_sample(
             std::snprintf(
                 message,
                 sizeof(message),
-                "EcoDrive: cruise economy rejected gear %d -> %d | speed %.2f (start %.2f, loss %.2f m/s) | throttle at shift %.2f | cruise target %.2f -> %.2f m/s | retry block %.0f update-equivalents",
+                "EcoDrive: cruise economy rejected gear %d -> %d | speed %.2f (start %.2f, loss %.2f m/s) | throttle sim %.2f / pedal %s%.2f | RPM %.0f | grade %.1f%% | cargo %.0f kg | retarder %d | motor brake %s | cruise target %.2f -> %.2f m/s | retry block %.0f update-equivalents",
                 cruise_shift_from_gear_, cruise_blocked_upshift_gear_,
                 new_speed, cruise_shift_start_speed_, observed_speed_loss,
-                cruise_shift_start_throttle_, cruise_shift_start_target_speed_,
-                current_cruise, CRUISE_FAILED_GEAR_BLOCK_UPDATES);
+                cruise_shift_start_throttle_,
+                cruise_shift_start_driver_throttle_available_ ? "" : "n/a ",
+                cruise_shift_start_driver_throttle_,
+                cruise_shift_start_rpm_, cruise_shift_start_grade_,
+                cruise_shift_start_cargo_mass_kg_,
+                cruise_shift_start_retarder_level_,
+                cruise_shift_start_motor_brake_active_ ? "ON" : "OFF",
+                cruise_shift_start_target_speed_, current_cruise,
+                CRUISE_FAILED_GEAR_BLOCK_UPDATES);
             logger(message);
         }
         cruise_shift_start_speed_ = 0.0f;
@@ -729,6 +731,13 @@ void Shifter::clear_cruise_economy_rejection_state()
     cruise_shift_start_speed_ = 0.0f;
     cruise_shift_start_target_speed_ = 0.0f;
     cruise_shift_start_throttle_ = 0.0f;
+    cruise_shift_start_rpm_ = 0.0f;
+    cruise_shift_start_grade_ = 0.0f;
+    cruise_shift_start_cargo_mass_kg_ = 0.0f;
+    cruise_shift_start_driver_throttle_ = -1.0f;
+    cruise_shift_start_driver_throttle_available_ = false;
+    cruise_shift_start_retarder_level_ = 0;
+    cruise_shift_start_motor_brake_active_ = false;
     cruise_shift_from_gear_ = 0;
     cruise_speed_loss_updates_ = 0.0f;
     cruise_speed_recovery_updates_ = 0.0f;
@@ -773,7 +782,9 @@ void Shifter::on_cruise_changed(
     }
 }
 
-void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates, float driver_clutch_input, int selected_start_gear)
+void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float s, float speed_delta, float t, float clutch, bool cruise, float cruise_target, bool throttle_active, int minimum_gear, bool minimum_gear_locked, int effective_max_gear, const Config& config, CoastingController& coasting, AdaptiveLearner& learner, const std::function<void(const char*)>& logger, const PowertrainContext& context, float elapsed_updates, float driver_clutch_input, int selected_start_gear,
+    float driver_throttle,
+    bool driver_throttle_available)
 {
     if (coasting.is_automatic_gearbox_handoff())
     {
@@ -1503,6 +1514,14 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         cruise_shift_from_gear_ = g;
         cruise_shift_start_target_speed_ = cruise_target;
         cruise_shift_start_throttle_ = t;
+        cruise_shift_start_rpm_ = r;
+        cruise_shift_start_grade_ = context.grade_percent;
+        cruise_shift_start_cargo_mass_kg_ = context.cargo_mass_kg;
+        cruise_shift_start_driver_throttle_ = driver_throttle;
+        cruise_shift_start_driver_throttle_available_ =
+            driver_throttle_available;
+        cruise_shift_start_retarder_level_ = context.retarder_level;
+        cruise_shift_start_motor_brake_active_ = context.motor_brake_active;
         if (cruise_acceleration_upshift && config.shift_logging && logger)
         {
             char message[224];

@@ -1,0 +1,25 @@
+# CMake and compiler outputs
+/build/
+/out/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/Testing/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+/*.dll
+/*.exe
+
+# Local runtime configuration and persistent learning data
+/ecodrive.cfg
+/ecodrive-learning-*.dat
+/ecodrive-trucks.dat
+/ecodrive-trace.jsonl
+/ecodrive-trace.jsonl.previous
+/ecodrive-trace.jsonl.previous.rotate-old
+/ecodrive.log
+/ecodrive*.log.tmp

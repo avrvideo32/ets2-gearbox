@@ -408,6 +408,38 @@ SCSAPI_VOID fake_telemetry_frame_end_callback(
 }
 
 
+namespace ecodrive
+{
+struct TelemetryTestAccess
+{
+    static std::array<std::int64_t, 5> channel_timestamps(const Telemetry& telemetry)
+    {
+        return {
+            telemetry.last_motor_brake_update_ns_.load(std::memory_order_relaxed),
+            telemetry.last_retarder_update_ns_.load(std::memory_order_relaxed),
+            telemetry.last_speed_limit_update_ns_.load(std::memory_order_relaxed),
+            telemetry.last_fuel_update_ns_.load(std::memory_order_relaxed),
+            [&telemetry]
+            {
+                std::lock_guard<std::mutex> lock(telemetry.state_mutex_);
+                return telemetry.last_world_placement_update_ns_;
+            }()
+        };
+    }
+
+    static PowertrainContext context(const Telemetry& telemetry)
+    {
+        std::lock_guard<std::mutex> lock(telemetry.state_mutex_);
+        return telemetry.powertrain_context_;
+    }
+
+    static float fuel(const Telemetry& telemetry)
+    {
+        return telemetry.fuel_.load(std::memory_order_relaxed);
+    }
+};
+}
+
 namespace
 {
 struct FakeSCSChannelSubscription
@@ -463,6 +495,21 @@ struct FakeSCSHost
         scs_value_t value{};
         value.type = SCS_VALUE_TYPE_fvector;
         value.value_fvector = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
+    bool emit_bool(const char* name, bool sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_bool;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_bool;
+        value.value_bool.value = sample ? 1 : 0;
         it->callback(it->name.c_str(), it->index, &value, it->context);
         return true;
     }
@@ -684,6 +731,99 @@ struct TelemetryIntegrationFixture
 };
 }
 
+
+TEST_CASE(telemetry_truck_swap_resets_optional_channel_freshness_until_new_samples_arrive)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    TelemetryIntegrationFixture fixture({}, {}, clock);
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    const auto send_truck_configuration =
+        [&fixture](const char* truck_id, const char* brand, const char* name)
+        {
+            scs_named_value_t attributes[5]{};
+            attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
+            attributes[0].value.type = SCS_VALUE_TYPE_string;
+            attributes[0].value.value_string.value = brand;
+            attributes[1].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_name;
+            attributes[1].value.type = SCS_VALUE_TYPE_string;
+            attributes[1].value.value_string.value = name;
+            attributes[2].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_id;
+            attributes[2].value.type = SCS_VALUE_TYPE_string;
+            attributes[2].value.value_string.value = truck_id;
+            attributes[3].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+            attributes[3].value.type = SCS_VALUE_TYPE_u32;
+            attributes[3].value.value_u32.value = 12;
+            attributes[4].name = nullptr;
+
+            scs_telemetry_configuration_t configuration{};
+            configuration.id = SCS_TELEMETRY_CONFIG_truck;
+            configuration.attributes = attributes;
+            CHECK(fixture.host.emit_configuration(configuration));
+            CHECK(!fixture.telemetry.truck_configuration_incomplete());
+        };
+
+    send_truck_configuration("truck-a", "Brand A", "Truck A");
+
+    scs_value_dplacement_t placement{};
+    constexpr float TWO_PI = 6.28318530718f;
+    placement.orientation.pitch = std::atan(0.10f) / TWO_PI;
+    CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
+    CHECK(fixture.host.emit_bool("truck.brake.motor", true));
+    CHECK(fixture.host.emit_s32("truck.brake.retarder", 3));
+    CHECK(fixture.host.emit_float("truck.navigation.speed.limit", 22.0f));
+    CHECK(fixture.host.emit_float("truck.fuel.amount", 875.0f));
+
+    const auto populated_timestamps =
+        TelemetryTestAccess::channel_timestamps(fixture.telemetry);
+    CHECK(std::all_of(
+        populated_timestamps.begin(), populated_timestamps.end(),
+        [](std::int64_t stamp) { return stamp > 0; }));
+    const PowertrainContext populated = TelemetryTestAccess::context(fixture.telemetry);
+    CHECK(populated.motor_brake_active);
+    CHECK_EQ(populated.retarder_level, 3);
+    CHECK_NEAR(populated.speed_limit_mps, 22.0f, 0.001f);
+    CHECK(populated.grade_percent > 0.0f);
+    CHECK_NEAR(TelemetryTestAccess::fuel(fixture.telemetry), 875.0f, 0.001f);
+
+    // Advance the clock so a subsequent event is observably newer than the
+    // old truck's samples, then simulate a confirmed truck-identity change.
+    clock->advance(std::chrono::seconds(1));
+    send_truck_configuration("truck-b", "Brand B", "Truck B");
+
+    const auto cleared_timestamps =
+        TelemetryTestAccess::channel_timestamps(fixture.telemetry);
+    CHECK(std::all_of(
+        cleared_timestamps.begin(), cleared_timestamps.end(),
+        [](std::int64_t stamp) { return stamp == 0; }));
+    const PowertrainContext cleared = TelemetryTestAccess::context(fixture.telemetry);
+    CHECK(!cleared.motor_brake_active);
+    CHECK_EQ(cleared.retarder_level, 0);
+    CHECK_NEAR(cleared.speed_limit_mps, 0.0f, 0.001f);
+    CHECK_NEAR(cleared.grade_percent, 0.0f, 0.001f);
+    CHECK_NEAR(TelemetryTestAccess::fuel(fixture.telemetry), -1.0f, 0.001f);
+
+    // A previous truck's samples can no longer be considered fresh. Fresh
+    // events from the new truck establish new timestamps and values.
+    placement.orientation.pitch = 0.0f;
+    CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
+    CHECK(fixture.host.emit_bool("truck.brake.motor", false));
+    CHECK(fixture.host.emit_s32("truck.brake.retarder", 1));
+    CHECK(fixture.host.emit_float("truck.navigation.speed.limit", 18.0f));
+    CHECK(fixture.host.emit_float("truck.fuel.amount", 860.0f));
+
+    const auto refreshed_timestamps =
+        TelemetryTestAccess::channel_timestamps(fixture.telemetry);
+    CHECK(std::all_of(
+        refreshed_timestamps.begin(), refreshed_timestamps.end(),
+        [](std::int64_t stamp) { return stamp > 0; }));
+    const PowertrainContext refreshed = TelemetryTestAccess::context(fixture.telemetry);
+    CHECK(!refreshed.motor_brake_active);
+    CHECK_EQ(refreshed.retarder_level, 1);
+    CHECK_NEAR(refreshed.speed_limit_mps, 18.0f, 0.001f);
+    CHECK_NEAR(refreshed.grade_percent, 0.0f, 0.001f);
+    CHECK_NEAR(TelemetryTestAccess::fuel(fixture.telemetry), 860.0f, 0.001f);
+}
 
 TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity_and_gear_count_arrive)
 {
@@ -2315,7 +2455,7 @@ TEST_CASE(powertrain_engine_rpm_uses_wheel_gear_and_differential_ratios)
     constexpr float wheel_rpm = (speed / 0.5f) * (60.0f / 6.2831853f);
     const float expected = wheel_rpm * 3.0f * 3.5f;
 
-    CHECK(context.has_exact_ratios());
+    CHECK(context.has_usable_ratio_data());
     CHECK_NEAR(context.calculate_engine_rpm(2, speed), expected, 0.1f);
 }
 
@@ -6340,6 +6480,13 @@ TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
     CHECK_EQ(recorder.frames_written(), 0u);
 
     CHECK(std::filesystem::file_size(path) <= 512u);
+    {
+        std::ifstream capped(path, std::ios::binary);
+        const std::string contents(
+            (std::istreambuf_iterator<char>(capped)),
+            std::istreambuf_iterator<char>());
+        CHECK(contents.find("\"type\":\"end\",\"frames\":0") != std::string::npos);
+    }
 
     // A user-triggered restart after disabling/re-enabling tracing clears the
     // old cap state and rotates the partial capture rather than staying stuck.
@@ -6353,6 +6500,51 @@ TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
     CHECK_EQ(recorder.frames_written(), 1u);
     CHECK(!recorder.failed());
     CHECK(std::filesystem::exists(path.string() + ".previous"));
+
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE(telemetry_trace_rotation_failure_preserves_both_existing_captures)
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecodrive_trace_rotation_failure_test";
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path path = directory / "capture.jsonl";
+    const std::filesystem::path previous =
+        directory / "capture.jsonl.previous";
+    const std::filesystem::path stale_rotation =
+        directory / "capture.jsonl.previous.rotate-old";
+    {
+        std::ofstream current(path, std::ios::binary);
+        current << "current trace must survive";
+    }
+    {
+        std::ofstream backup(previous, std::ios::binary);
+        backup << "previous trace must survive";
+    }
+    {
+        // A stale temporary backup simulates a failed/unfinished previous
+        // rotation. The writer must fail without deleting either real file.
+        std::ofstream stale(stale_rotation, std::ios::binary);
+        stale << "stale rotation sentinel";
+    }
+
+    TelemetryTraceRecorder recorder;
+    CHECK(recorder.start(path.string(), "rotation-failure", 8192, 1));
+    recorder.stop();
+    CHECK(recorder.failed());
+    CHECK(recorder.last_error().find("preserve previous trace backup") != std::string::npos);
+
+    const auto read_file = [](const std::filesystem::path& file)
+    {
+        std::ifstream input(file, std::ios::binary);
+        return std::string(
+            (std::istreambuf_iterator<char>(input)),
+            std::istreambuf_iterator<char>());
+    };
+    CHECK(read_file(path) == "current trace must survive");
+    CHECK(read_file(previous) == "previous trace must survive");
+    CHECK(read_file(stale_rotation) == "stale rotation sentinel");
 
     std::filesystem::remove_all(directory);
 }
@@ -7458,7 +7650,13 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
     CoastingController coasting;
     AdaptiveLearner learner;
     TripTracker tracker;
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context = standard_powertrain();
+    // A downhill sample allows the economy upshift to begin; active retarder
+    // and motor-brake states would correctly block an upshift before logging.
+    context.grade_percent = -4.5f;
+    context.cargo_mass_kg = 28500.0f;
+    context.retarder_level = 0;
+    context.motor_brake_active = false;
     std::vector<std::string> messages;
     const auto logger = [&messages](const char* message)
     {
@@ -7470,7 +7668,8 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
     shifter.update_automatic_shifter(
         input, 4, rpm, 20.0f, 0.0f, 0.20f, 0.0f,
         true, 20.0f, true, 1, false, 6,
-        config, coasting, learner, logger, context);
+        config, coasting, learner, logger, context,
+        1.0f, -1.0f, 0, 0.12f, true);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
     CHECK_EQ(shifter.requested_gear(), 5);
@@ -7498,7 +7697,12 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
     {
         CHECK(diagnostic->find("start 20.00") != std::string::npos);
         CHECK(diagnostic->find("loss 0.20 m/s") != std::string::npos);
-        CHECK(diagnostic->find("throttle at shift 0.20") != std::string::npos);
+        CHECK(diagnostic->find("throttle sim 0.20 / pedal 0.12") != std::string::npos);
+        CHECK(diagnostic->find("RPM ") != std::string::npos);
+        CHECK(diagnostic->find("grade -4.5%") != std::string::npos);
+        CHECK(diagnostic->find("cargo 28500 kg") != std::string::npos);
+        CHECK(diagnostic->find("retarder 0") != std::string::npos);
+        CHECK(diagnostic->find("motor brake OFF") != std::string::npos);
         CHECK(diagnostic->find("cruise target 20.00 -> 20.00 m/s") != std::string::npos);
         CHECK(diagnostic->find("retry block 240") != std::string::npos);
     }
@@ -8986,7 +9190,7 @@ TEST_CASE(shifter_partial_ratios_allow_one_step_upshift_without_skipping_unknown
         SCS_RESULT_not_found);
 }
 
-TEST_CASE(shifter_partial_ratios_use_safe_one_step_brake_downshift_fallback)
+TEST_CASE(shifter_brake_downshift_defers_when_adjacent_ratio_is_missing)
 {
     Config config;
     Shifter shifter;
@@ -9004,11 +9208,13 @@ TEST_CASE(shifter_partial_ratios_use_safe_one_step_brake_downshift_fallback)
         false, 0.0f, false, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
-    // With no usable fourth-gear ratio, a conservative adjacent-gear RPM
-    // estimate is allowed, but the selector must not guess a multi-gear target.
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 4);
-    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+    // Braking must not turn an unknown ratio into an RPM guess. The candidate
+    // is deferred until the actual gear ratio is available.
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
 TEST_CASE(coasting_multi_step_downshift_rechecks_landing_rpm_after_first_ack)
@@ -10645,6 +10851,18 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK(catalog.record_wheel_radius(card, 0.60f, 10));
     CHECK_NEAR(catalog.cards()[card].calibrated_wheel_radius, 0.55f, 0.0001f);
     CHECK_EQ(catalog.cards()[card].wheel_radius_samples, 20u);
+
+    TruckKnowledgeDescriptor precision_descriptor = descriptor;
+    precision_descriptor.identity = "truck-wheel-precision";
+    const std::size_t precision_card = catalog.upsert(precision_descriptor);
+    CHECK(catalog.record_wheel_radius(precision_card, 0.500001f, 999999));
+    CHECK(catalog.record_wheel_radius(precision_card, 0.699999f, 1));
+    const double expected_radius =
+        (static_cast<double>(0.500001f) * 999999.0 +
+         static_cast<double>(0.699999f)) / 1000000.0;
+    CHECK_EQ(
+        catalog.cards()[precision_card].calibrated_wheel_radius,
+        static_cast<float>(expected_radius));
 
     CHECK(catalog.begin_job(card, 12000.0f));
     CHECK(catalog.record_job(card, 12000.0f, 0.20f, 4));

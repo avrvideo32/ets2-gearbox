@@ -344,7 +344,7 @@ int CoastingController::calculate_speed_matched_gear(
             estimated_rpm <= safe_landing_rpm_max ? remembered_gear_ : 0;
     };
 
-    if (!context.has_exact_ratios())
+    if (!context.has_usable_ratio_data())
         return remembered_gear_is_safe();
 
     int best_gear = 0;
@@ -395,10 +395,9 @@ bool CoastingController::should_start_cruise_sailing(
 
     const float speed = std::fabs(current_speed);
     const float overspeed = speed - cruise_target_speed;
-    // Enter just above the set speed, with a small noise margin and headroom
-    // below the hard overspeed safety exit.
-    // The upper bound keeps headroom before the 2.5 m/s overspeed exit.
-    // neutral only to request restoration on the next telemetry frame.
+    // The entry window filters set-speed noise. After sailing has begun,
+    // overspeed and crossing the saved target do not independently request
+    // a gear; the saved target is retained for cruise restoration only.
     if (current_gear <= 1 || speed < MIN_SAILING_SPEED_MPS ||
         overspeed < CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS ||
         overspeed > CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS)

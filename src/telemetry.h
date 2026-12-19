@@ -84,6 +84,8 @@ public:
     }
 
 private:
+    friend struct TelemetryTestAccess;
+
     static SCSAPI_VOID telemetry_channel_callback(
         const scs_string_t name,
         const scs_u32_t index,
