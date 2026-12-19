@@ -201,10 +201,9 @@ int find_safe_downshift_target(
     if (minimum_landing_rpm >= rpm_limit)
         return 0;
 
-    // Walk downward from the current gear. Use exact RPM only for the
-    // specific candidate being considered. At the first missing/invalid
-    // ratio, estimate one adjacent step from the last verified RPM and stop;
-    // never skip an unknown intermediate gear.
+    // Walk downward from the current gear. Every selected target needs its
+    // own verified ratio; never substitute an assumed ratio multiplier or
+    // skip across an unknown intermediate gear.
     for (int candidate = current_gear - 1; candidate >= 1; --candidate)
     {
         float landing = 0.0f;

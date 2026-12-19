@@ -614,8 +614,8 @@ The following backlog items are transcribed and grouped from the additional stat
 
 - [x] **P2 — Harden configuration path and diagnostics.** Replace the 260-byte `MAX_PATH` buffer in `get_dll_directory()` with the same long-path-safe approach used by telemetry module-path discovery. Preserve the documented rule that `logging_level=` takes precedence over `telemetry_logging=` / `shift_logging=` regardless of line order; an optional warning when both forms are present is usability polish, not a behavior bug. Log when `downshift_rpm` is clamped to remain below `upshift_rpm`.
 
-- [x] **P2 — Make missing-ratio downshift estimates conservative.** Review the fixed `1.20f` fallback used to estimate landing RPM when gear ratios are absent. It may understate the ratio step on some 12/16-speed transmissions and approve a downshift too close to the engine RPM limit. Prefer a demonstrably conservative bound or reject safety-critical estimates when adequate ratio data is unavailable.
-  - **Automated proof:** missing-ratio cases, larger real ratio steps, engine-limit headroom and retained safe behavior for supported fallback cases.
+- [x] **P2 — Make missing-ratio downshift estimates conservative.** The safety-critical brake/retarder/automatic downshift selector now requires the candidate gear's own verified ratio. It rejects the candidate instead of substituting the old fixed `1.20f` estimate, which could understate a real ratio step. Coasting's separate adjacent fallback remains independent.
+  - **Automated proof:** missing adjacent ratio now explicitly defers with no input command; verified-ratio candidates continue through the existing landing-RPM and engine-limit checks.
 
 - [x] **P2 — Scope GitHub Actions write permissions to the release job.** Move `contents: write` away from workflow-wide permissions and grant it only to the release job/step that needs to publish artifacts/releases.
 

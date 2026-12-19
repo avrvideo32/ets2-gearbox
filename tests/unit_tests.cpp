@@ -8986,7 +8986,7 @@ TEST_CASE(shifter_partial_ratios_allow_one_step_upshift_without_skipping_unknown
         SCS_RESULT_not_found);
 }
 
-TEST_CASE(shifter_partial_ratios_use_safe_one_step_brake_downshift_fallback)
+TEST_CASE(shifter_brake_downshift_defers_when_adjacent_ratio_is_missing)
 {
     Config config;
     Shifter shifter;
@@ -9004,11 +9004,13 @@ TEST_CASE(shifter_partial_ratios_use_safe_one_step_brake_downshift_fallback)
         false, 0.0f, false, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
-    // With no usable fourth-gear ratio, a conservative adjacent-gear RPM
-    // estimate is allowed, but the selector must not guess a multi-gear target.
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 4);
-    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+    // Braking must not turn an unknown ratio into an RPM guess. The candidate
+    // is deferred until the actual gear ratio is available.
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
 TEST_CASE(coasting_multi_step_downshift_rechecks_landing_rpm_after_first_ack)
