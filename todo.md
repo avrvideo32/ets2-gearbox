@@ -753,3 +753,94 @@ The earlier 2026-12-17 deferral is superseded by the user's explicit request on 
 - Fuel-efficiency strategy learning remains blocked on in-game validation of the once-per-minute fuel estimate. Do not let fuel-channel data recommend Neutral sailing or weaken safety gates until the game comparison is complete.
 - Inspect/reset/export diagnostics, bounded catalogue retention, broader adaptation rollback, and the deterministic trace replay driver remain open engineering tasks.
 - In-game checks are not marked complete by CI. The outstanding M1/M11–M18/M22–M33, grade-profile and fuel-display checks require real ETS2/ATS sessions and results in the manual validation table.
+
+## Additional engineering roadmap — reliability, driving feel and observability
+
+The following proposals were added from the 2026-12-19 review. They are separate from the completed maintenance fixes and compatible-prior implementation above. Keep current driving behaviour as the default until an item explicitly calls for an opt-in setting or has been validated in game.
+
+### 1. State ownership and module boundaries
+
+- [ ] **P1 — Consolidate cruise-sailing and Neutral-recovery state into an explicit `SailingPhase` state machine.** Replace the interdependent handoff booleans spread across `CoastingController`, `Shifter` and `Telemetry` with one authoritative phase and explicit transition methods. The design must account for at least idle, Neutral-entry pending, Neutral sailing, gear restore, Automatic selection pending, Sequential return pending, cruise-resume pending and completed/aborted recovery as appropriate. Remove redundant booleans only after every read/write has been mapped to a phase transition; do not keep two competing sources of truth.
+  - **Required invariants:** exactly one component owns the phase; only valid transitions can occur; clutch ownership remains explicit and cannot be stolen from protected restore; driver cancellation cannot be overwritten by the game's expected Neutral-entry cruise disable; reset/preserve-handoff retains only the state the transition contract says to retain.
+  - **Automated proof:** transition-table tests for entry, pedal exit, cruise-demand exit, explicit cancellation, low-speed recovery, mode-toggle failure, stale telemetry, truck change, pause/reset and shutdown. Assert impossible combinations are unrepresentable or rejected, and that every terminal path releases/transfers only the clutch ownership it owns.
+
+- [ ] **P2 — Extract logging and persistence services from `telemetry.cpp`.** Introduce a small `FileLogger` for opening, buffering, severity-aware flushing and rotation, and a `PersistenceStore` for module-relative paths, atomic writes, retries, schema dispatch and shutdown saves. Keep SDK callbacks, live telemetry snapshots and real-time shift orchestration in `Telemetry`. Preserve the existing separate adaptive-profile and truck-catalogue identities during the first extraction; format consolidation is a later, separately tested migration.
+  - **Automated proof:** temporary-directory tests for path discovery, long paths, renamed DLL location, atomic replacement failure, retry ordering, shutdown flush, rotation and preservation of the previous valid files.
+
+- [ ] **P2 — Add a deliberate gearbox-mode resynchronization escape hatch.** The SCS SDK exposes no authoritative gearbox-mode readback, so a dropped toggle or manual mode change can leave EcoDrive's assumed Sequential/Automatic state inverted. Design an explicit resync option/hotkey and/or a throttled warning when observed gear behaviour conflicts with the assumed mode. Do not blindly send another toggle when the true mode is unknown; document the driver's safe recovery procedure.
+  - **Automated proof:** dropped mode-toggle event, manual mode change, duplicate resync input, pending Neutral handoff, shutdown and subsequent reactivation. Verify resync cannot inject a gear command or toggle twice from one request.
+
+### 2. Driving feel and optional AMT behaviour
+
+- [ ] **P1 — Make upshift behaviour configurable by throttle and skip-shift intent.** Add validated settings for a high-throttle upshift allowance and skip shifting, including `skip_upshift_rpm` and `skip_upshift_max_cargo_kg`. Keep the current conservative ordinary upshift band as the default; high-throttle behaviour must be a separate, bounded policy rather than silently widening every shift. Allow different tuning for EU 12-speed and ATS 13/18-speed gearboxes without assuming all ratios are close-ratio.
+  - **Automated proof:** light/medium/heavy cargo, throttle bands, positive/negative speed trend, gear count, incomplete ratios, hills, retarder/braking and engine-limit headroom. Confirm existing 950–1200 RPM cruise-economy floor and protective load/hill gates are unchanged unless the relevant option is enabled.
+
+- [ ] **P2 — Add opt-in downhill overspeed and retarder exits for Neutral cruise sailing.** Add explicit settings such as `cruise_sailing_max_overspeed_mps`, `cruise_sailing_exit_on_brake` and `cruise_sailing_exit_on_retarder`. Defaults must preserve the current behaviour: overspeed, service-brake, retarder and motor-brake activity alone do not request gear recovery during an active sail. When enabled, apply a separately documented threshold/debounce and use verified ratios/RPM for safe re-engagement; never restore gear just because a sensor sample spikes.
+  - **Automated proof:** threshold boundary, downhill speed growth, brief brake/retarder taps, sustained retarder, motor brake, missing speed-limit channel, stale telemetry and manual pedal exit. Confirm defaults reproduce the current neutral-sailing state machine.
+
+- [ ] **P2 — Add optional speed-limit-aware re-engagement while Neutral sailing.** When `speed_limit_awareness_enabled` is active and speed exceeds a fresh, valid road speed limit by a configurable margin while sailing downhill, allow safe gear re-engagement so engine braking/retarder can help control speed. Missing/stale speed-limit telemetry must not trigger recovery. This is separate from making speed-limit awareness a general reason to shift in ordinary driving.
+  - **Automated proof:** fresh limit, stale limit, unavailable limit, limit changes, overspeed boundary, retarder state and destination-gear RPM safety.
+
+- [ ] **P2 — Reuse Option B skip-shift bursts for cruise acceleration recovery.** Only begin after M1 proves two-/three-step bursts reliable in live ETS2. When cruise resumes far below its saved target (for example 50 to 85 km/h), allow the same ratio-verified burst planner to accelerate toward target faster, with its own throttle/landing/safety gates. Keep ordinary single-step recovery as fallback; do not use bursts during neutral-sailing restoration or protected clutch ownership.
+  - **Dependency:** M1 in-game validation of PR #63 must pass before implementing this.
+  - **Automated proof:** shallow/deep speed deficit, cargo, hill, incomplete ratios, delayed gear readback, dropped pulse, cancellation and sequential fallback to the original target.
+
+- [ ] **P2 — Make the accelerator-exit cruise-control contract configurable.** The current default contract remains: physical-pedal or cruise-torque-demand exit restores the safe gear and then the saved cruise set speed; explicit cruise cancellation suppresses resume; low-speed safety recovery does not itself resume cruise. Add a configuration choice only if both modes can be represented without guessing the SDK's ambiguous immediate cruise-disable event. Clearly distinguish “pedal temporarily overrides, then saved cruise resumes” from “pedal returns full manual control”.
+  - **Automated proof:** each exit cause under both options, including the initial game-induced cruise disable on Neutral entry, an actual later cancellation and a delayed restore.
+
+- [x] **P1 — Make safety-critical missing-ratio downshifts fail closed.** Completed in PR #64: brake/retarder/automatic downshift candidate selection now requires the candidate gear's own verified ratio instead of the former fixed `1.20f` multiplier. Unknown candidate ratios defer that downshift; do not reintroduce an optimistic multiplier or skip over an unknown intermediate gear.
+
+### 3. Logging, diagnostics and configuration observability
+
+- [ ] **P1 — Rotate and cap `ecodrive.log`.** Add a bounded file-size policy with rotation to `ecodrive.log.previous`, preserving the previous backup if the active log cannot be renamed. Avoid the current flush-every-line behaviour for routine messages by buffering normal diagnostics; warnings/errors and shutdown must flush immediately. Keep logging loss bounded and document the maximum retained size.
+  - **Automated proof:** size boundary, append after restart, successful rotation, rename failure, full disk/write failure, warning/error flush, shutdown flush and preservation of both current and previous logs.
+
+- [ ] **P2 — Finish centralizing module-relative path discovery.** Audit `config.cpp`, `telemetry.cpp`, `telemetry_trace.cpp`, adaptive-profile storage and truck-catalogue storage, then move the shared `current_module_path()` behaviour into a small common path utility. The maintenance PR already corrected several config/telemetry paths; this item is only complete when every persistent file uses the same discovered module location and long-path handling.
+  - **Automated proof:** renamed DLL, executable-vs-plugin module path, installation under a path longer than 260 characters, missing module handle and consistent directory selection across all stores.
+
+- [ ] **P2 — Log requested-to-effective configuration changes.** Whenever `config.cpp` or `shifter.cpp` clamps or overrides a user value (including `upshift_rpm`, `downshift_rpm`, `cruise_economy_min_rpm`, and `logging_level` overriding individual logging flags), emit one rate-limited diagnostic showing requested value, effective value and reason. Avoid repeated per-frame messages.
+  - **Automated proof:** each clamp/override case logs exactly once per configuration load/change and leaves non-clamped values silent.
+
+- [ ] **P2 — Add decision codes to `ecodrive-trace.jsonl`.** Include structured, stable reason codes for shift acceptance/rejection, skip-shift planner rejection and handoff/Neutral-sailing phase transitions in trace frames. Keep human-readable `ecodrive.log` messages, but make trace records self-describing enough for later replay and comparisons. This is diagnostic capture, not a user-facing always-on telemetry recorder.
+  - **Automated proof:** schema/version test, representative accepted/rejected decisions, phase transition reasons, unknown-code compatibility and deterministic JSON output.
+
+- [ ] **P2 — Prevent configuration documentation drift with executable checks.** Add focused tests or a small generated-reference check tying documented defaults/ranges to `Config` constants and validation rules. At minimum cover upshift/downshift values, cruise-economy floor/ceiling, Neutral-sailing thresholds, grade detection, skip-shift settings and logging options. Keep the docs human-readable; tests should fail when a documented value changes without its corresponding documentation update.
+
+### 4. Adaptive learning, persistence and calibration
+
+- [ ] **P2 — Unify persistence mechanics for adaptive profiles and truck knowledge.** Share one versioned storage layer for path resolution, serialization helpers, atomic replace, dirty tracking, retries and shutdown flush. Evaluate a single container with separate adaptive-profile and truck-card sections only after preserving backwards compatibility for `ecodrive-learning-*.dat` and `ecodrive-trucks.dat`. Do not merge truck identities, donor/recipient observations, wheel calibration or cargo history as a side effect of consolidating file formats.
+  - **Automated proof:** v1–current migration fixtures, partial/corrupt section recovery, atomic-write failure, interrupted save, cross-profile isolation, old-file import and deterministic round-trip.
+
+- [ ] **P2 — Use double precision for incremental running averages and validate acknowledgement counts on load.** Audit all cumulative means/variances in adaptive learning, truck knowledge, cargo history and fuel estimates. Accumulate in `double` and narrow only at validated storage/API boundaries. Apply the same non-negative/upper-bound/sanity checks to `acknowledgement_failures` as to `attempts`; reject or conservatively reset impossible counts instead of allowing underflow or a success ratio outside [0,1].
+  - **Automated proof:** long synthetic sample sequences, values with large dynamic range, NaN/Inf, malformed negative/overflow counts, acknowledgement failures greater than attempts and legacy migration.
+
+- [ ] **P1 — Guarantee complete grade-learning isolation when `grade_detection_enabled=false`.** Audit every grade-derived threshold, coasting bias, learner context, donor-prior match and diagnostic. Disabled grade must not leak into control decisions through a cached grade value or a partially disabled path. Add a diagnostic comparing pitch-derived grade with the flat-road/steady-speed baseline and clearly label the estimate as unvalidated until checked across truck and air-suspension combinations.
+  - **Automated proof:** disabled mode produces zero grade influence in every shift/coasting/learning/prior path; enabled mode retains signed, clamped and smoothed values. Include suspension-pitch changes at steady speed and acceleration/deceleration.
+
+### 5. Build architecture, regression tests and repository hygiene
+
+- [ ] **P1 — Split a reusable `ecodrive_core` static library from the plugin DLL.** Move shared implementation into `ecodrive_core`, link both `ecodrive` and `ecodrive_unit_tests` against it, and keep `_USRDLL` / `SCS_PLUGIN_EXPORTS` definitions on the DLL target only. Tests must not inherit plugin export definitions or require an SCS DLL entry point.
+  - **Automated proof:** Debug/Release Windows builds, CTest, exported symbol check on the DLL and verification that the unit-test executable has no plugin-export dependency.
+
+- [ ] **P1 — Add small deterministic trace-replay regression fixtures.** Use the injected `TimeSource` and existing JSONL trace format to commit compact, trimmed scenarios for: cruise-sailing recovery when already in top gear; standstill manual takeover; crawl speed around 0.2 m/s; missing-ratio truck; more than two seconds of telemetry stall during Neutral sailing; and an Option B skip-shift burst with a dropped pulse. Add a deterministic reader/replay driver that feeds these fixtures through the real state machines without turning logging into a user-facing feature.
+  - **Automated proof:** every fixture produces the same event/reason sequence on repeated runs; assert clutch owner, requested/confirmed gear, mode handoff, cruise-resume decision and final phase. Keep fixtures minimal and redact unrelated session data.
+
+- [x] **P2 — Scope GitHub Actions write permission to the release job.** Completed in PR #64: workflow-level and build-job permissions are read-only; only the publish job receives `contents: write`.
+
+- [ ] **P2 — Complete the log/placeholder repository hygiene audit.** The project `.gitignore` already excludes build output, local runtime state and the active root log, but it does not yet broadly ignore all `*.log` and temporary files. Review the committed `ecodrive*.log` history and any reported one-byte test placeholders; remove only files confirmed not to be required regression evidence/fixtures, then add ignore patterns for `*.log`, `ecodrive-trace.jsonl*`, `*.tmp` and build directories. Preserve any logs still referenced by TODO history or regression comparisons until replacements exist.
+
+- [ ] **P1 — Validate ATS 13-/18-speed transmission behaviour.** Use the existing `sdk/amtrucks` integration surface and a representative ATS setup to verify ratio order/availability, destination landing RPM, skip-shift burst behaviour and missing-ratio fallback on 13-/18-speed transmissions. Document supported/unsupported telemetry differences and keep ETS2-specific assumptions out of shared shifter logic.
+  - **In-game proof:** light and loaded cargo, close-ratio and wide-ratio gears, highway cruise recovery, uphill/downhill, missing-ratio telemetry and aborted burst recovery.
+
+### Suggested implementation order
+
+1. Explicit Neutral-sailing phase state machine and transition tests.
+2. `ecodrive_core` separation plus deterministic trace reader/replay fixtures.
+3. `FileLogger` rotation/capping and shared `PersistenceStore` / module-path utilities.
+4. Double-precision learning audit, acknowledgement-count validation and grade-disabled isolation.
+5. Configuration clamp diagnostics, trace decision codes and executable documentation checks.
+6. Throttle-scaled skip-shifting, configurable accelerator-exit policy and optional downhill/speed-limit Neutral-sailing exits.
+7. Cruise-acceleration burst reuse after M1 passes, then ATS 13-/18-speed validation.
+8. Final repository log/placeholder cleanup once retained regression evidence has been identified.
+
+**Already completed and deliberately not reopened here:** fail-closed missing-ratio downshifts (PR #64); release-job-only write permissions (PR #64); the first shared module-relative path fixes (PR #64); the initial `.gitignore` (PR #64); and the existing Option B burst implementation (PR #63). These still have their separately listed in-game validation requirements.
