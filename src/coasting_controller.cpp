@@ -1233,16 +1233,28 @@ bool CoastingController::accept_automatic_gear_selection(
         std::clamp(
             std::max(configured_minimum, rolling_minimum),
             1, safe_maximum_gear);
+    const bool at_standstill =
+        speed <= STANDSTILL_SPEED_THRESHOLD;
 
-    // Keep the original target for diagnostics, not as a frozen acceptance
-    // condition. Validate the game's actual gear against current speed.
-    if (confirmed_gear < required_minimum ||
+    // At standstill/crawl speed, allow a verified gear below the active
+    // takeoff selection (extra launch leverage), but never a taller gear.
+    // Once moving faster than the shared 0.50 m/s threshold, retain the
+    // normal rolling minimum and predicted-RPM validation.
+    const bool invalid_takeoff_gear =
+        at_standstill && confirmed_gear > required_minimum;
+    const bool below_rolling_minimum =
+        !at_standstill && confirmed_gear < required_minimum;
+
+    if (invalid_takeoff_gear ||
+        below_rolling_minimum ||
         confirmed_gear > safe_maximum_gear)
     {
         const auto rejection_reason =
-            confirmed_gear < rolling_minimum
-                ? AutomaticGearRejectionReason::below_rolling_floor
-                : AutomaticGearRejectionReason::below_configured_minimum;
+            at_standstill
+                ? AutomaticGearRejectionReason::above_safe_takeoff_gear
+                : confirmed_gear < rolling_minimum
+                    ? AutomaticGearRejectionReason::below_rolling_floor
+                    : AutomaticGearRejectionReason::below_configured_minimum;
         if ((confirmed_gear != automatic_gearbox_rejected_gear_ ||
              rejection_reason != automatic_gearbox_rejection_reason_) &&
             config.shift_logging && logger)
@@ -1269,9 +1281,10 @@ bool CoastingController::accept_automatic_gear_selection(
         std::max(0.0f, std::min(MAX_REENGAGE_RPM, rpm_limit - 150.0f));
     const float landing_rpm =
         context.calculate_engine_rpm(confirmed_gear, speed);
-    const bool at_standstill = speed <= 0.05f;
+    const bool safe_takeoff_gear =
+        at_standstill && confirmed_gear <= required_minimum;
     const bool safe_landing =
-        at_standstill ||
+        safe_takeoff_gear ||
         (std::isfinite(landing_rpm) &&
          landing_rpm >= MIN_REENGAGE_RPM &&
          landing_rpm <= safe_rpm_limit);
