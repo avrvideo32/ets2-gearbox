@@ -1284,10 +1284,10 @@ bool CoastingController::accept_automatic_gear_selection(
         std::max(0.0f, std::min(MAX_REENGAGE_RPM, rpm_limit - 150.0f));
     const float landing_rpm =
         context.calculate_engine_rpm(confirmed_gear, speed);
-    const bool safe_takeoff_gear =
+    const bool safe_takeoff_selection =
         at_standstill && confirmed_gear <= required_minimum;
     const bool safe_landing =
-        safe_takeoff_gear ||
+        safe_takeoff_selection ||
         (std::isfinite(landing_rpm) &&
          landing_rpm >= MIN_REENGAGE_RPM &&
          landing_rpm <= safe_rpm_limit);
