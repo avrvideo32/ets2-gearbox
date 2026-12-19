@@ -22,6 +22,9 @@ public:
     float upshift_rpm;
     float downshift_rpm;
     float min_upshift_throttle;
+    bool high_throttle_upshift_enabled;
+    float high_throttle_upshift_throttle;
+    float high_throttle_upshift_rpm;
     unsigned automatic_shift_cooldown_ms;
 
     // Gear Limits & Multi-Upshift
@@ -29,6 +32,8 @@ public:
     int takeoff_gear;
     bool multi_upshift_enabled;
     int multi_upshift_max_gear;
+    float skip_upshift_rpm;
+    float skip_upshift_max_cargo_kg;
 
     // In-gear coasting & neutral recovery
     // Monotonic operator acknowledgement counter; never changes the game mode itself.
