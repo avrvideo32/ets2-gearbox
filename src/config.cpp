@@ -100,6 +100,7 @@ void Config::set_defaults()
     cruise_sailing_exit_on_brake = false;
     cruise_sailing_exit_on_retarder = false;
     cruise_sailing_exit_debounce_updates = 18;
+    cruise_sailing_resume_cruise_after_demand = true;
     coast_downshift_gears = 2;
     coast_zero_throttle_delay_updates = 60;
     gearbox_mode_resync_request = 0;
@@ -159,6 +160,7 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "cruise_sailing_exit_on_brake=false\n"
          << "cruise_sailing_exit_on_retarder=false\n"
          << "cruise_sailing_exit_debounce_updates=18\n"
+         << "cruise_sailing_resume_cruise_after_demand=true\n"
          << "coast_downshift_gears=2\n"
          << "coast_zero_throttle_delay_updates=60\n"
          << "gearbox_mode_resync_request=0\n"
@@ -475,6 +477,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         else if (key == "cruise_sailing_exit_on_brake") parse_checked(parse_bool(value, cruise_sailing_exit_on_brake), key);
         else if (key == "cruise_sailing_exit_on_retarder") parse_checked(parse_bool(value, cruise_sailing_exit_on_retarder), key);
         else if (key == "cruise_sailing_exit_debounce_updates") parse_checked(parse_unsigned(value, cruise_sailing_exit_debounce_updates), key);
+        else if (key == "cruise_sailing_resume_cruise_after_demand") parse_checked(parse_bool(value, cruise_sailing_resume_cruise_after_demand), key);
         else if (key == "coast_downshift_gears")
             parse_checked(parse_unsigned(value, coast_downshift_gears), key);
         else if (key == "coast_zero_throttle_delay_updates") parse_checked(parse_unsigned(value, coast_zero_throttle_delay_updates), key);

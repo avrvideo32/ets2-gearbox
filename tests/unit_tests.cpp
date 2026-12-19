@@ -15498,6 +15498,7 @@ TEST_CASE(cruise_sailing_phase_machine_has_one_authoritative_restore_path)
     complete_restore_with_fresh_clutch_readback(
         coasting, input, safe_gear, 6, 23.5f, config, quiet_log);
 
+    CHECK(input.cruise_resume_pending());
     CHECK_EQ(
         coasting.sailing_phase(),
         ecodrive::SailingPhase::post_neutral_recovery);
@@ -15508,6 +15509,57 @@ TEST_CASE(cruise_sailing_phase_machine_has_one_authoritative_restore_path)
     CHECK(coasting.is_post_neutral_recovery());
     CHECK(!input.is_clutch_held());
 }
+
+
+TEST_CASE(cruise_sailing_resume_after_driver_demand_is_configurable)
+{
+    ecodrive::Config config;
+    CHECK(config.cruise_sailing_resume_cruise_after_demand);
+
+    std::istringstream config_input(
+        "cruise_sailing_resume_cruise_after_demand=false\n");
+    CHECK(config.load_from_stream(config_input));
+    CHECK(!config.cruise_sailing_resume_cruise_after_demand);
+
+    ecodrive::InputDevice input;
+    ecodrive::CoastingController coasting;
+    const ecodrive::PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 23.5f, 1300.0f, 22.0f, config, quiet_log));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    coasting.on_shift_confirmed(
+        input, ecodrive::ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::neutral_sailing);
+
+    // A driver-demand restore still selects a safe gear, but the opt-out
+    // prevents the saved cruise speed from being queued after recovery.
+    coasting.start_restore_if_needed(
+        input, 0, 23.5f, 0.20f, false, true, false,
+        1, 6, config, quiet_log, context, true, true,
+        "configurable-resume regression test");
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::automatic_selection_pending);
+    const int safe_gear = coasting.restore_target_gear();
+    CHECK(safe_gear >= 1);
+
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, safe_gear, 6, 23.5f, config, quiet_log);
+
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::post_neutral_recovery);
+    CHECK(!coasting.is_cruise_resume_pending());
+    CHECK(!input.cruise_resume_pending());
+}
+
 
 TEST_CASE(cruise_sailing_phase_machine_distinguishes_abort_from_preserved_handoff)
 {

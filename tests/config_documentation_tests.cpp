@@ -177,6 +177,7 @@ int main()
         {"cruise_sailing_exit_on_brake", [](const auto& c) { return c.cruise_sailing_exit_on_brake ? 1.0 : 0.0; }, true},
         {"cruise_sailing_exit_on_retarder", [](const auto& c) { return c.cruise_sailing_exit_on_retarder ? 1.0 : 0.0; }, true},
         {"cruise_sailing_exit_debounce_updates", [](const auto& c) { return c.cruise_sailing_exit_debounce_updates; }, false, true},
+        {"cruise_sailing_resume_cruise_after_demand", [](const auto& c) { return c.cruise_sailing_resume_cruise_after_demand ? 1.0 : 0.0; }, true},
         {"in_gear_coasting_enabled", [](const auto& c) { return c.in_gear_coasting_enabled ? 1.0 : 0.0; }, true},
         {"coast_downshift_gears", [](const auto& c) { return c.coast_downshift_gears; }, false, true},
         {"coast_zero_throttle_delay_updates", [](const auto& c) { return c.coast_zero_throttle_delay_updates; }, false, true},
