@@ -12788,6 +12788,25 @@ TEST_CASE(truck_knowledge_persists_passive_shift_quality_by_purpose_and_gear_pai
     CHECK_NEAR(restored_cruise.average_score, 72.5, 1.0e-12);
     CHECK_NEAR(restored_cruise.score_m2, cruise.score_m2, 1.0e-12);
 
+    // A malformed QUALITY row is rejected independently without dropping
+    // the card or the other valid purpose/gear summary.
+    std::string malformed_quality = serialized.str();
+    const std::size_t quality_row = malformed_quality.find("QUALITY ");
+    CHECK(quality_row != std::string::npos);
+    if (quality_row != std::string::npos)
+    {
+        const std::size_t average_score = malformed_quality.find("72.5", quality_row);
+        CHECK(average_score != std::string::npos);
+        if (average_score != std::string::npos)
+            malformed_quality.replace(average_score, 4, "101");
+        std::istringstream input(malformed_quality);
+        TruckKnowledgeCatalog recovered;
+        CHECK(recovered.load_from_stream(input));
+        CHECK_EQ(recovered.cards().size(), 1u);
+        CHECK_EQ(recovered.cards()[0].shift_quality.size(), 1u);
+        CHECK_EQ(recovered.last_load_report().rejected_records, 1u);
+    }
+
     ShiftQualityEvaluator::CompletedScore invalid = good;
     invalid.from_gear = 8;
     CHECK(!catalog.record_shift_quality(card, invalid));
