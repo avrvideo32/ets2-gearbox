@@ -264,7 +264,8 @@ public:
 
     bool is_post_neutral_recovery() const noexcept
     {
-        return sailing_phase_ == SailingPhase::post_neutral_recovery;
+        return sailing_phase_ == SailingPhase::cruise_resume_pending ||
+               sailing_phase_ == SailingPhase::post_neutral_recovery;
     }
 
     void set_post_neutral_recovery(bool v);
