@@ -2,9 +2,8 @@
 #include "file_path_utils.h"
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
-#include <cstdlib>
+#include <locale>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -212,10 +211,12 @@ private:
         }
 
         const std::string token(input_.substr(start, position_ - start));
-        errno = 0;
-        char* end = nullptr;
-        const double parsed = std::strtod(token.c_str(), &end);
-        if (errno == ERANGE || !end || *end != '\0' || !std::isfinite(parsed))
+        std::istringstream number_stream(token);
+        number_stream.imbue(std::locale::classic());
+        double parsed = 0.0;
+        number_stream >> parsed;
+        if (!number_stream || number_stream.peek() != std::char_traits<char>::eof() ||
+            !std::isfinite(parsed))
             return fail(error, "number is outside the finite numeric range");
         value.kind = JsonValue::Kind::number;
         value.number = parsed;
