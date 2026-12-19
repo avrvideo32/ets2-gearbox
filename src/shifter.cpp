@@ -2098,7 +2098,13 @@ void Shifter::on_gear_update(
         // A game-selected gear during the post-neutral handoff is recovery,
         // not an ordinary automatic shift. Keep it out of shift-quality
         // evidence so the saved profile cannot learn from the handoff path.
-        if (!post_neutral_recovery_shift)
+        if (post_neutral_recovery_shift)
+        {
+            // Cancel any earlier window too: the handoff can interrupt a
+            // normal shift's two-second observation period.
+            shift_quality_evaluator_.reset();
+        }
+        else
         {
             shift_quality_evaluator_.begin_confirmed_shift(
                 purpose, shift_origin, g, std::fabs(current_speed),
