@@ -185,6 +185,40 @@ int main()
         if (!shifter.take_completed_quality_scores().empty()) FAIL(18);
     }
 
+    // Neutral-recovery's game-selected gear is not an ordinary Automatic
+    // shift and must not enter the persisted performance statistics.
+    {
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        TripTracker tracker;
+        Config config;
+        config.shift_logging = false;
+        config.adaptive_learning_enabled = false;
+        PowertrainContext context;
+        context.rpm_limit = 2300.0f;
+        const auto quiet_log = [](const char*) {};
+        coasting.set_post_neutral_recovery(true);
+
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(6);
+        shifter.set_shift_purpose(ShiftPurpose::automatic);
+        shifter.on_gear_update(
+            input, 6, 5, 12, config, coasting, learner, tracker,
+            quiet_log, 1.0f, 20.0f, context);
+
+        if (shifter.is_shift_in_progress()) FAIL(19);
+        for (int i = 0; i <= 120; ++i)
+        {
+            const float speed = 20.0f + 0.003f * static_cast<float>(i);
+            shifter.on_speed_sample(
+                speed, 0.003f, 0.8f, 0.0f, 6, 1500.0f,
+                config, learner, quiet_log, 1.0f, 2300.0f, context);
+        }
+        if (!shifter.take_completed_quality_scores().empty()) FAIL(20);
+    }
+
     std::cout << "Shift quality evaluator tests passed\n";
     return 0;
 }
