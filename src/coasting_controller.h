@@ -262,10 +262,14 @@ public:
     // changes are made by transaction methods, never by multiple flags.
     void set_restore_in_progress(bool v);
 
+    bool is_cruise_resume_pending() const noexcept
+    {
+        return sailing_phase_ == SailingPhase::cruise_resume_pending;
+    }
+
     bool is_post_neutral_recovery() const noexcept
     {
-        return sailing_phase_ == SailingPhase::cruise_resume_pending ||
-               sailing_phase_ == SailingPhase::post_neutral_recovery;
+        return sailing_phase_ == SailingPhase::post_neutral_recovery;
     }
 
     void set_post_neutral_recovery(bool v);
