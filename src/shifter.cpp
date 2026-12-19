@@ -995,6 +995,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         }
     }
 
+    // Neutral may latch a confirmed stop, but it is never a correction target.
+    // Wait for the game's first forward-gear readback before issuing a shift.
+    if (g == 0)
+        return;
+
     // A selected step must be acknowledged before another can be sent.
     if (shift_in_progress_)
         return;
