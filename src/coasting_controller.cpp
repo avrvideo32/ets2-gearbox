@@ -1097,10 +1097,11 @@ void CoastingController::update_automatic_gearbox_mode(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    // Entering cruise-sailing Neutral starts the handoff immediately. Retry
-    // the initial toggle until SCS actually emits it, then keep Automatic
-    // active until a safe forward cruising gear is selected.
-    if (automatic_gearbox_handoff_ && !automatic_gearbox_return_pending_)
+    // Neutral sailing and Automatic selection share one phase family. Retry
+    // the mode key until SCS has emitted it; only the Drive stage may then
+    // proceed, and Sequential commands remain suppressed.
+    if (sailing_phase_ == SailingPhase::neutral_sailing ||
+        sailing_phase_ == SailingPhase::automatic_selection_pending)
     {
         if (input.gearbox_mode_toggle_press_count() <=
             automatic_gearbox_toggle_sequence_)
@@ -1112,15 +1113,11 @@ void CoastingController::update_automatic_gearbox_mode(
                     ? "EcoDrive: transemi -> Automatic queued; waiting for SCS to emit the keypress."
                     : "EcoDrive: transemi -> Automatic is waiting for the semantic input device to become active.");
             automatic_gearbox_wait_logged_ = true;
-            return;
         }
-
-        // Keep the one-time wait log suppressed while Automatic owns
-        // recovery. The Drive stage resets this guard when it is queued.
         return;
     }
 
-    if (automatic_gearbox_handoff_ && automatic_gearbox_return_pending_)
+    if (sailing_phase_ == SailingPhase::sequential_return_pending)
     {
         if (input.gearbox_mode_toggle_press_count() <=
             automatic_gearbox_return_toggle_sequence_)
@@ -1138,8 +1135,6 @@ void CoastingController::update_automatic_gearbox_mode(
         // The return press has actually been emitted. It is now safe to allow
         // Sequential commands; the input callback will release the key on its
         // next frame before delivering any queued gear input.
-        automatic_gearbox_handoff_ = false;
-        automatic_gearbox_return_pending_ = false;
         automatic_gearbox_wait_logged_ = false;
         automatic_gearbox_rejected_gear_ = 0;
         automatic_gearbox_rejection_reason_ =
@@ -1149,27 +1144,27 @@ void CoastingController::update_automatic_gearbox_mode(
         automatic_gear_drive_requested_ = false;
         automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
 
-        // This return is reached only after accept_automatic_gear_selection()
-        // confirmed the exact calculated cruise gear. No sequential fallback
-        // is started from a timeout or an unconfirmed Neutral state.
+        const SailingPhase next_phase = resume_cruise_after_restore_
+            ? SailingPhase::cruise_resume_pending
+            : SailingPhase::post_neutral_recovery;
+        if (!transition_sailing_phase(next_phase))
+            return;
+
         if (config.shift_logging && logger)
-            logger("EcoDrive: calculated cruise gear confirmed; return-to-Sequential keypress emitted and mode guard released.");
+            logger("EcoDrive: safe Automatic gear confirmed; return-to-Sequential keypress emitted and phase advanced.");
     }
 
-    // In the successful Automatic-selection path, cruise resume is delayed
-    // until the return-to-Sequential keypress has been emitted. Retry if the
-    // semantic device was temporarily inactive when cruise resume was queued.
-    if (!automatic_gearbox_handoff_ &&
-        !automatic_gearbox_return_pending_ &&
-        !restore_in_progress_ &&
-        post_neutral_recovery_ &&
+    // Cruise resume is a delivery phase, not proof that the cruise button was
+    // successfully queued. Keep retrying while the input device is blocked.
+    if (sailing_phase_ == SailingPhase::cruise_resume_pending &&
         resume_cruise_after_restore_)
     {
         if (input.request_command(InputDevice::Command::cruise_resume))
         {
             resume_cruise_after_restore_ = false;
             cruise_resume_wait_logged_ = false;
-            if (config.shift_logging && logger)
+            if (transition_sailing_phase(SailingPhase::post_neutral_recovery) &&
+                config.shift_logging && logger)
                 logger("EcoDrive: Sequential mode restored; cruise resume queued.");
         }
         else if (!cruise_resume_wait_logged_ &&
@@ -1189,7 +1184,8 @@ void CoastingController::update_automatic_handoff_diagnostics(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    if (!automatic_gearbox_handoff_ || automatic_gearbox_return_pending_)
+    if (!is_automatic_gearbox_handoff() ||
+        sailing_phase_ == SailingPhase::sequential_return_pending)
     {
         automatic_gearbox_wait_updates_ = 0.0f;
         automatic_gearbox_diagnostic_updates_ = 0.0f;
@@ -1237,7 +1233,7 @@ void CoastingController::update_automatic_handoff_diagnostics(
 
     const char* phase = !transemi_emitted
         ? "waiting_transemi"
-        : (restore_in_progress_ && !geardrive_emitted
+        : (is_restore_in_progress() && !geardrive_emitted
             ? "waiting_geardrive"
             : "waiting_safe_gear");
 
@@ -1299,7 +1295,8 @@ bool CoastingController::accept_automatic_gear_selection(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    if (!automatic_gearbox_handoff_ || automatic_gearbox_return_pending_)
+    if (!is_automatic_gearbox_handoff() ||
+        sailing_phase_ == SailingPhase::sequential_return_pending)
         return false;
 
     // A cached set is tied to the truck and effective gear limit at Neutral
@@ -1351,7 +1348,7 @@ bool CoastingController::accept_automatic_gear_selection(
     // its separate Drive request was delivered before treating a readback as
     // the game's recovery selection. An earlier game-selected Drive/gear
     // transition is still valid when no protected restore has started.
-    if (restore_in_progress_ &&
+    if (is_restore_in_progress() &&
         (!automatic_gear_drive_requested_ ||
          input.gear_drive_press_count() <=
              automatic_gear_drive_press_sequence_))
@@ -1377,7 +1374,7 @@ bool CoastingController::accept_automatic_gear_selection(
         rolling_recovery_min_gear(
             speed, safe_takeoff_gear, safe_maximum_gear);
     const int configured_minimum =
-        restore_in_progress_ && restore_minimum_gear_ >= 1
+        is_restore_in_progress() && restore_minimum_gear_ >= 1
             ? restore_minimum_gear_
             : safe_takeoff_gear;
     const int required_minimum =
@@ -1465,7 +1462,7 @@ bool CoastingController::accept_automatic_gear_selection(
     // threshold is reached. Preserve the cruise session in that early path;
     // a cruise signal observed during sailing followed by its disappearance
     // is still treated as an explicit cancellation.
-    const bool resume_cruise = restore_in_progress_
+    const bool resume_cruise = is_restore_in_progress()
         ? resume_cruise_after_restore_
         : remembered_cruise_speed_ > 0.10f &&
           !cruise_active_seen_during_sailing_;
@@ -1478,7 +1475,6 @@ bool CoastingController::accept_automatic_gear_selection(
     input.set_clutch_hold(false);
     clear_cruise_sailing_ratio_snapshot();
     remembered_gear_ = confirmed_gear;
-    restore_in_progress_ = false;
     restore_target_gear_ = 0;
     restore_minimum_gear_ = 0;
     restore_wait_updates_ = 0.0f;
@@ -1493,8 +1489,6 @@ bool CoastingController::accept_automatic_gear_selection(
     // the mode is only queued and the input device may still be inactive.
     resume_cruise_after_restore_ = resume_cruise;
     cruise_resume_wait_logged_ = false;
-    cruise_sailing_pending_ = false;
-    cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     remembered_cruise_speed_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
@@ -1505,10 +1499,10 @@ bool CoastingController::accept_automatic_gear_selection(
         AutomaticGearRejectionReason::none;
     automatic_gear_drive_requested_ = false;
     automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
-    automatic_gearbox_return_pending_ = true;
     automatic_gearbox_return_toggle_sequence_ =
         input.gearbox_mode_toggle_press_count();
-    post_neutral_recovery_ = true;
+    if (!transition_sailing_phase(SailingPhase::sequential_return_pending))
+        return false;
 
     const bool sequential_toggle_queued =
         input.request_command(InputDevice::Command::gearbox_mode_toggle);
@@ -1598,21 +1592,18 @@ void CoastingController::on_shift_confirmed(
     {
         input.cancel_gear_command();
         input.set_clutch_hold(false);
-        if (cruise_sailing_pending_ && confirmed_gear == 0)
+        if (is_cruise_sailing_pending() && confirmed_gear == 0)
         {
-            cruise_sailing_pending_ = false;
-            cruise_sailing_active_ = true;
+            if (!transition_sailing_phase(SailingPhase::neutral_sailing))
+                return;
             cruise_active_seen_during_sailing_ = false;
             // Starting in Sequential is an explicit session assumption:
             // the SDK does not expose the current gearbox mode. Keep the
             // handoff active even if the input is temporarily unavailable;
             // update_automatic_gearbox_mode() retries until it is emitted.
-            if (!automatic_gearbox_handoff_)
             {
                 automatic_gearbox_toggle_sequence_ =
                     input.gearbox_mode_toggle_press_count();
-                automatic_gearbox_handoff_ = true;
-                automatic_gearbox_return_pending_ = false;
                 automatic_gearbox_wait_logged_ = false;
                 automatic_gearbox_rejected_gear_ = 0;
                 automatic_gearbox_rejection_reason_ =
