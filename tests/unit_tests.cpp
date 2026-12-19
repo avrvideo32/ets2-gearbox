@@ -13914,6 +13914,9 @@ TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_gu
     CHECK(catalog.record_shift_quality(card, good));
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -5.0f, 0.001f);
     CHECK(qualified);
+    // Grade detection disabled maps current conditions into the neutral 0% band.
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 0.0f, 18000.0f, &qualified), -5.0f, 0.001f);
+    CHECK(qualified);
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 5.0f, 18000.0f, &qualified), 0.0f, 0.001f);
     CHECK(!qualified);
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 45000.0f, &qualified), 0.0f, 0.001f);
