@@ -3361,8 +3361,6 @@ TEST_CASE(persistence_store_atomic_failure_preserves_previous_file_and_retries_s
 
     // Deny FILE_SHARE_DELETE so the final atomic replacement fails on Windows.
     // The failed save must leave the complete prior file untouched.
-    const std::filesystem::path native_target =
-        native_path_from_utf8(target_utf8);
     HANDLE lock = CreateFileW(
         native_target.c_str(), GENERIC_READ, FILE_SHARE_READ,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
