@@ -565,6 +565,22 @@ struct TelemetryTestAccess
         return telemetry.coasting_.is_automatic_gearbox_handoff();
     }
 
+    static void load_learning_for_truck(
+        Telemetry& telemetry, const std::string& truck_id)
+    {
+        telemetry.load_learning_for_truck(truck_id);
+    }
+
+    static void save_learning_for_current_truck(Telemetry& telemetry)
+    {
+        telemetry.save_learning_for_current_truck();
+    }
+
+    static const std::string& learning_file_path(const Telemetry& telemetry)
+    {
+        return telemetry.learning_file_path_;
+    }
+
     static std::string module_path()
     {
         char path[32768]{};
@@ -3119,6 +3135,78 @@ TEST_CASE(learning_storage_keeps_old_hash_and_executable_paths_read_only_for_mig
     // The executable path is a legacy read location only. It must not be used
     // as the canonical destination when module discovery fails.
     CHECK(learning_path_from_module_path(truck_id, "").empty());
+}
+
+TEST_CASE(telemetry_imports_legacy_learning_filename_and_saves_to_canonical_path)
+{
+    const std::string truck_id = "ecodrive-legacy-import-integration-test";
+    const std::string module_path = current_module_path_utf8();
+    const std::string executable_path = executable_module_path_utf8();
+    const PersistenceStore paths(module_path, executable_path);
+    const std::vector<std::string> legacy_paths =
+        paths.legacy_learning_paths_for_id(truck_id);
+    const std::string canonical_path = paths.learning_path_for_id(truck_id);
+
+    CHECK(!module_path.empty());
+    CHECK(!executable_path.empty());
+    CHECK(!legacy_paths.empty());
+    CHECK(!canonical_path.empty());
+    if (legacy_paths.empty() || canonical_path.empty())
+        return;
+
+    const std::filesystem::path legacy_file =
+        native_path_from_utf8(legacy_paths.front());
+    const std::filesystem::path canonical_file =
+        native_path_from_utf8(canonical_path);
+    std::error_code cleanup_error;
+    std::filesystem::remove(legacy_file, cleanup_error);
+    cleanup_error.clear();
+    std::filesystem::remove(canonical_file, cleanup_error);
+
+    AdaptiveLearner legacy_learner;
+    legacy_learner.start_observation(2, 3, 20.0f, 0.2f, 0.0f);
+    legacy_learner.finish_observation(
+        19.9f, 1400.0f, false, false, quiet_log);
+    CHECK(legacy_learner.has_data());
+
+    std::stringstream serialized_legacy;
+    CHECK(legacy_learner.save_to_stream(serialized_legacy));
+    {
+        std::ofstream output(
+            legacy_file, std::ios::out | std::ios::trunc | std::ios::binary);
+        CHECK(output.is_open());
+        output << serialized_legacy.str();
+        output.close();
+        CHECK(output.good());
+    }
+
+    InputDevice input;
+    Telemetry telemetry(
+        input, std::string{}, std::make_shared<ManualTimeSource>());
+    TelemetryTestAccess::load_learning_for_truck(telemetry, truck_id);
+
+    CHECK_EQ(
+        TelemetryTestAccess::local_shift_observations(telemetry),
+        legacy_learner.total_observations());
+    CHECK_EQ(
+        TelemetryTestAccess::learning_file_path(telemetry), canonical_path);
+    CHECK(!std::filesystem::exists(canonical_file));
+
+    // The loader imports from the old read-only location; the next normal
+    // profile save writes the restored data to the canonical module path.
+    TelemetryTestAccess::save_learning_for_current_truck(telemetry);
+    CHECK(std::filesystem::exists(canonical_file));
+    std::string canonical_snapshot;
+    CHECK(paths.read_file(canonical_path, canonical_snapshot));
+    std::istringstream restored_input(canonical_snapshot);
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(restored_input));
+    CHECK_EQ(restored.total_observations(), legacy_learner.total_observations());
+
+    cleanup_error.clear();
+    std::filesystem::remove(legacy_file, cleanup_error);
+    cleanup_error.clear();
+    std::filesystem::remove(canonical_file, cleanup_error);
 }
 
 TEST_CASE(learning_storage_rejects_empty_ids_and_paths)
