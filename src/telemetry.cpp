@@ -1000,12 +1000,21 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             if (active_truck_card_index_ !=
                 TruckKnowledgeCatalog::invalid_index())
             {
+                const bool local_warmup_complete =
+                    truck_knowledge_catalog_.training_complete(
+                        active_truck_card_index_);
                 const bool keep_loaded_prior =
                     same_learning_profile &&
                     borrowed_adaptive_prior_.has_data() &&
-                    !truck_knowledge_catalog_.training_complete(
-                        active_truck_card_index_);
-                if (!keep_loaded_prior)
+                    !local_warmup_complete;
+
+                if (local_warmup_complete)
+                {
+                    // Retain the donor provenance as history, but stop applying
+                    // its hint once destination-local training has completed.
+                    borrowed_adaptive_prior_.reset();
+                }
+                else if (!keep_loaded_prior)
                 {
                     borrowed_adaptive_prior_.reset();
                     TruckKnowledgeCard& destination =
@@ -1016,9 +1025,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                     destination.borrowed_evidence_timestamp_unix_seconds = 0;
                     destination.borrowed_evidence_age_seconds = 0;
 
-                    if (!truck_knowledge_catalog_.training_complete(
-                            active_truck_card_index_) &&
-                        compatible_prior.match == TruckKnowledgeMatch::similar)
+                    if (compatible_prior.match == TruckKnowledgeMatch::similar)
                     {
                         load_borrowed_prior_for_card(
                             active_truck_card_index_, compatible_prior);
