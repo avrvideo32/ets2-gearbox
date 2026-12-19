@@ -1679,8 +1679,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (std::fabs(quality_nudge) > 0.1f)
         {
             // These observations overlap the adaptive learner's samples.
-            // Prefer the qualified quality result instead of double-counting.
-            adaptive_floor = configured_economy_floor + quality_nudge;
+            // Keep its live throttle/speed baseline, but suppress its same-shift
+            // learned adjustment so the quality evidence is not double-counted.
+            adaptive_floor = learner.calculate_cruise_rpm_floor(
+                g, speed_delta, t, configured_economy_floor, false) + quality_nudge;
         }
         else
         {
