@@ -12483,6 +12483,36 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
     CHECK_EQ(restored.total_gear_observations(0), 0u);
 }
 
+TEST_CASE(truck_knowledge_v4_migrates_prior_metadata_without_shift_quality_rows)
+{
+    std::istringstream legacy(
+        "ECODRIVE_TRUCK_KNOWLEDGE 4\n"
+        "CARD \"legacy-v4\" \"Brand\" \"Truck\" 2 3.0 2300 0 0 300 30 1 1900000000 2 3.0 1.0\n"
+        "PRIOR 0 \"donor-v4\" \"legacy-donor-fingerprint\" 0.125 0.625 1900000000 86400\n");
+    TruckKnowledgeCatalog catalog;
+    CHECK(catalog.load_from_stream(legacy));
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.cards()[0].borrowed_source_identity, "donor-v4");
+    CHECK_EQ(
+        catalog.cards()[0].borrowed_source_profile_fingerprint,
+        "legacy-donor-fingerprint");
+    CHECK_NEAR(catalog.cards()[0].borrowed_similarity_score, 0.125f, 0.0001f);
+    CHECK_NEAR(catalog.cards()[0].borrowed_confidence, 0.625f, 0.0001f);
+    CHECK(catalog.cards()[0].shift_quality.empty());
+
+    std::stringstream migrated;
+    CHECK(catalog.save_to_stream(migrated));
+    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
+
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(migrated));
+    CHECK_EQ(restored.cards()[0].borrowed_source_identity, "donor-v4");
+    CHECK_EQ(restored.cards()[0].borrowed_source_profile_fingerprint,
+             "legacy-donor-fingerprint");
+    CHECK(restored.cards()[0].shift_quality.empty());
+}
+
+
 TEST_CASE(truck_knowledge_v3_migrates_without_borrowed_prior_provenance)
 {
     std::istringstream legacy(
