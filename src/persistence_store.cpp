@@ -6,7 +6,6 @@
 #include <windows.h>
 
 #include <atomic>
-#include <filesystem>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
