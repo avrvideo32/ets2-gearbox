@@ -2643,31 +2643,11 @@ void Telemetry::open_file_log()
 
     if (!file_log_.is_open())
     {
-        // Get the module containing this plugin, not the ETS2 executable.
-        HMODULE module = GetModuleHandleA("ecodrive.dll");
-        if (!module)
-        {
-            char probe[MAX_PATH]{};
-            if (GetModuleFileNameA(nullptr, probe, MAX_PATH) > 0)
-            {
-                std::string exe_path(probe);
-                const std::size_t pos = exe_path.find_last_of("\\/");
-                if (pos != std::string::npos)
-                    file_log_path_ = exe_path.substr(0, pos + 1) + "ecodrive.log";
-            }
-        }
-        else
-        {
-            char buffer[MAX_PATH]{};
-            const DWORD length = GetModuleFileNameA(module, buffer, MAX_PATH);
-            if (length > 0 && length < MAX_PATH)
-            {
-                std::string path(buffer, length);
-                const std::size_t pos = path.find_last_of("\\/");
-                if (pos != std::string::npos)
-                    file_log_path_ = path.substr(0, pos + 1) + "ecodrive.log";
-            }
-        }
+        const std::string module_path = current_module_path();
+        const std::size_t separator = module_path.find_last_of("\\/");
+        if (separator != std::string::npos)
+            file_log_path_ =
+                module_path.substr(0, separator + 1) + "ecodrive.log";
 
         if (!file_log_path_.empty())
         {

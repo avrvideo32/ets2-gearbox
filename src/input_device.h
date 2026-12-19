@@ -200,7 +200,7 @@ namespace ecodrive
         bool release_pending_ = false;
         unsigned release_input_index_ = INPUT_GEAR_UP;
 
-        bool registered_ = false;
+        std::atomic<bool> registered_{false};
         mutable std::mutex event_mutex_;
         static constexpr std::size_t EMITTED_EVENT_CAPACITY = 64;
         std::array<InputEventRecord, EMITTED_EVENT_CAPACITY> emitted_event_ring_{};

@@ -10646,6 +10646,18 @@ TEST_CASE(truck_knowledge_persists_wheel_calibration_and_load_specific_history)
     CHECK_NEAR(catalog.cards()[card].calibrated_wheel_radius, 0.55f, 0.0001f);
     CHECK_EQ(catalog.cards()[card].wheel_radius_samples, 20u);
 
+    TruckKnowledgeDescriptor precision_descriptor = descriptor;
+    precision_descriptor.identity = "truck-wheel-precision";
+    const std::size_t precision_card = catalog.upsert(precision_descriptor);
+    CHECK(catalog.record_wheel_radius(precision_card, 0.500001f, 999999));
+    CHECK(catalog.record_wheel_radius(precision_card, 0.699999f, 1));
+    const double expected_radius =
+        (static_cast<double>(0.500001f) * 999999.0 +
+         static_cast<double>(0.699999f)) / 1000000.0;
+    CHECK_EQ(
+        catalog.cards()[precision_card].calibrated_wheel_radius,
+        static_cast<float>(expected_radius));
+
     CHECK(catalog.begin_job(card, 12000.0f));
     CHECK(catalog.record_job(card, 12000.0f, 0.20f, 4));
     CHECK(catalog.record_job(card, 12000.0f, 0.10f, 4));

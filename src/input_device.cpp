@@ -59,20 +59,26 @@ namespace ecodrive
     scs_result_t InputDevice::register_device(
         scs_input_register_device_t register_device)
     {
-        if (registered_)
-            return SCS_RESULT_already_registered;
-
         if (!register_device)
             return SCS_RESULT_invalid_parameter;
 
-        const scs_result_t result = register_device(&device_);
+        bool expected = false;
+        if (!registered_.compare_exchange_strong(
+                expected, true,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire))
+            return SCS_RESULT_already_registered;
 
+        const scs_result_t result = register_device(&device_);
         if (result == SCS_RESULT_ok)
         {
-            registered_ = true;
             shutdown_.store(false, std::memory_order_release);
             active_state_known_.store(false, std::memory_order_release);
             active_.store(false, std::memory_order_release);
+        }
+        else
+        {
+            registered_.store(false, std::memory_order_release);
         }
 
         return result;
@@ -403,7 +409,7 @@ namespace ecodrive
             clutch_applied_ = false;
             release_pending_ = false;
             release_input_index_ = INPUT_GEAR_UP;
-            registered_ = false;
+            registered_.store(false, std::memory_order_release);
             active_state_known_.store(false, std::memory_order_release);
             active_.store(false, std::memory_order_release);
         }

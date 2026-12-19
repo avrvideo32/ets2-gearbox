@@ -407,7 +407,9 @@ void AdaptiveLearner::finish_observation(
             learning_context_.retarder_level,
             learning_context_.motor_brake_active ? 1 : 0,
             learning_shift_ack_updates_, post_speed_delta, minimum_rpm,
-            learning.peak_rpm_after, good ? "GOOD" : "BAD",
+            learning_peak_rpm_after_ > 0.0f
+                ? learning_peak_rpm_after_ : observed_rpm,
+            good ? "GOOD" : "BAD",
             learning.attempts, learning.successful);
         logger(b);
     }
