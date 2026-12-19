@@ -748,12 +748,6 @@ struct TelemetryTestAccess
         telemetry.learning_file_path_ = path;
     }
 
-    static void load_learning_for_truck(
-        Telemetry& telemetry, const std::string& truck_id)
-    {
-        telemetry.load_learning_for_truck(truck_id);
-    }
-
     static bool adaptive_profile_has_data(const Telemetry& telemetry)
     {
         return telemetry.adaptive_learner_.has_data();
