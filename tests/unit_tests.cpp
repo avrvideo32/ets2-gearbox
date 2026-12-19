@@ -2468,12 +2468,12 @@ TEST_CASE(config_reports_requested_and_effective_values_once_per_load)
     g_config_log_messages.clear();
     Config config;
     std::stringstream input(
-        "upshift_rpm=4000\\n"
-        "cruise_economy_min_rpm=800\\n"
-        "max_forward_gear=40\\n"
-        "telemetry_logging=true\\n"
-        "shift_logging=false\\n"
-        "logging_level=shifts\\n");
+        "upshift_rpm=4000\n"
+        "cruise_economy_min_rpm=800\n"
+        "max_forward_gear=40\n"
+        "telemetry_logging=true\n"
+        "shift_logging=false\n"
+        "logging_level=shifts\n");
     CHECK(config.load_from_stream(input, capture_config_log));
 
     CHECK_NEAR(config.upshift_rpm, 2500.0f, 0.001f);
@@ -2499,9 +2499,9 @@ TEST_CASE(config_reports_requested_and_effective_values_once_per_load)
 
     g_config_log_messages.clear();
     std::stringstream in_range(
-        "upshift_rpm=1200\\n"
-        "cruise_economy_min_rpm=1000\\n"
-        "max_forward_gear=16\\n");
+        "upshift_rpm=1200\n"
+        "cruise_economy_min_rpm=1000\n"
+        "max_forward_gear=16\n");
     CHECK(config.load_from_stream(in_range, capture_config_log));
     CHECK_EQ(count_matching("requested"), 0);
 }
