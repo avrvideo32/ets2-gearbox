@@ -3,7 +3,6 @@
 #include "common/scssdk_telemetry_common_configs.h"
 #include "learning_storage.h"
 #include "telemetry_trace.h"
-#include "file_path_utils.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
