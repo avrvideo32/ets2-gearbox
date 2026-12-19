@@ -476,6 +476,78 @@ struct TelemetryTestAccess
         return telemetry.adaptive_learner_.recommendations_enabled();
     }
 
+    static void set_resync_request(Telemetry& telemetry, unsigned request)
+    {
+        telemetry.config_.gearbox_mode_resync_request = request;
+    }
+
+    static void set_resync_counter_baseline(Telemetry& telemetry, unsigned request)
+    {
+        telemetry.last_processed_gearbox_mode_resync_request_ = request;
+        telemetry.gearbox_mode_resync_token_initialized_ = true;
+    }
+
+    static void set_forward_gear_count(Telemetry& telemetry, int count)
+    {
+        telemetry.detected_forward_gears_ = count;
+    }
+
+    static bool process_resync_request(
+        Telemetry& telemetry, int current_gear, float current_speed)
+    {
+        return telemetry.process_gearbox_mode_resync_request(
+            current_gear, current_speed);
+    }
+
+    static bool resync_required(const Telemetry& telemetry)
+    {
+        return telemetry.gearbox_mode_resync_required_;
+    }
+
+    static bool automatic_handoff_active(const Telemetry& telemetry)
+    {
+        return telemetry.coasting_.is_automatic_gearbox_handoff();
+    }
+
+    static bool gearbox_mode_toggle_pending(const Telemetry& telemetry)
+    {
+        return telemetry.input_device_.is_gearbox_mode_toggle_pending();
+    }
+
+    static bool start_automatic_handoff(Telemetry& telemetry)
+    {
+        const auto logger = [](const char*) {};
+        if (!telemetry.coasting_.start_cruise_sailing(
+                telemetry.input_device_, 6, 9.0f, 1300.0f, 8.5f,
+                telemetry.config_, logger))
+        {
+            return false;
+        }
+
+        scs_input_event_t event{};
+        if (poll_input(
+                telemetry.input_device_, event,
+                SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != SCS_RESULT_ok ||
+            event.input_index != 2u || event.value_bool.value == 0)
+        {
+            return false;
+        }
+        if (poll_input(
+                telemetry.input_device_, event,
+                SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != SCS_RESULT_ok ||
+            event.input_index != 2u || event.value_bool.value != 0)
+        {
+            return false;
+        }
+
+        telemetry.coasting_.on_shift_confirmed(
+            telemetry.input_device_, ShiftPurpose::neutralize, 0, 6,
+            telemetry.config_, logger);
+        telemetry.coasting_.update_automatic_gearbox_mode(
+            telemetry.input_device_, telemetry.config_, logger);
+        return telemetry.coasting_.is_automatic_gearbox_handoff();
+    }
+
     static std::string module_path()
     {
         char path[32768]{};
@@ -2553,6 +2625,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK(config.cruise_sailing_enabled);
     CHECK_EQ(config.coast_downshift_gears, 2u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
+    CHECK_EQ(config.gearbox_mode_resync_request, 0u);
     CHECK_EQ(config.restore_wait_updates, 2u);
     CHECK(config.cruise_economy_enabled);
     CHECK_NEAR(config.cruise_economy_min_rpm, 1000.0f, 0.001f);
@@ -2579,6 +2652,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
         "multi_upshift_max_gear=12\n"
         "neutral_coasting_enabled=0\n"
         "cruise_sailing_enabled=off\n"
+        "gearbox_mode_resync_request=19\n"
         "retarder_downshift_enabled=yes\n"
         "speed_limit_awareness_enabled=no\n"
         "trip_summary_interval_minutes=0\n"
@@ -2592,6 +2666,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
     CHECK_EQ(config.multi_upshift_max_gear, 12);
     CHECK(!config.in_gear_coasting_enabled);
     CHECK(!config.cruise_sailing_enabled);
+    CHECK_EQ(config.gearbox_mode_resync_request, 19u);
     CHECK(config.retarder_downshift_enabled);
     CHECK(!config.speed_limit_awareness_enabled);
     CHECK_EQ(config.trip_summary_interval_minutes, 0u);
@@ -2624,12 +2699,14 @@ TEST_CASE(config_parser_rejects_negative_unsigned_values)
         "automatic_shift_cooldown_ms=-1\n"
         "coast_zero_throttle_delay_updates=-2\n"
         "restore_wait_updates=-3\n"
+        "gearbox_mode_resync_request=-5\n"
         "trip_summary_interval_minutes=-4\n");
 
     CHECK(config.load_from_stream(input));
     CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
     CHECK_EQ(config.restore_wait_updates, 2u);
+    CHECK_EQ(config.gearbox_mode_resync_request, 0u);
     CHECK_EQ(config.trip_summary_interval_minutes, 5u);
 }
 
