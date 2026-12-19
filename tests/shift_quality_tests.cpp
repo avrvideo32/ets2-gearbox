@@ -4,6 +4,8 @@
 
 using namespace ecodrive;
 
+#define FAIL(code) do { std::cerr << "shift_quality_tests failed at check " << code << '\\n'; return code; } while (false)
+
 namespace
 {
 bool run_observation(
@@ -41,44 +43,44 @@ int main()
         ShiftPurpose::load_downshift, ShiftPurpose::retarder_downshift,
         ShiftPurpose::cruise_economy, ShiftPurpose::coast_downshift};
     for (ShiftPurpose purpose : purposes)
-        if (!ShiftQualityEvaluator::supports(purpose)) return 1;
+        if (!ShiftQualityEvaluator::supports(purpose)) FAIL(1);
     if (ShiftQualityEvaluator::supports(ShiftPurpose::restore) ||
         ShiftQualityEvaluator::supports(ShiftPurpose::neutralize) ||
-        ShiftQualityEvaluator::supports(ShiftPurpose::none)) return 2;
+        ShiftQualityEvaluator::supports(ShiftPurpose::none)) FAIL(2);
 
     // A successful loaded downshift is observed without changing policy.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::load_downshift, 7, 6, 20.0f, 4.0f, 20000.0f, 2300.0f);
     if (!run_observation(evaluator, score, 20.0f, 20.4f, 1500.0f, 0.8f, 6))
-        return 3;
+        FAIL(3);
     if (score.score != 100.0f || score.purpose != ShiftPurpose::load_downshift)
-        return 4;
+        FAIL(4);
 
     // RPM and weak-acceleration evidence is captured for a cruise upshift.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::cruise_economy, 11, 12, 30.0f, 0.0f, 20000.0f, 2300.0f);
     if (!run_observation(evaluator, score, 30.0f, 29.6f, 2200.0f, 0.7f, 12))
-        return 5;
+        FAIL(5);
     if (!score.high_rpm || !score.speed_loss || !score.weak_acceleration ||
         score.score >= 60.0f)
-        return 6;
+        FAIL(6);
 
     // A rapid reversal is recorded as hunting, but remains diagnostic only.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::automatic, 12, 11, 29.6f, 0.0f, 20000.0f, 2300.0f);
     if (!run_observation(evaluator, score, 29.6f, 29.8f, 1300.0f, 0.2f, 11))
-        return 7;
+        FAIL(7);
     if (!score.quick_reversal || score.score > 70.0f)
-        return 8;
+        FAIL(8);
 
     // A driver/brake-driven speed loss must not be classified as poor
     // acceleration; the braking context suppresses that component.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::brake_downshift, 8, 6, 25.0f, -2.0f, 10000.0f, 2300.0f);
     if (!run_observation(evaluator, score, 25.0f, 23.0f, 1700.0f, 0.0f, 6, 0.8f))
-        return 9;
+        FAIL(9);
     if (score.speed_loss || score.weak_acceleration)
-        return 10;
+        FAIL(10);
 
     // A brake pulse in the middle of the window remains a braking context
     // even after the driver releases the pedal before the final sample.
@@ -95,7 +97,7 @@ int main()
             mid_window_braking ? 0.8f : 0.0f, 0.0f,
             0, false, 1.0f, &score);
         if (completed && (score.speed_loss || score.weak_acceleration))
-            return 13;
+            FAIL(13);
     }
 
     // Peak throttle is used for the entire observation, not just the final
@@ -118,14 +120,14 @@ int main()
         }
     }
     if (!peak_throttle_completed || !score.weak_acceleration)
-        return 14;
+        FAIL(14);
 
     // An interrupted/clutch-disengaged observation is censored, not scored.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::automatic, 5, 6, 20.0f, 0.0f, 0.0f, 2300.0f);
     evaluator.on_sample(20.0f, 1300.0f, 6, 0.5f, 0.0f, 0.5f,
                         0, false, 1.0f);
-    if (evaluator.observation_pending()) return 11;
+    if (evaluator.observation_pending()) FAIL(11);
 
     const auto& load = evaluator.aggregate(ShiftPurpose::load_downshift);
     const auto& cruise = evaluator.aggregate(ShiftPurpose::cruise_economy);
@@ -134,7 +136,7 @@ int main()
     if (load.completed != 1 || cruise.completed != 1 ||
         automatic.completed != 1 || brake.completed != 1 ||
         cruise.poor != 1 || automatic.quick_reversals != 1)
-        return 12;
+        FAIL(12);
 
     std::cout << "Shift quality evaluator tests passed\n";
     return 0;
