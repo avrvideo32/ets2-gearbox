@@ -224,7 +224,7 @@ int main()
     }
 
     // Neutral-recovery's game-selected gear is not an ordinary Automatic
-    // shift and must not enter the persisted performance statistics.
+    // shift. It must also cancel a normal shift observation already pending.
     {
         Shifter shifter;
         InputDevice input;
@@ -237,24 +237,39 @@ int main()
         PowertrainContext context;
         context.rpm_limit = 2300.0f;
         const auto quiet_log = [](const char*) {};
-        coasting.set_post_neutral_recovery(true);
 
+        // Start a normal 7 -> 6 downshift observation.
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(6);
+        shifter.set_shift_purpose(ShiftPurpose::load_downshift);
+        shifter.on_gear_update(
+            input, 6, 7, 12, config, coasting, learner, tracker,
+            quiet_log, 1.0f, 20.0f, context);
+        if (shifter.is_shift_in_progress()) FAIL(21);
+        shifter.on_speed_sample(
+            20.0f, 0.0f, 0.0f, 0.0f, 6, 1500.0f,
+            config, learner, quiet_log, 1.0f, 2300.0f, context);
+
+        // A post-neutral Automatic handoff selects the same gear. If the
+        // earlier window were not explicitly cancelled, the next samples
+        // would incorrectly finish and attribute that earlier observation.
+        coasting.set_post_neutral_recovery(true);
         shifter.set_shift_in_progress(true);
         shifter.set_requested_gear(6);
         shifter.set_shift_purpose(ShiftPurpose::automatic);
         shifter.on_gear_update(
             input, 6, 5, 12, config, coasting, learner, tracker,
             quiet_log, 1.0f, 20.0f, context);
+        if (shifter.is_shift_in_progress()) FAIL(22);
 
-        if (shifter.is_shift_in_progress()) FAIL(21);
-        for (int i = 0; i <= 120; ++i)
+        for (int i = 0; i < 130; ++i)
         {
-            const float speed = 20.0f + 0.003f * static_cast<float>(i);
             shifter.on_speed_sample(
-                speed, 0.003f, 0.8f, 0.0f, 6, 1500.0f,
+                20.0f + 0.01f * static_cast<float>(i), 0.01f,
+                0.0f, 0.0f, 6, 1500.0f,
                 config, learner, quiet_log, 1.0f, 2300.0f, context);
         }
-        if (!shifter.take_completed_quality_scores().empty()) FAIL(22);
+        if (!shifter.take_completed_quality_scores().empty()) FAIL(23);
     }
 
     std::cout << "Shift quality evaluator tests passed\n";
