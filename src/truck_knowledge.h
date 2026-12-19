@@ -859,11 +859,22 @@ public:
             static_cast<double>(found->weak_acceleration) / count;
         if (found->average_score < 65.0 || poor_rate >= 0.35 ||
             speed_loss_rate >= 0.40 || weak_acceleration_rate >= 0.40)
-            return 25.0f;
+        {
+            // Escalate only as more completed evidence accumulates. If later
+            // outcomes improve the cumulative summary, the recommendation
+            // naturally steps back down (rollback) rather than latching.
+            if (found->completed >= 32) return 25.0f;
+            if (found->completed >= 16) return 15.0f;
+            return 10.0f;
+        }
         if (found->average_score >= 90.0 && poor_rate <= 0.10 &&
             speed_loss_rate <= 0.10 && weak_acceleration_rate <= 0.10 &&
             found->quick_reversals == 0)
-            return -15.0f;
+        {
+            if (found->completed >= 32) return -15.0f;
+            if (found->completed >= 16) return -10.0f;
+            return -5.0f;
+        }
         return 0.0f;
     }
 
