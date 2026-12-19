@@ -77,9 +77,8 @@ private:
     std::string module_path_;
     std::string executable_path_;
 
-    // Lock order: snapshot_write_mutex_ before pending_mutex_. This keeps
-    // the in-memory retry set and its write-ahead journal in the same order.
-    // direct saves and deferred retries in one total write order.
+    // Lock order: snapshot_write_mutex_ before pending_mutex_. Direct saves,
+    // deferred retries and write-ahead journal updates share one total order.
     mutable std::mutex snapshot_write_mutex_;
     mutable std::mutex pending_mutex_;
     std::map<std::string, std::string> pending_snapshots_;
