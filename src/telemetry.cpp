@@ -1851,6 +1851,9 @@ void Telemetry::on_frame_end()
             grade_stamp > 0 && current_stamp >= grade_stamp &&
             current_stamp - grade_stamp <= REQUIRED_TELEMETRY_STALE_NS;
     }
+    // Quality feedback is valid only for the current stable, powered frame.
+    // Never carry a prior frame's nudge through braking, shifting or stale data.
+    context.shift_quality_cruise_rpm_nudge = 0.0f;
     const float pitch_grade_percent = context.grade_percent;
     // Sanitize the context once at the telemetry boundary. Every controller and
     // learner downstream sees zero when grade is disabled, stale or invalid;
