@@ -11,8 +11,8 @@ namespace ecodrive
 {
 
 // Owns module-relative data paths, binary reads, atomic snapshot replacement,
-// and deferred save retries. Serialization/schema interpretation deliberately
-// remains with AdaptiveLearner and TruckKnowledgeCatalog.
+// and crash-recoverable deferred save retries. Serialization/schema
+// interpretation deliberately remains with AdaptiveLearner and TruckKnowledgeCatalog.
 class PersistenceStore
 {
 public:
@@ -31,6 +31,7 @@ public:
     std::string log_file_path() const;
     std::string learning_path_for_id(const std::string& id) const;
     std::string truck_knowledge_path() const;
+    std::string pending_journal_path() const;
     std::vector<std::string> legacy_learning_paths_for_id(
         const std::string& id) const;
 
@@ -39,12 +40,14 @@ public:
         const std::string& path,
         const std::string& contents) const;
 
-    // Save one complete serialized snapshot. Failed writes replace the pending
-    // snapshot for this path; successful writes clear any older pending copy.
+    // Save one complete serialized snapshot. The write-ahead journal is
+    // committed before the destination; failures remain queued for recovery.
     bool save_snapshot(
         const std::string& path,
         const std::string& contents);
 
+    // In-memory queue insertion retained for tests and explicit recovery
+    // injection. Normal profile/catalogue writes must use save_snapshot().
     void remember_pending_snapshot(
         const std::string& path,
         const std::string& contents);
@@ -61,6 +64,14 @@ public:
     std::size_t retry_pending_snapshots(SnapshotWriter writer = {});
 
 private:
+    bool is_managed_snapshot_path(const std::string& path) const;
+    bool serialize_pending_journal_locked(std::string& serialized) const;
+    bool deserialize_pending_journal(
+        const std::string& serialized,
+        std::map<std::string, std::string>& snapshots) const;
+    bool persist_pending_journal_locked() const;
+    void load_pending_journal();
+
     bool write_atomically_unlocked(
         const std::string& path,
         const std::string& contents) const;
@@ -68,8 +79,8 @@ private:
     std::string module_path_;
     std::string executable_path_;
 
-    // Lock order: snapshot_write_mutex_ before pending_mutex_. This keeps
-    // direct saves and deferred retries in one total write order.
+    // Lock order: snapshot_write_mutex_ before pending_mutex_. Direct saves,
+    // deferred retries and write-ahead journal updates share one total order.
     mutable std::mutex snapshot_write_mutex_;
     mutable std::mutex pending_mutex_;
     std::map<std::string, std::string> pending_snapshots_;
