@@ -11614,13 +11614,13 @@ TEST_CASE(truck_knowledge_running_means_and_variance_use_double_precision)
     }
 
     const auto& performance =
-        catalog.cards()[card].gear_performance[1][2][1];
+        catalog.cards()[card].gear_performance[1][1][1];
     CHECK_EQ(performance.quality_samples, 20000u);
     CHECK_NEAR(performance.quality_mean_acceleration_mps2,
                expected_mean, 1.0e-12);
     CHECK_NEAR(performance.acceleration_variance,
                expected_m2 / static_cast<double>(count - 1), 1.0e-12);
-    CHECK_NEAR(catalog.cards()[card].load_history[2].average_speed_loss,
+    CHECK_NEAR(catalog.cards()[card].load_history[1].average_speed_loss,
                expected_job_mean, 1.0e-12);
 
     std::stringstream saved;
@@ -11628,12 +11628,12 @@ TEST_CASE(truck_knowledge_running_means_and_variance_use_double_precision)
     TruckKnowledgeCatalog restored;
     CHECK(restored.load_from_stream(saved));
     const auto& restored_performance =
-        restored.cards()[card].gear_performance[1][2][1];
+        restored.cards()[card].gear_performance[1][1][1];
     CHECK_NEAR(restored_performance.quality_mean_acceleration_mps2,
                expected_mean, 1.0e-12);
     CHECK_NEAR(restored_performance.acceleration_variance,
                expected_m2 / static_cast<double>(count - 1), 1.0e-12);
-    CHECK_NEAR(restored.cards()[card].load_history[2].average_speed_loss,
+    CHECK_NEAR(restored.cards()[card].load_history[1].average_speed_loss,
                expected_job_mean, 1.0e-12);
 }
 
