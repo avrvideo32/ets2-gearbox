@@ -98,13 +98,23 @@ conventions, reads complete binary snapshots, and replaces saved snapshots
 through a sibling temporary file followed by a write-through atomic rename.
 Each temporary file has a process-local unique suffix so concurrent saves do
 not contend for one shared `.tmp` name. Failed replacement removes only the
-temporary file; the previous valid destination is left intact. Deferred
-snapshots are kept by destination path, latest value wins, and retry order is
-stable by path. A valid deferred snapshot restored into a catalogue remains
-queued until an atomic retry commits it to disk; loading it into memory does
-not clear the durable-work obligation. Telemetry forces a final retry during
-shutdown and logs a warning if any snapshots remain queued afterward, since
-the in-memory queue cannot survive module unload.
+temporary file; the previous valid destination is left intact.
+
+Deferred snapshots are kept by destination path, latest value wins, and retry
+order is stable by path. Before a managed profile/catalogue destination is
+replaced, the complete pending set is written to the sibling
+`ecodrive-pending-saves.dat` write-ahead journal using its own atomic
+replacement. The journal has a versioned binary envelope and bounded entry,
+path, snapshot, and total sizes. Startup restores only structurally valid
+entries whose paths are in the plugin data directory and name an EcoDrive
+learning profile or truck catalogue; corrupt, duplicate, oversized and
+out-of-scope entries are rejected. A journal entry remains until its matching
+destination snapshot is committed and the updated journal is atomically saved.
+A crash after the destination write but before journal cleanup can therefore
+replay the same complete snapshot, not an older one. Adaptive-profile and
+truck-catalogue serializers, filenames, and versioned data schemas remain
+separate. Telemetry still forces a final retry during shutdown and warns if
+any snapshots remain queued.
 
 `FileLogger` owns `ecodrive.log` independently of the SCS logging callback.
 The active file is capped at 8 MiB and the previous generation is retained as
@@ -131,7 +141,7 @@ directories.
 | `frame_processor.h/.cpp` | SCS-independent per-frame controller sequencing, shift arbitration, and gear/input acknowledgement processing over an explicit telemetry snapshot. |
 | `trace_reader.h/.cpp` | Strict schema/build-aware JSONL parsing and mapping recorded game telemetry/configuration into production frame-processor inputs. |
 | `file_logger.h/.cpp` | Bounded `ecodrive.log` output, severity-aware flush policy, one-file rotation, and lifecycle flushing. |
-| `persistence_store.h/.cpp` | UTF-8 module-relative paths, binary reads, atomic snapshot writes, and deferred-write retries. |
+| `persistence_store.h/.cpp` | UTF-8 module-relative paths, binary reads, atomic snapshot writes, write-ahead journal recovery, and deferred-write retries. |
 | `file_path_utils.h/.cpp` | Renamed-DLL-safe module discovery and UTF-8/extended-length Windows path conversion. |
 | `input_device.h/.cpp` | Semantic inputs, normal and recovery-priority command queues, clutch-held gear-up burst sequencing, cancellation, and press/release events. |
 | `shifter.h/.cpp` | RPM/load/cruise shift decisions, ratio-backed burst upshifts, acknowledged sequential fallback/downshifts, confirmation, and timeout handling. |
@@ -227,7 +237,7 @@ DLL-only compile definitions (`_USRDLL` and `SCS_PLUGIN_EXPORTS`) and the `ecodr
 
 Persistence recovery is record-based after a supported schema header has been accepted. Adaptive profiles are loaded into a temporary bucket table; malformed, out-of-range, duplicate or truncated bucket rows are skipped, while the first occurrence of a bucket index owns that ID. A profile containing rows but no valid bucket is rejected and leaves the current learner unchanged. The truck catalogue similarly maps each original CARD-row ordinal to its compacted in-memory index: malformed or duplicate cards are skipped, and JOB/GEAR rows referencing a rejected, missing or duplicate card are discarded rather than attached to a different truck. Unknown row types are skipped and counted. Invalid headers, stream I/O errors, and files with no usable records fail closed without mutating the current catalogue/profile. Empty header-only snapshots remain valid. Adaptive shift files use schemas v1–v3; the truck-knowledge catalogue uses schemas v1–v5, with schema v4 adding a separate PRIOR provenance row and schema v5 adding passive shift-quality summary rows.
 
-Each loader exposes a persistence report with seen, retained and rejected row counts; the catalogue also reports dependent JOB/GEAR rows skipped. When some records survive, Telemetry logs the recovery totals and serializes the recovered in-memory snapshot through the existing atomic writer. A failed atomic write is retained in the deferred-save queue for retry. Complete snapshot saves and deferred retries are serialized so a retry of an older snapshot cannot overtake a newer save. An invalid deferred snapshot is discarded before falling back to the last atomic on-disk copy, so it cannot later overwrite a good file. If no valid record survives, no sanitized empty snapshot is written. Adaptive-profile and truck-catalogue saves both go through `PersistenceStore::save_snapshot()`, which applies the same atomic replacement, latest-pending-snapshot and stale-pending-cleanup policy; their serializers and versioned file formats remain separate. Adaptive-profile schemas 1–3 and truck-catalogue schemas 1–5 remain supported.
+Each loader exposes a persistence report with seen, retained and rejected row counts; the catalogue also reports dependent JOB/GEAR rows skipped. When some records survive, Telemetry logs the recovery totals and serializes the recovered in-memory snapshot through the existing atomic writer. A failed atomic write is retained in the deferred-save queue and write-ahead journal for retry after restart. Complete snapshot saves, journal updates and deferred retries are serialized so a retry of an older snapshot cannot overtake a newer save. An invalid deferred domain snapshot is discarded before falling back to the last atomic on-disk copy, so it cannot later overwrite a good file. If no valid record survives, no sanitized empty snapshot is written. Adaptive-profile and truck-catalogue saves both go through `PersistenceStore::save_snapshot()`, which applies the same atomic replacement, write-ahead journalling, latest-pending-snapshot and stale-pending-cleanup policy; their serializers and versioned file formats remain separate. Adaptive-profile schemas 1–3 and truck-catalogue schemas 1–5 remain supported.
 
 ## Persistent truck knowledge and progressive learning
 
