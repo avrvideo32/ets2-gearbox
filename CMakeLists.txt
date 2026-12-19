@@ -110,6 +110,20 @@ if(BUILD_TESTING)
         endif()
     endforeach()
 
+    add_executable(ecodrive_config_documentation_tests
+        tests/config_documentation_tests.cpp
+    )
+    target_link_libraries(ecodrive_config_documentation_tests PRIVATE ecodrive_core)
+    target_compile_definitions(ecodrive_config_documentation_tests PRIVATE
+        "ECODRIVE_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
+    )
+    ecodrive_configure_compile_target(ecodrive_config_documentation_tests)
+    add_test(
+        NAME ecodrive_config_documentation_tests
+        COMMAND ecodrive_config_documentation_tests
+    )
+    set_tests_properties(ecodrive_config_documentation_tests PROPERTIES TIMEOUT 20)
+
     add_executable(ecodrive_replay_golden_tests
         tests/replay_golden_tests.cpp
     )
