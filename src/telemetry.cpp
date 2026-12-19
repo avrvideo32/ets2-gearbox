@@ -2412,14 +2412,12 @@ void Telemetry::save_learning_for_current_truck()
 
     const std::string snapshot = serialized.str();
     last_learning_save_time_ = time_source_->monotonic_now();
-    if (!persistence_store_.write_atomically(learning_file_path_, snapshot))
+    if (!persistence_store_.save_snapshot(learning_file_path_, snapshot))
     {
-        persistence_store_.remember_pending_snapshot(learning_file_path_, snapshot);
         log("EcoDrive: failed to save adaptive learning data; queued snapshot for retry.", FileLogSeverity::warning);
         return;
     }
 
-    persistence_store_.discard_pending_snapshot(learning_file_path_);
     log("EcoDrive: saved adaptive learning for this truck.");
 }
 
@@ -2738,15 +2736,12 @@ void Telemetry::save_truck_knowledge_catalog()
 
     const std::string snapshot = serialized.str();
     last_catalog_save_time_ = time_source_->monotonic_now();
-    if (!persistence_store_.write_atomically(
+    if (!persistence_store_.save_snapshot(
             truck_knowledge_file_path_, snapshot))
     {
-        persistence_store_.remember_pending_snapshot(
-            truck_knowledge_file_path_, snapshot);
         log("EcoDrive: failed to save truck knowledge catalogue; queued snapshot for retry.", FileLogSeverity::warning);
         return;
     }
-    persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
 }
 
 void Telemetry::log(const char* message, FileLogSeverity severity)
