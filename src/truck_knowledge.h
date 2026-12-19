@@ -729,8 +729,8 @@ public:
         const auto confidence = [](const TruckGearPerformance& performance)
         {
             constexpr std::uint64_t MIN_QUALITY_SAMPLES = 15;
-            constexpr float QUALITY_SAMPLE_TARGET = 30.0f;
-            constexpr float ACCELERATION_STABILITY_SCALE = 0.75f;
+            constexpr double QUALITY_SAMPLE_TARGET = 30.0;
+            constexpr double ACCELERATION_STABILITY_SCALE = 0.75;
             if (performance.samples < MIN_QUALITY_SAMPLES ||
                 performance.quality_samples < MIN_QUALITY_SAMPLES ||
                 !std::isfinite(performance.acceleration_variance) ||
@@ -740,8 +740,8 @@ public:
                 1.0f,
                 static_cast<float>(performance.quality_samples) /
                     QUALITY_SAMPLE_TARGET);
-            const float deviation = std::sqrt(
-                std::max(0.0f, performance.acceleration_variance));
+            const double deviation = std::sqrt(
+                std::max(0.0, performance.acceleration_variance));
             return std::clamp(
                 sample_factor /
                     (1.0f + deviation / ACCELERATION_STABILITY_SCALE),
