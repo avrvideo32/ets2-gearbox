@@ -1985,8 +1985,24 @@ void Telemetry::on_frame_end()
             static_cast<std::uint64_t>(learned.upshift_samples);
         context.learned_downshift_samples =
             static_cast<std::uint64_t>(learned.downshift_samples);
-        // Exact-card cruise outcomes guide only the matching adjacent upshift.
-        // Shifter treats this as an alternative to the same-shift learner result.
+    }
+
+    // Shift-quality guidance is also valid when grade detection is disabled:
+    // the grade sanitizer supplies the neutral 0% band. Do not require a fresh
+    // pitch sample in that mode, but keep all other stable/powered-frame gates.
+    if (config_.adaptive_learning_enabled &&
+        config_.cruise_economy_enabled &&
+        active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
+        truck_knowledge_catalog_.training_complete(active_truck_card_index_) &&
+        (!config_.grade_detection_enabled || grade_fresh) &&
+        acceleration_fresh && gear_stable_for_learning &&
+        current_gear >= 1 && current_gear < effective_max_gear() &&
+        speed_abs >= 5.0f && cruise > CRUISE_ACTIVE_SPEED_THRESHOLD &&
+        sim_throttle >= 0.10f && clutch <= 0.05f && brake <= 0.02f &&
+        !shifter_.is_shift_in_progress() &&
+        !coasting_.is_cruise_sailing() &&
+        !context.motor_brake_active && context.retarder_level == 0)
+    {
         context.shift_quality_cruise_rpm_nudge =
             truck_knowledge_catalog_.cruise_quality_rpm_nudge(
                 active_truck_card_index_, current_gear, current_gear + 1,
