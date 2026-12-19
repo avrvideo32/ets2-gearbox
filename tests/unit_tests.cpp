@@ -1671,12 +1671,12 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_ok);
-    CHECK_EQ(host.channels.size(), 15u);
+    CHECK_EQ(host.channels.size(), 16u);
     CHECK_EQ(host.events.size(), 2u);
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_already_registered);
-    CHECK_EQ(host.channels.size(), 15u);
+    CHECK_EQ(host.channels.size(), 16u);
     CHECK_EQ(host.events.size(), 2u);
 
     const auto emit_required = [&host](
@@ -1932,7 +1932,7 @@ TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sd
 {
     TelemetryIntegrationFixture fixture;
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 15u);
+    CHECK_EQ(fixture.host.channels.size(), 16u);
     CHECK_EQ(fixture.host.events.size(), 2u);
 
     fixture.emit_required_samples(
@@ -2046,7 +2046,7 @@ TEST_CASE(telemetry_optional_driver_throttle_failure_keeps_automatic_shifting_av
 {
     TelemetryIntegrationFixture fixture("truck.input.throttle");
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 14u);
+    CHECK_EQ(fixture.host.channels.size(), 15u);
 
     // Effective throttle remains a fresh control input even though the
     // separate physical-pedal channel could not be registered.
