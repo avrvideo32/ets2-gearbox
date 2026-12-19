@@ -2,7 +2,8 @@
 #include "shift_types.h"
 #include "config.h"
 #include "input_device.h"
-#include "time_source.h"\n#include "shift_quality.h"
+#include "time_source.h"
+#include "shift_quality.h"
 #include <chrono>
 #include <functional>
 
@@ -223,7 +224,8 @@ private:
     bool cruise_speed_loss_hold_ = false;
     float uphill_bad_upshift_cooldown_updates_ = 0.0f;
 
-    float post_shift_drive_grace_updates_ = 0.0f;\n    ShiftQualityEvaluator shift_quality_evaluator_{};
+    float post_shift_drive_grace_updates_ = 0.0f;
+    ShiftQualityEvaluator shift_quality_evaluator_{};
     std::shared_ptr<const TimeSource> time_source_ = default_time_source();
 };
 
