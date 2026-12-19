@@ -55,14 +55,22 @@ public:
     bool has_pending_snapshots() const;
     std::size_t pending_snapshot_count() const;
 
-    // Retries in stable path order. A custom writer is a test seam; production
-    // calls omit it and use the same atomic replacement routine as direct saves.
+    // Retries in stable path order, serialized with direct saves so an older
+    // deferred snapshot cannot overwrite a newer successful save. A custom
+    // writer is a test seam and must not re-enter this PersistenceStore.
     std::size_t retry_pending_snapshots(SnapshotWriter writer = {});
 
 private:
+    bool write_atomically_unlocked(
+        const std::string& path,
+        const std::string& contents) const;
+
     std::string module_path_;
     std::string executable_path_;
 
+    // Lock order: snapshot_write_mutex_ before pending_mutex_. This keeps
+    // direct saves and deferred retries in one total write order.
+    mutable std::mutex snapshot_write_mutex_;
     mutable std::mutex pending_mutex_;
     std::map<std::string, std::string> pending_snapshots_;
 };
