@@ -360,6 +360,22 @@ bool read_string(
     return true;
 }
 
+bool read_optional_string(
+    const JsonValue& object, const char* key,
+    std::string& result, std::string& error)
+{
+    const auto found = object.object.find(key);
+    if (found == object.object.end())
+        return true;
+    if (found->second.kind != JsonValue::Kind::string)
+    {
+        error = std::string("field '") + key + "' must be a string";
+        return false;
+    }
+    result = found->second.string;
+    return true;
+}
+
 bool read_bool(
     const JsonValue& object, const char* key,
     bool& result, std::string& error)
@@ -372,6 +388,27 @@ bool read_bool(
         return false;
     }
     result = value->boolean;
+    return true;
+}
+
+bool read_bool_alias(
+    const JsonValue& object, const char* key, const char* legacy_key,
+    bool& result, std::string& error)
+{
+    auto found = object.object.find(key);
+    if (found == object.object.end() && legacy_key)
+        found = object.object.find(legacy_key);
+    if (found == object.object.end())
+    {
+        error = std::string("missing field '") + key + "'";
+        return false;
+    }
+    if (found->second.kind != JsonValue::Kind::boolean)
+    {
+        error = std::string("field '") + key + "' must be a boolean";
+        return false;
+    }
+    result = found->second.boolean;
     return true;
 }
 
@@ -570,6 +607,26 @@ bool parse_frame(
         !read_integer(root, "selected_start_gear", 0, 32, frame.selected_start_gear, error))
         return false;
 
+    const auto decision = root.object.find("decision");
+    if (decision != root.object.end())
+    {
+        if (decision->second.kind != JsonValue::Kind::object ||
+            !read_optional_string(decision->second, "shift_code",
+                frame.shift_decision_code, error) ||
+            !read_optional_string(decision->second, "skip_shift_rejection_code",
+                frame.skip_shift_rejection_code, error) ||
+            !read_optional_string(decision->second, "sailing_transition_code",
+                frame.sailing_transition_code, error) ||
+            !read_integer(decision->second, "sailing_phase_from", -1, 16,
+                frame.sailing_phase_from, error) ||
+            !read_integer(decision->second, "sailing_phase_to", -1, 16,
+                frame.sailing_phase_to, error))
+        {
+            if (error.empty()) error = "decision must be an object";
+            return false;
+        }
+    }
+
     if (frame.elapsed_updates < 0.0f || frame.elapsed_updates > 15.0f ||
         frame.dt_seconds < 0.0f || frame.dt_seconds > 60.0f)
     {
@@ -661,18 +718,18 @@ bool parse_frame(
     const JsonValue* availability = nullptr;
     if (!read_object(root, "availability", availability, error))
         return false;
-#define READ_AVAIL(key) if (!read_bool(*availability, #key, frame.key, error)) return false
-    READ_AVAIL(driver_throttle_available);
-    READ_AVAIL(driver_clutch_available);
-    READ_AVAIL(fuel_available);
-    READ_AVAIL(acceleration_available);
-    READ_AVAIL(cruise_available);
-    READ_AVAIL(speed_limit_available);
-    READ_AVAIL(grade_available);
-    READ_AVAIL(retarder_available);
-    READ_AVAIL(motor_brake_available);
-    READ_AVAIL(truck_configuration_complete);
-    READ_AVAIL(input_device_active);
+#define READ_AVAIL(key, legacy) if (!read_bool_alias(*availability, #key, legacy, frame.key, error)) return false
+    READ_AVAIL(driver_throttle_available, "driver_throttle");
+    READ_AVAIL(driver_clutch_available, "driver_clutch");
+    READ_AVAIL(fuel_available, "fuel");
+    READ_AVAIL(acceleration_available, "acceleration");
+    READ_AVAIL(cruise_available, "cruise");
+    READ_AVAIL(speed_limit_available, "speed_limit");
+    READ_AVAIL(grade_available, "grade");
+    READ_AVAIL(retarder_available, "retarder");
+    READ_AVAIL(motor_brake_available, "motor_brake");
+    READ_AVAIL(truck_configuration_complete, nullptr);
+    READ_AVAIL(input_device_active, nullptr);
 #undef READ_AVAIL
 
     const JsonValue* freshness = nullptr;
@@ -811,7 +868,7 @@ bool parse_session_header(
         if (error.empty()) error = "invalid trace session header";
         return false;
     }
-    if (schema != TelemetryTraceReader::CURRENT_SCHEMA_VERSION)
+    if (schema < 2 || schema > TelemetryTraceReader::CURRENT_SCHEMA_VERSION)
     {
         error = "unsupported trace schema " + std::to_string(schema) +
             "; schema " + std::to_string(TelemetryTraceReader::CURRENT_SCHEMA_VERSION) +

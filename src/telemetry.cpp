@@ -1157,7 +1157,14 @@ void Telemetry::record_trace_frame(
     const PowertrainContext* frame_context)
 {
     if (!config_.telemetry_trace_enabled || trace_suppressed_until_disabled_)
+    {
+        // Keep the event cursors current while capture is disabled so enabling
+        // tracing does not replay stale decisions from earlier gameplay.
+        trace_last_shift_decision_sequence_ = shifter_.trace_decision_sequence();
+        trace_last_skip_rejection_sequence_ = shifter_.trace_skip_rejection_sequence();
+        trace_last_sailing_transition_sequence_ = coasting_.sailing_transition_sequence();
         return;
+    }
 
     // The writer can detect a file-size or I/O failure asynchronously. Do
     // not rotate the partial capture and silently restart on the next frame;
@@ -1302,6 +1309,31 @@ void Telemetry::record_trace_frame(
         minimum_gear_locked_.load(std::memory_order_relaxed);
     frame.selected_start_gear = selected_start_gear_;
     frame.status = status ? status : "unknown";
+
+    const std::uint64_t shift_sequence = shifter_.trace_decision_sequence();
+    if (shift_sequence != trace_last_shift_decision_sequence_)
+    {
+        frame.shift_decision_code = shifter_.last_trace_decision_code();
+        trace_last_shift_decision_sequence_ = shift_sequence;
+    }
+    const std::uint64_t skip_rejection_sequence =
+        shifter_.trace_skip_rejection_sequence();
+    if (skip_rejection_sequence != trace_last_skip_rejection_sequence_)
+    {
+        frame.skip_shift_rejection_code =
+            shifter_.last_trace_skip_rejection_code();
+        trace_last_skip_rejection_sequence_ = skip_rejection_sequence;
+    }
+    const std::uint64_t sailing_sequence =
+        coasting_.sailing_transition_sequence();
+    if (sailing_sequence != trace_last_sailing_transition_sequence_)
+    {
+        frame.sailing_transition_code =
+            coasting_.last_sailing_transition_code();
+        frame.sailing_phase_from = coasting_.last_sailing_phase_from();
+        frame.sailing_phase_to = coasting_.last_sailing_phase_to();
+        trace_last_sailing_transition_sequence_ = sailing_sequence;
+    }
 
     PowertrainContext context;
     bool grade_fresh = false;

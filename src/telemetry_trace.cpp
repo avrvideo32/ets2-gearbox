@@ -130,6 +130,14 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
     output << "{\"type\":\"frame\",\"frame\":" << frame.frame_index
         << ",\"status\":";
     write_json_string(output, frame.status);
+    output << ",\"decision\":{\"shift_code\":";
+    write_json_string(output, frame.shift_decision_code);
+    output << ",\"skip_shift_rejection_code\":";
+    write_json_string(output, frame.skip_shift_rejection_code);
+    output << ",\"sailing_transition_code\":";
+    write_json_string(output, frame.sailing_transition_code);
+    output << ",\"sailing_phase_from\":" << frame.sailing_phase_from
+        << ",\"sailing_phase_to\":" << frame.sailing_phase_to << '}';
     output << ",\"elapsed_updates\":";
     write_json_float(output, frame.elapsed_updates);
     output << ",\"dt_seconds\":";
@@ -219,15 +227,15 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
         << '}';
 
     output << ",\"availability\":{"
-        << "\"driver_throttle\":" << (frame.driver_throttle_available ? "true" : "false")
-        << ",\"driver_clutch\":" << (frame.driver_clutch_available ? "true" : "false")
-        << ",\"fuel\":" << (frame.fuel_available ? "true" : "false")
-        << ",\"acceleration\":" << (frame.acceleration_available ? "true" : "false")
-        << ",\"cruise\":" << (frame.cruise_available ? "true" : "false")
-        << ",\"speed_limit\":" << (frame.speed_limit_available ? "true" : "false")
-        << ",\"grade\":" << (frame.grade_available ? "true" : "false")
-        << ",\"retarder\":" << (frame.retarder_available ? "true" : "false")
-        << ",\"motor_brake\":" << (frame.motor_brake_available ? "true" : "false")
+        << "\"driver_throttle_available\":" << (frame.driver_throttle_available ? "true" : "false")
+        << ",\"driver_clutch_available\":" << (frame.driver_clutch_available ? "true" : "false")
+        << ",\"fuel_available\":" << (frame.fuel_available ? "true" : "false")
+        << ",\"acceleration_available\":" << (frame.acceleration_available ? "true" : "false")
+        << ",\"cruise_available\":" << (frame.cruise_available ? "true" : "false")
+        << ",\"speed_limit_available\":" << (frame.speed_limit_available ? "true" : "false")
+        << ",\"grade_available\":" << (frame.grade_available ? "true" : "false")
+        << ",\"retarder_available\":" << (frame.retarder_available ? "true" : "false")
+        << ",\"motor_brake_available\":" << (frame.motor_brake_available ? "true" : "false")
         << ",\"truck_configuration_complete\":" << (frame.truck_configuration_complete ? "true" : "false")
         << ",\"input_device_active\":" << (frame.input_device_active ? "true" : "false")
         << '}';
@@ -572,7 +580,7 @@ void TelemetryTraceRecorder::writer_loop()
     {
         std::ostringstream header;
         header.imbue(std::locale::classic());
-        header << "{\"type\":\"session\",\"schema\":2,\"build_id\":";
+        header << "{\"type\":\"session\",\"schema\":3,\"build_id\":";
         write_json_string(header, build_id_);
         header << ",\"format\":\"jsonl\",\"max_bytes\":"
             << maximum_bytes_.load(std::memory_order_acquire) << '}';

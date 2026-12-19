@@ -173,6 +173,9 @@ private:
     FileLogger file_logger_;
     PersistenceStore persistence_store_;
     std::uint64_t trace_frame_index_ = 0;
+    std::uint64_t trace_last_shift_decision_sequence_ = 0;
+    std::uint64_t trace_last_skip_rejection_sequence_ = 0;
+    std::uint64_t trace_last_sailing_transition_sequence_ = 0;
     float trace_dt_seconds_ = 0.0f;
     int trace_previous_gear_ = 0;
     float trace_previous_cruise_target_mps_ = 0.0f;

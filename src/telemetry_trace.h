@@ -23,6 +23,13 @@ struct TelemetryTraceFrame
     float elapsed_updates = 0.0f;
     float dt_seconds = 0.0f;
     std::string status;
+    // Stable, machine-readable decision events captured on the frame where
+    // they occur. Empty strings mean no new event in this frame.
+    std::string shift_decision_code;
+    std::string skip_shift_rejection_code;
+    std::string sailing_transition_code;
+    int sailing_phase_from = -1;
+    int sailing_phase_to = -1;
     float previous_cruise_target_mps = 0.0f;
     bool throttle_active = false;
     bool minimum_gear_locked = false;

@@ -10674,6 +10674,8 @@ TEST_CASE(shifter_multi_upshift_completes_only_after_final_gear_acknowledgement)
         shifter, input, config, coasting, learner);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK(shifter.last_trace_decision_code() == "shift.accepted.multi_upshift");
+    CHECK_EQ(shifter.trace_decision_sequence(), 1u);
 
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
@@ -13173,6 +13175,8 @@ TEST_CASE(shifter_automatic_cooldown_uses_injected_monotonic_clock)
         config, coasting, learner, quiet_log, context);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
+    CHECK(shifter.last_trace_decision_code() == "shift.accepted.upshift");
+    CHECK(shifter.last_trace_skip_rejection_code() == "skip_shift.rejected.disabled");
 
     scs_input_event_t event{};
     const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
@@ -13319,9 +13323,17 @@ TEST_CASE(coasting_reset_preserves_cruise_cancellation_observed_during_sailing)
 
     CHECK(coasting.start_cruise_sailing(
         input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK(coasting.last_sailing_transition_code() ==
+        "sailing.neutral_entry.requested");
+    CHECK_EQ(coasting.last_sailing_phase_from(),
+        static_cast<int>(SailingPhase::idle));
+    CHECK_EQ(coasting.last_sailing_phase_to(),
+        static_cast<int>(SailingPhase::neutral_entry_pending));
     coasting.on_shift_confirmed(
         input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
     CHECK(coasting.is_cruise_sailing());
+    CHECK(coasting.last_sailing_transition_code() ==
+        "sailing.neutral.confirmed");
     CHECK(coasting.is_automatic_gearbox_handoff());
 
     // A cruise-active sample proves the game completed cruise disengagement
