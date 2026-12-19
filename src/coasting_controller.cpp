@@ -597,6 +597,7 @@ bool CoastingController::start_cruise_sailing(
     neutral_sailing_overspeed_updates_ = 0.0f;
     neutral_sailing_brake_updates_ = 0.0f;
     neutral_sailing_retarder_updates_ = 0.0f;
+    neutral_sailing_speed_limit_updates_ = 0.0f;
 
     if (config.shift_logging && logger)
     {
@@ -615,7 +616,8 @@ bool CoastingController::should_restore_from_cruise_sailing(
     bool brake_active, const PowertrainContext& context,
     const Config& config, float elapsed_updates, bool brake_fresh,
     bool retarder_fresh, bool motor_brake_fresh,
-    const char** exit_reason, bool* opt_in_safety_exit)
+    const char** exit_reason, bool* opt_in_safety_exit,
+    bool speed_limit_fresh, float speed_delta)
 {
     constexpr float EFFECTIVE_THROTTLE_DEMAND = 0.05f;
     if (exit_reason)
@@ -628,6 +630,7 @@ bool CoastingController::should_restore_from_cruise_sailing(
         neutral_sailing_overspeed_updates_ = 0.0f;
         neutral_sailing_brake_updates_ = 0.0f;
         neutral_sailing_retarder_updates_ = 0.0f;
+        neutral_sailing_speed_limit_updates_ = 0.0f;
         return false;
     }
 
@@ -709,6 +712,24 @@ bool CoastingController::should_restore_from_cruise_sailing(
     }
     if (!config.cruise_sailing_exit_on_retarder || !retarder_active_fresh)
         neutral_sailing_retarder_updates_ = 0.0f;
+
+    const bool speed_limit_exit_active =
+        config.speed_limit_awareness_enabled &&
+        config.cruise_sailing_speed_limit_margin_mps > 0.0f &&
+        speed_limit_fresh &&
+        valid_speed &&
+        std::isfinite(context.speed_limit_mps) &&
+        context.speed_limit_mps > 0.1f &&
+        std::fabs(current_speed) >
+            context.speed_limit_mps + config.cruise_sailing_speed_limit_margin_mps &&
+        std::isfinite(speed_delta) && speed_delta > 0.0f;
+    if (update_debounce(
+            neutral_sailing_speed_limit_updates_, speed_limit_exit_active))
+    {
+        if (exit_reason) *exit_reason = "fresh speed limit exceeded while speed is rising";
+        if (opt_in_safety_exit) *opt_in_safety_exit = true;
+        return true;
+    }
 
     if (!valid_speed)
         return false;
@@ -1953,6 +1974,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     neutral_sailing_overspeed_updates_ = 0.0f;
     neutral_sailing_brake_updates_ = 0.0f;
     neutral_sailing_retarder_updates_ = 0.0f;
+    neutral_sailing_speed_limit_updates_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
     cruise_active_seen_during_sailing_ = false;
