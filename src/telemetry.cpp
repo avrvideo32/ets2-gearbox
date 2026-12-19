@@ -703,9 +703,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
     std::string truck_message;
     bool truck_metadata_ready = false;
     bool truck_identity_changed = false;
-    std::string previous_truck_brand;
-    std::string previous_truck_name;
-    std::string previous_truck_id;
+    std::string configured_truck_identity;
     std::string job_message;
     float configured_job_cargo_mass_kg = 0.0f;
 
@@ -713,9 +711,6 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (truck_configuration)
         {
-            previous_truck_brand = truck_brand_;
-            previous_truck_name = truck_name_;
-            previous_truck_id = truck_id_;
             truck_brand_.clear();
             truck_name_.clear();
             truck_id_.clear();
@@ -802,25 +797,43 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 (!truck_brand_.empty() && !truck_name_.empty());
             truck_metadata_ready =
                 has_identity && detected_forward_gears_ > 0;
-            if (truck_metadata_ready &&
-                (!previous_truck_id.empty() ||
-                 (!previous_truck_brand.empty() &&
-                  !previous_truck_name.empty())))
+            if (truck_metadata_ready)
             {
-                if (!previous_truck_id.empty() && !truck_id_.empty())
-                    truck_identity_changed =
-                        previous_truck_id != truck_id_;
-                else if (!previous_truck_brand.empty() &&
-                         !previous_truck_name.empty() &&
-                         !truck_brand_.empty() && !truck_name_.empty())
-                    truck_identity_changed =
-                        previous_truck_brand != truck_brand_ ||
-                        previous_truck_name != truck_name_;
-                else
-                    // If the refreshed callback does not provide enough
-                    // comparable identity fields, fail closed: do not reuse
-                    // a ratio set whose vehicle ownership is now ambiguous.
-                    truck_identity_changed = true;
+                configured_truck_identity = !truck_id_.empty()
+                    ? truck_id_
+                    : truck_brand_ + "|" + truck_name_;
+
+                const bool have_previous_complete_identity =
+                    !last_complete_truck_id_.empty() ||
+                    (!last_complete_truck_brand_.empty() &&
+                     !last_complete_truck_name_.empty());
+                if (have_previous_complete_identity)
+                {
+                    if (!last_complete_truck_id_.empty() &&
+                        !truck_id_.empty())
+                    {
+                        truck_identity_changed =
+                            last_complete_truck_id_ != truck_id_;
+                    }
+                    else if (!last_complete_truck_brand_.empty() &&
+                             !last_complete_truck_name_.empty() &&
+                             !truck_brand_.empty() && !truck_name_.empty())
+                    {
+                        truck_identity_changed =
+                            last_complete_truck_brand_ != truck_brand_ ||
+                            last_complete_truck_name_ != truck_name_;
+                    }
+                    else
+                    {
+                        // No comparable identity fields: fail closed rather
+                        // than reuse another vehicle's cached gear ratios.
+                        truck_identity_changed = true;
+                    }
+                }
+
+                last_complete_truck_id_ = truck_id_;
+                last_complete_truck_brand_ = truck_brand_;
+                last_complete_truck_name_ = truck_name_;
             }
             const bool was_incomplete =
                 truck_configuration_incomplete_.exchange(
@@ -828,15 +841,12 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
 
             if (truck_metadata_ready)
             {
-                const std::string truck_identity = !truck_id_.empty()
-                    ? truck_id_
-                    : truck_brand_ + "|" + truck_name_;
                 configured_learning_key = learning_profile_key(
-                    truck_identity,
+                    configured_truck_identity,
                     detected_forward_gears_,
                     powertrain_context_.differential_ratio,
                     powertrain_context_.forward_ratios);
-                configured_truck_descriptor.identity = truck_identity;
+                configured_truck_descriptor.identity = configured_truck_identity;
                 configured_truck_descriptor.brand = truck_brand_;
                 configured_truck_descriptor.name = truck_name_;
                 configured_truck_descriptor.forward_gears = detected_forward_gears_;
