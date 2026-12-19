@@ -11568,7 +11568,7 @@ TEST_CASE(adaptive_learning_rejects_unbounded_acknowledgement_failure_counts)
         // own persistence bound to reject corrupt or pathological values.
         tokens[9] = "1000001";
         std::ostringstream corrupt;
-        corrupt << header << '\\n';
+        corrupt << header << '\n';
         for (std::size_t i = 0; i < tokens.size(); ++i)
             corrupt << (i == 0 ? "" : " ") << tokens[i];
         corrupt << '\\n';

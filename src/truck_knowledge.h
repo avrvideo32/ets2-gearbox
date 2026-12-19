@@ -43,23 +43,23 @@ struct TruckJobKnowledge
 {
     std::uint64_t jobs = 0;
     std::uint64_t observations = 0;
-    double average_speed_loss = 0.0;
+    float average_speed_loss = 0.0f;
 };
 
 struct TruckGearPerformance
 {
     std::uint64_t samples = 0;
-    double average_acceleration_mps2 = 0.0;
-    double average_rpm = 0.0;
-    double average_speed_mps = 0.0;
-    double average_throttle = 0.0;
-    double average_grade_percent = 0.0;
+    float average_acceleration_mps2 = 0.0f;
+    float average_rpm = 0.0f;
+    float average_speed_mps = 0.0f;
+    float average_throttle = 0.0f;
+    float average_grade_percent = 0.0f;
 
     // Quality stats are accumulated independently from legacy schema-v2
     // means. Migrated profiles must gather fresh samples before steering.
     std::uint64_t quality_samples = 0;
-    double quality_mean_acceleration_mps2 = 0.0;
-    double acceleration_variance = 0.0;
+    float quality_mean_acceleration_mps2 = 0.0f;
+    float acceleration_variance = 0.0f;
 };
 
 struct TruckGearShiftAdjustment
@@ -585,9 +585,9 @@ public:
             return true;
         job.average_speed_loss = old_count == 0
             ? speed_loss
-            : ((job.average_speed_loss * static_cast<double>(old_count) +
-              static_cast<double>(speed_loss) * static_cast<double>(accepted)) /
-             static_cast<double>(new_count));
+            : static_cast<float>(
+                (static_cast<double>(job.average_speed_loss) * old_count +
+                 static_cast<double>(speed_loss) * accepted) / new_count);
         job.observations = new_count;
         return true;
     }
@@ -622,7 +622,7 @@ public:
         if (performance.quality_samples >= 8)
         {
             const float deviation = std::sqrt(std::max(
-                0.0, performance.acceleration_variance));
+                0.0f, performance.acceleration_variance));
             const float outlier_limit = std::max(0.75f, deviation * 4.0f);
             if (std::fabs(
                     acceleration_mps2 -
@@ -641,10 +641,10 @@ public:
         }
         else
         {
-            const double next_count = static_cast<double>(performance.samples + 1);
-            const auto update = [next_count](double& average, float sample)
+            const float next_count = static_cast<float>(performance.samples + 1);
+            const auto update = [next_count](float& average, float sample)
             {
-                average += (static_cast<double>(sample) - average) / next_count;
+                average += (sample - average) / next_count;
             };
             update(performance.average_acceleration_mps2, acceleration_mps2);
             update(performance.average_rpm, rpm);
@@ -659,20 +659,19 @@ public:
         if (performance.quality_samples < 1000000)
         {
             const std::uint64_t old_count = performance.quality_samples;
-            const double delta =
-                static_cast<double>(acceleration_mps2) -
-                performance.quality_mean_acceleration_mps2;
+            const float delta =
+                acceleration_mps2 - performance.quality_mean_acceleration_mps2;
             const std::uint64_t new_count = old_count + 1;
             performance.quality_mean_acceleration_mps2 +=
-                delta / static_cast<double>(new_count);
+                delta / static_cast<float>(new_count);
             if (old_count > 0)
             {
                 performance.acceleration_variance =
-                    (static_cast<double>(old_count - 1) *
+                    (static_cast<float>(old_count - 1) *
                          performance.acceleration_variance +
-                     delta * (static_cast<double>(acceleration_mps2) -
+                     delta * (acceleration_mps2 -
                               performance.quality_mean_acceleration_mps2)) /
-                    static_cast<double>(old_count);
+                    static_cast<float>(old_count);
             }
             else
                 performance.acceleration_variance = 0.0f;
@@ -680,14 +679,13 @@ public:
         }
         else
         {
-            const double delta =
-                static_cast<double>(acceleration_mps2) -
-                performance.quality_mean_acceleration_mps2;
-            performance.quality_mean_acceleration_mps2 += delta * 0.001;
+            const float delta =
+                acceleration_mps2 - performance.quality_mean_acceleration_mps2;
+            performance.quality_mean_acceleration_mps2 += delta * 0.001f;
             performance.acceleration_variance =
-                performance.acceleration_variance * 0.999 +
-                delta * (static_cast<double>(acceleration_mps2) -
-                         performance.quality_mean_acceleration_mps2) * 0.001;
+                performance.acceleration_variance * 0.999f +
+                delta * (acceleration_mps2 -
+                         performance.quality_mean_acceleration_mps2) * 0.001f;
         }
         return true;
     }
@@ -729,8 +727,8 @@ public:
         const auto confidence = [](const TruckGearPerformance& performance)
         {
             constexpr std::uint64_t MIN_QUALITY_SAMPLES = 15;
-            constexpr double QUALITY_SAMPLE_TARGET = 30.0;
-            constexpr double ACCELERATION_STABILITY_SCALE = 0.75;
+            constexpr float QUALITY_SAMPLE_TARGET = 30.0f;
+            constexpr float ACCELERATION_STABILITY_SCALE = 0.75f;
             if (performance.samples < MIN_QUALITY_SAMPLES ||
                 performance.quality_samples < MIN_QUALITY_SAMPLES ||
                 !std::isfinite(performance.acceleration_variance) ||
@@ -740,8 +738,8 @@ public:
                 1.0f,
                 static_cast<float>(performance.quality_samples) /
                     QUALITY_SAMPLE_TARGET);
-            const double deviation = std::sqrt(
-                std::max(0.0, performance.acceleration_variance));
+            const float deviation = std::sqrt(
+                std::max(0.0f, performance.acceleration_variance));
             return std::clamp(
                 sample_factor /
                     (1.0f + deviation / ACCELERATION_STABILITY_SCALE),
@@ -846,7 +844,7 @@ public:
     bool save_to_stream(std::ostream& stream) const
     {
         stream << "ECODRIVE_TRUCK_KNOWLEDGE " << SCHEMA_VERSION << '\n';
-        stream << std::setprecision(17);
+        stream << std::setprecision(9);
         for (const TruckKnowledgeCard& card : cards_)
         {
             const auto& d = card.descriptor;
