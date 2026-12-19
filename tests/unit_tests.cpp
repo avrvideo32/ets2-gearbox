@@ -13906,9 +13906,12 @@ TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_gu
     good.rpm_limit = 2300.0f;
     good.grade_percent = 1.0f;
     good.cargo_mass_kg = 18000.0f;
-    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, good));
+    for (int i = 0; i < 7; ++i) CHECK(catalog.record_shift_quality(card, good));
 
     bool qualified = false;
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(!qualified);
+    CHECK(catalog.record_shift_quality(card, good));
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -5.0f, 0.001f);
     CHECK(qualified);
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 5.0f, 18000.0f, &qualified), 0.0f, 0.001f);
@@ -15298,6 +15301,52 @@ TEST_CASE(shifter_applies_only_bounded_shift_quality_cruise_floor_guidance)
     // Disabling adaptive learning disables learned quality influence too.
     CHECK(requests_upshift(false, 0.0f, 15.1f));
     CHECK(requests_upshift(false, 25.0f, 15.1f));
+}
+
+TEST_CASE(shifter_logs_quality_guidance_only_when_qualified_recommendation_changes)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message) messages.emplace_back(message);
+    };
+    constexpr float speed = 15.1f;
+    const float rpm = context.calculate_engine_rpm(5, speed);
+    context.shift_quality_cruise_rpm_nudge = 25.0f;
+    context.shift_quality_cruise_rpm_qualified = true;
+
+    shifter.update_automatic_shifter(
+        input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+    shifter.update_automatic_shifter(
+        input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+
+    context.shift_quality_cruise_rpm_nudge = 0.0f;
+    shifter.update_automatic_shifter(
+        input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+
+    const std::vector<std::string> guidance_messages = [&messages]
+    {
+        std::vector<std::string> filtered;
+        for (const auto& message : messages)
+            if (message.find("shift-quality cruise guidance changed") != std::string::npos)
+                filtered.push_back(message);
+        return filtered;
+    }();
+    CHECK_EQ(guidance_messages.size(), 2u);
+    CHECK(guidance_messages[0].find("floor +25 RPM") != std::string::npos);
+    CHECK(guidance_messages[1].find("floor +0 RPM") != std::string::npos);
 }
 
 TEST_CASE(coasting_cruise_resume_wait_message_is_logged_only_once_after_input_shutdown)
