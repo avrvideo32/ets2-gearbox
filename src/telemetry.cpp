@@ -2805,16 +2805,32 @@ void Telemetry::process_truck_knowledge_export_request()
         profile_filename.substr(0, profile_filename.size() - PROFILE_SUFFIX_SIZE);
     const std::string export_directory =
         export_root + export_folder_name + "\\";
+    const std::filesystem::path native_export_root =
+        native_path_from_utf8(export_root);
     const std::filesystem::path native_export_directory =
         native_path_from_utf8(export_directory);
     std::error_code directory_error;
-    if (std::filesystem::exists(native_export_directory, directory_error) ||
-        directory_error)
+    // Create the parent first. On Windows, checking a child below a missing
+    // parent may report ERROR_PATH_NOT_FOUND instead of a clean "not exists".
+    (void)std::filesystem::create_directories(
+        native_export_root, directory_error);
+    if (directory_error)
+    {
+        log("EcoDrive: could not create the active profile export root.", FileLogSeverity::warning);
+        return;
+    }
+
+    directory_error.clear();
+    const bool export_directory_exists =
+        std::filesystem::exists(native_export_directory, directory_error);
+    if (directory_error || export_directory_exists)
     {
         log("EcoDrive: export folder already exists or could not be inspected; refusing to overwrite an earlier profile archive.", FileLogSeverity::warning);
         return;
     }
-    if (!std::filesystem::create_directories(
+
+    directory_error.clear();
+    if (!std::filesystem::create_directory(
             native_export_directory, directory_error) || directory_error)
     {
         log("EcoDrive: could not create the active profile export directory.", FileLogSeverity::warning);
