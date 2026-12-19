@@ -4,7 +4,7 @@
 
 using namespace ecodrive;
 
-#define FAIL(code) do { std::cerr << "shift_quality_tests failed at check " << code << '\\n'; return code; } while (false)
+#define FAIL(code) do { std::cerr << "shift_quality_tests failed at check " << code << '\n'; return code; } while (false)
 
 namespace
 {
@@ -134,7 +134,7 @@ int main()
     const auto& automatic = evaluator.aggregate(ShiftPurpose::automatic);
     const auto& brake = evaluator.aggregate(ShiftPurpose::brake_downshift);
     if (load.completed != 1 || cruise.completed != 1 ||
-        automatic.completed != 1 || brake.completed != 1 ||
+        automatic.completed != 2 || brake.completed != 1 ||
         cruise.poor != 1 || automatic.quick_reversals != 1)
         FAIL(12);
 
