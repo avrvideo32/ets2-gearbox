@@ -138,6 +138,8 @@ private:
 
     void reset_runtime_state();
     void reset_control_state_after_input_inactivity();
+    void require_gearbox_mode_resync_after_input_interruption();
+    bool process_gearbox_mode_resync_request(int current_gear, float current_speed);
 
     bool cruise_active() const;
     bool driver_wants_drive() const;
@@ -269,6 +271,10 @@ private:
     bool telemetry_stale_warning_active_ = false;
     bool driver_throttle_warning_active_ = false;
     bool input_inactive_warning_active_ = false;
+    bool gearbox_mode_resync_required_ = false;
+    bool gearbox_mode_resync_block_logged_ = false;
+    bool gearbox_mode_resync_token_initialized_ = false;
+    unsigned last_processed_gearbox_mode_resync_request_ = 0;
     bool cruise_sailing_ratio_warning_active_ = false;
     std::uint64_t handled_input_inactivity_generation_ = 0;
 
