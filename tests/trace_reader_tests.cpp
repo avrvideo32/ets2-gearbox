@@ -75,6 +75,9 @@ int main()
             error), error.c_str());
         require(replay.input.current_gear == 6, "requested gear replaced game gear");
         require(replay.input.clutch_sample_sequence == 88, "clutch sample sequence mismatch");
+        require(replay.input.speed_limit_fresh, "speed-limit freshness was not restored");
+        require(replay.config.cruise_sailing_speed_limit_margin_mps == 0.0f,
+            "older trace did not receive the default disabled speed-limit margin");
         require(replay.input.brake_fresh && replay.input.retarder_fresh && replay.input.motor_brake_fresh,
             "optional control signal freshness was not restored");
         require(replay.config.cruise_sailing_max_overspeed_mps == 0.0f &&
@@ -101,6 +104,13 @@ int main()
             error.c_str());
         require(file_session.frames.size() == 1, "file reader returned the wrong frame count");
         std::filesystem::remove(file_path);
+
+        std::cout << "[trace-reader] parse previous schema 4 with default speed-limit exit" << std::endl;
+        std::istringstream previous_schema(make_trace(4));
+        require(reader.read_stream(previous_schema, options, session, error), error.c_str());
+        require(session.schema_version == 4 &&
+                session.frames[0].config.cruise_sailing_speed_limit_margin_mps == 0.0f,
+            "schema 4 trace did not retain the default disabled speed-limit exit");
 
         std::cout << "[trace-reader] parse legacy schema 2 without decision fields" << std::endl;
         std::istringstream legacy_schema(make_trace(2));
@@ -131,6 +141,7 @@ int main()
         decision_frame.config.cruise_sailing_exit_on_brake = true;
         decision_frame.config.cruise_sailing_exit_on_retarder = true;
         decision_frame.config.cruise_sailing_exit_debounce_updates = 24u;
+        decision_frame.config.cruise_sailing_speed_limit_margin_mps = 3.5f;
         require(recorder.write_frame(decision_frame),
             "trace recorder rejected decision frame");
         recorder.stop();
@@ -141,7 +152,7 @@ int main()
             std::cerr << "[trace-reader] writer round-trip parse error: "
                       << error << std::endl;
         require(writer_trace_read, "trace writer output could not be parsed");
-        require(written_session.schema_version == 4 &&
+        require(written_session.schema_version == 5 &&
                 written_session.frames.size() == 1 &&
                 written_session.frames[0].shift_decision_code ==
                     "shift.accepted.multi_upshift" &&
@@ -154,7 +165,8 @@ int main()
                 written_session.frames[0].config.cruise_sailing_max_overspeed_mps == 7.5f &&
                 written_session.frames[0].config.cruise_sailing_exit_on_brake &&
                 written_session.frames[0].config.cruise_sailing_exit_on_retarder &&
-                written_session.frames[0].config.cruise_sailing_exit_debounce_updates == 24u,
+                written_session.frames[0].config.cruise_sailing_exit_debounce_updates == 24u &&
+                written_session.frames[0].config.cruise_sailing_speed_limit_margin_mps == 3.5f,
             "serialized decision/configuration fields did not round-trip");
         std::filesystem::remove(writer_path);
         std::filesystem::remove(writer_path.string() + ".previous");
