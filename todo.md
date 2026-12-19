@@ -608,7 +608,7 @@ The following backlog items are transcribed and grouped from the additional stat
   - **Automated proof:** exercise clutch-hold changes, registration and shutdown paths; run available race/sanitizer checks where supported.
 
 - [x] **P2 — Make telemetry trace rotation failure-safe and output deterministic.** Do not delete the previous backup before confirming the current trace can be renamed into its place; preserve the old backup if rotation fails. Ensure the final session-end record can be written when the configured size cap is reached, and imbue JSON output streams with the classic locale.
-  - **Automated proof:** rename failure preserves the previous backup, the end marker is emitted at the size boundary, and decimal formatting is locale-independent.
+  - **Automated proof:** a stale rotation sentinel leaves current and previous captures intact; the capped-file test verifies the terminal end marker; all JSON streams use the classic locale.
 
 - [x] **P2 — Correct adaptive-learning diagnostic RPM reporting.** In `AdaptiveLearner::finish_observation()`, log the current observation's peak RPM rather than pairing its minimum RPM with the bucket's lifetime `peak_rpm_after`.
 

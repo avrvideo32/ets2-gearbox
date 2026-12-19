@@ -6340,6 +6340,13 @@ TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
     CHECK_EQ(recorder.frames_written(), 0u);
 
     CHECK(std::filesystem::file_size(path) <= 512u);
+    {
+        std::ifstream capped(path, std::ios::binary);
+        const std::string contents(
+            (std::istreambuf_iterator<char>(capped)),
+            std::istreambuf_iterator<char>());
+        CHECK(contents.find("\\"type\\":\\"end\\",\\"frames\\":0") != std::string::npos);
+    }
 
     // A user-triggered restart after disabling/re-enabling tracing clears the
     // old cap state and rotates the partial capture rather than staying stuck.
@@ -6353,6 +6360,51 @@ TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
     CHECK_EQ(recorder.frames_written(), 1u);
     CHECK(!recorder.failed());
     CHECK(std::filesystem::exists(path.string() + ".previous"));
+
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE(telemetry_trace_rotation_failure_preserves_both_existing_captures)
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecodrive_trace_rotation_failure_test";
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path path = directory / "capture.jsonl";
+    const std::filesystem::path previous =
+        directory / "capture.jsonl.previous";
+    const std::filesystem::path stale_rotation =
+        directory / "capture.jsonl.previous.rotate-old";
+    {
+        std::ofstream current(path, std::ios::binary);
+        current << "current trace must survive";
+    }
+    {
+        std::ofstream backup(previous, std::ios::binary);
+        backup << "previous trace must survive";
+    }
+    {
+        // A stale temporary backup simulates a failed/unfinished previous
+        // rotation. The writer must fail without deleting either real file.
+        std::ofstream stale(stale_rotation, std::ios::binary);
+        stale << "stale rotation sentinel";
+    }
+
+    TelemetryTraceRecorder recorder;
+    CHECK(recorder.start(path.string(), "rotation-failure", 8192, 1));
+    recorder.stop();
+    CHECK(recorder.failed());
+    CHECK(recorder.last_error().find("preserve previous trace backup") != std::string::npos);
+
+    const auto read_file = [](const std::filesystem::path& file)
+    {
+        std::ifstream input(file, std::ios::binary);
+        return std::string(
+            (std::istreambuf_iterator<char>(input)),
+            std::istreambuf_iterator<char>());
+    };
+    CHECK(read_file(path) == "current trace must survive");
+    CHECK(read_file(previous) == "previous trace must survive");
+    CHECK(read_file(stale_rotation) == "stale rotation sentinel");
 
     std::filesystem::remove_all(directory);
 }
