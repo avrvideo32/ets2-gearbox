@@ -1771,6 +1771,20 @@ TEST_CASE(retarder_channel_registration_availability_is_explicit)
         CHECK(retarder_channel != fixture.host.channels.end());
         if (retarder_channel != fixture.host.channels.end())
             CHECK_EQ(retarder_channel->type, SCS_VALUE_TYPE_u32);
+        const auto speed_limit_channel = std::find_if(
+            fixture.host.channels.begin(), fixture.host.channels.end(),
+            [](const FakeSCSChannelSubscription& candidate)
+            {
+                return candidate.name == "truck.navigation.speed.limit";
+            });
+        CHECK(speed_limit_channel != fixture.host.channels.end());
+        if (speed_limit_channel != fixture.host.channels.end())
+        {
+            CHECK_EQ(speed_limit_channel->type, SCS_VALUE_TYPE_float);
+            CHECK_EQ(
+                speed_limit_channel->flags,
+                SCS_TELEMETRY_CHANNEL_FLAG_each_frame);
+        }
         CHECK(fixture.host.emit_u32("truck.brake.retarder", 3u));
         CHECK_EQ(TelemetryTestAccess::context(fixture.telemetry).retarder_level, 3);
     }
