@@ -1558,6 +1558,18 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
 // -----------------------------------------------------------------------------
 
 
+TEST_CASE(effective_grade_context_requires_enabled_and_fresh_pitch)
+{
+    CHECK_NEAR(effective_grade_percent(false, true, 8.0f), 0.0f, 0.001f);
+    CHECK_NEAR(effective_grade_percent(true, false, 8.0f), 0.0f, 0.001f);
+    CHECK_NEAR(effective_grade_percent(true, true, 8.0f), 8.0f, 0.001f);
+    CHECK_NEAR(
+        effective_grade_percent(
+            true, true, std::numeric_limits<float>::quiet_NaN()),
+        0.0f, 0.001f);
+    CHECK_NEAR(effective_grade_percent(true, true, 40.0f), 25.0f, 0.001f);
+}
+
 TEST_CASE(telemetry_grade_ema_uses_elapsed_time_not_sample_count)
 {
     float at_60_hz = 0.0f;
