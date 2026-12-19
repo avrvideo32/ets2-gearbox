@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "learning_storage.h"
+#include "shift_quality.h"
 
 namespace ecodrive
 {
@@ -72,6 +73,28 @@ struct TruckGearShiftAdjustment
     std::uint64_t downshift_samples = 0;
 };
 
+struct TruckShiftQuality
+{
+    ShiftPurpose purpose = ShiftPurpose::none;
+    int from_gear = 0;
+    int to_gear = 0;
+    std::uint64_t completed = 0;
+    std::uint64_t poor = 0;
+    std::uint64_t low_rpm = 0;
+    std::uint64_t high_rpm = 0;
+    std::uint64_t speed_loss = 0;
+    std::uint64_t weak_acceleration = 0;
+    std::uint64_t quick_reversals = 0;
+    double average_score = 0.0;
+    double score_m2 = 0.0;
+    double average_speed_change_mps = 0.0;
+    double average_minimum_rpm = 0.0;
+    double average_peak_rpm = 0.0;
+    double average_rpm_limit = 0.0;
+    double average_grade_percent = 0.0;
+    double average_cargo_mass_kg = 0.0;
+};
+
 struct TruckKnowledgeCard
 {
     TruckKnowledgeDescriptor descriptor;
@@ -96,6 +119,9 @@ struct TruckKnowledgeCard
     // Grade bands: 0 downhill (< -1%), 1 approximately level, 2 uphill (> 1%).
     std::array<std::array<std::array<TruckGearPerformance, 3>, 6>, 32>
         gear_performance{};
+    // Sparse summaries keyed by original shift purpose and gear pair.
+    // These are observational only; no controller decision reads them yet.
+    std::vector<TruckShiftQuality> shift_quality;
 };
 
 inline bool should_enable_truck_recommendations(
@@ -129,7 +155,7 @@ struct TruckKnowledgeSelection
 class TruckKnowledgeCatalog
 {
 public:
-    static constexpr unsigned SCHEMA_VERSION = 4;
+    static constexpr unsigned SCHEMA_VERSION = 5;
     // Five minutes of reliable in-gear driving, plus at least 30 steady-gear samples.
     static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 300;
     static constexpr std::uint64_t NEW_TRUCK_MIN_OBSERVATIONS = 30;
@@ -687,6 +713,99 @@ public:
         return true;
     }
 
+    bool record_shift_quality(
+        std::size_t index,
+        const ShiftQualityEvaluator::CompletedScore& observation)
+    {
+        if (index >= cards_.size() ||
+            !ShiftQualityEvaluator::supports(observation.purpose) ||
+            observation.from_gear < 1 ||
+            observation.from_gear > cards_[index].descriptor.forward_gears ||
+            observation.to_gear < 1 ||
+            observation.to_gear > cards_[index].descriptor.forward_gears ||
+            observation.from_gear == observation.to_gear ||
+            !std::isfinite(observation.score) ||
+            observation.score < 0.0f || observation.score > 100.0f ||
+            !std::isfinite(observation.minimum_rpm) ||
+            observation.minimum_rpm < 0.0f ||
+            observation.minimum_rpm > 20000.0f ||
+            !std::isfinite(observation.peak_rpm) ||
+            observation.peak_rpm < observation.minimum_rpm ||
+            observation.peak_rpm > 20000.0f ||
+            !std::isfinite(observation.rpm_limit) ||
+            observation.rpm_limit < 500.0f ||
+            observation.rpm_limit > 20000.0f ||
+            observation.peak_rpm > observation.rpm_limit + 1.0f ||
+            !std::isfinite(observation.net_speed_change_mps) ||
+            std::fabs(observation.net_speed_change_mps) > 200.0f ||
+            !std::isfinite(observation.grade_percent) ||
+            std::fabs(observation.grade_percent) > 25.0f ||
+            !std::isfinite(observation.cargo_mass_kg) ||
+            observation.cargo_mass_kg < 0.0f ||
+            observation.cargo_mass_kg > 1000000.0f)
+            return false;
+
+        TruckKnowledgeCard& card = cards_[index];
+        auto found = std::find_if(
+            card.shift_quality.begin(), card.shift_quality.end(),
+            [&observation](const TruckShiftQuality& candidate)
+            {
+                return candidate.purpose == observation.purpose &&
+                       candidate.from_gear == observation.from_gear &&
+                       candidate.to_gear == observation.to_gear;
+            });
+
+        if (found == card.shift_quality.end())
+        {
+            // At most six supported purposes for each ordered pair of the
+            // 32 forward gears. This also bounds the sparse persisted table.
+            constexpr std::size_t MAX_QUALITY_BUCKETS = 6u * 32u * 31u;
+            if (card.shift_quality.size() >= MAX_QUALITY_BUCKETS)
+                return false;
+            TruckShiftQuality entry;
+            entry.purpose = observation.purpose;
+            entry.from_gear = observation.from_gear;
+            entry.to_gear = observation.to_gear;
+            card.shift_quality.push_back(entry);
+            found = card.shift_quality.end() - 1;
+        }
+
+        constexpr std::uint64_t MAX_QUALITY_SAMPLES = 1000000;
+        if (found->completed >= MAX_QUALITY_SAMPLES)
+            return false;
+
+        const std::uint64_t next_count = found->completed + 1;
+        const double score_delta =
+            static_cast<double>(observation.score) - found->average_score;
+        found->average_score +=
+            score_delta / static_cast<double>(next_count);
+        found->score_m2 +=
+            score_delta *
+            (static_cast<double>(observation.score) - found->average_score);
+
+        const auto update_mean = [next_count](double& average, float sample)
+        {
+            average +=
+                (static_cast<double>(sample) - average) /
+                static_cast<double>(next_count);
+        };
+        update_mean(found->average_speed_change_mps, observation.net_speed_change_mps);
+        update_mean(found->average_minimum_rpm, observation.minimum_rpm);
+        update_mean(found->average_peak_rpm, observation.peak_rpm);
+        update_mean(found->average_rpm_limit, observation.rpm_limit);
+        update_mean(found->average_grade_percent, observation.grade_percent);
+        update_mean(found->average_cargo_mass_kg, observation.cargo_mass_kg);
+
+        found->completed = next_count;
+        if (observation.score < 60.0f) ++found->poor;
+        if (observation.low_rpm) ++found->low_rpm;
+        if (observation.high_rpm) ++found->high_rpm;
+        if (observation.speed_loss) ++found->speed_loss;
+        if (observation.weak_acceleration) ++found->weak_acceleration;
+        if (observation.quick_reversal) ++found->quick_reversals;
+        return true;
+    }
+
     // Compare adjacent gears only within the active truck card, cargo band,
     // grade band, throttle range and expected RPM range. The returned biases
     // are deliberately small: live safety and anti-hunting gates stay in charge.
@@ -894,6 +1013,24 @@ public:
                     }
                 }
             }
+            for (const TruckShiftQuality& quality : card.shift_quality)
+            {
+                stream << "QUALITY " << (&card - cards_.data()) << ' '
+                       << static_cast<int>(quality.purpose) << ' '
+                       << quality.from_gear << ' ' << quality.to_gear << ' '
+                       << quality.completed << ' ' << quality.poor << ' '
+                       << quality.low_rpm << ' ' << quality.high_rpm << ' '
+                       << quality.speed_loss << ' '
+                       << quality.weak_acceleration << ' '
+                       << quality.quick_reversals << ' '
+                       << quality.average_score << ' ' << quality.score_m2 << ' '
+                       << quality.average_speed_change_mps << ' '
+                       << quality.average_minimum_rpm << ' '
+                       << quality.average_peak_rpm << ' '
+                       << quality.average_rpm_limit << ' '
+                       << quality.average_grade_percent << ' '
+                       << quality.average_cargo_mass_kg << '\n';
+            }
         }
         return stream.good();
     }
@@ -907,7 +1044,8 @@ public:
             (header != "ECODRIVE_TRUCK_KNOWLEDGE 1" &&
              header != "ECODRIVE_TRUCK_KNOWLEDGE 2" &&
              header != "ECODRIVE_TRUCK_KNOWLEDGE 3" &&
-             header != "ECODRIVE_TRUCK_KNOWLEDGE 4"))
+             header != "ECODRIVE_TRUCK_KNOWLEDGE 4" &&
+             header != "ECODRIVE_TRUCK_KNOWLEDGE 5"))
             return false;
         last_load_report_.header_valid = true;
         const bool has_gear_performance =
@@ -916,9 +1054,13 @@ public:
             header == "ECODRIVE_TRUCK_KNOWLEDGE 4";
         const bool has_quality_statistics =
             header == "ECODRIVE_TRUCK_KNOWLEDGE 3" ||
-            header == "ECODRIVE_TRUCK_KNOWLEDGE 4";
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 4" ||
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 5";
         const bool has_borrowed_prior_metadata =
-            header == "ECODRIVE_TRUCK_KNOWLEDGE 4";
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 4" ||
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 5";
+        const bool has_shift_quality =
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 5";
 
         constexpr std::size_t INVALID_CARD_INDEX =
             std::numeric_limits<std::size_t>::max();
@@ -1221,6 +1363,105 @@ public:
                 }
 
                 existing = performance;
+                ++last_load_report_.retained_records;
+            }
+            else if (type == "QUALITY" && has_shift_quality)
+            {
+                std::size_t source_card_index = 0;
+                if (!(row >> source_card_index))
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+                if (source_card_index >= source_to_loaded.size() ||
+                    source_to_loaded[source_card_index] == INVALID_CARD_INDEX)
+                {
+                    ++last_load_report_.rejected_records;
+                    ++last_load_report_.skipped_dependent_records;
+                    continue;
+                }
+
+                int purpose_value = 0;
+                TruckShiftQuality quality;
+                std::string trailing;
+                const bool valid =
+                    static_cast<bool>(
+                        row >> purpose_value >> quality.from_gear >>
+                        quality.to_gear >> quality.completed >> quality.poor >>
+                        quality.low_rpm >> quality.high_rpm >>
+                        quality.speed_loss >> quality.weak_acceleration >>
+                        quality.quick_reversals >> quality.average_score >>
+                        quality.score_m2 >> quality.average_speed_change_mps >>
+                        quality.average_minimum_rpm >> quality.average_peak_rpm >>
+                        quality.average_rpm_limit >> quality.average_grade_percent >>
+                        quality.average_cargo_mass_kg) &&
+                    purpose_value >= static_cast<int>(ShiftPurpose::automatic) &&
+                    purpose_value <= static_cast<int>(ShiftPurpose::coast_downshift) &&
+                    ShiftQualityEvaluator::supports(
+                        static_cast<ShiftPurpose>(purpose_value)) &&
+                    quality.from_gear >= 1 &&
+                    quality.from_gear <= loaded[source_to_loaded[source_card_index]]
+                        .descriptor.forward_gears &&
+                    quality.to_gear >= 1 &&
+                    quality.to_gear <= loaded[source_to_loaded[source_card_index]]
+                        .descriptor.forward_gears &&
+                    quality.from_gear != quality.to_gear &&
+                    quality.completed > 0 && quality.completed <= 1000000 &&
+                    quality.poor <= quality.completed &&
+                    quality.low_rpm <= quality.completed &&
+                    quality.high_rpm <= quality.completed &&
+                    quality.speed_loss <= quality.completed &&
+                    quality.weak_acceleration <= quality.completed &&
+                    quality.quick_reversals <= quality.completed &&
+                    std::isfinite(quality.average_score) &&
+                    quality.average_score >= 0.0 && quality.average_score <= 100.0 &&
+                    std::isfinite(quality.score_m2) &&
+                    quality.score_m2 >= 0.0 &&
+                    quality.score_m2 <=
+                        static_cast<double>(quality.completed) * 2500.0 + 1.0 &&
+                    std::isfinite(quality.average_speed_change_mps) &&
+                    std::fabs(quality.average_speed_change_mps) <= 200.0 &&
+                    std::isfinite(quality.average_minimum_rpm) &&
+                    quality.average_minimum_rpm >= 0.0 &&
+                    quality.average_minimum_rpm <= 20000.0 &&
+                    std::isfinite(quality.average_peak_rpm) &&
+                    quality.average_peak_rpm >= quality.average_minimum_rpm &&
+                    quality.average_peak_rpm <= 20000.0 &&
+                    std::isfinite(quality.average_rpm_limit) &&
+                    quality.average_rpm_limit >= 500.0 &&
+                    quality.average_rpm_limit <= 20000.0 &&
+                    quality.average_peak_rpm <= quality.average_rpm_limit + 1.0 &&
+                    std::isfinite(quality.average_grade_percent) &&
+                    std::fabs(quality.average_grade_percent) <= 25.0 &&
+                    std::isfinite(quality.average_cargo_mass_kg) &&
+                    quality.average_cargo_mass_kg >= 0.0 &&
+                    quality.average_cargo_mass_kg <= 1000000.0 &&
+                    !(row >> trailing);
+
+                if (!valid)
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
+                quality.purpose = static_cast<ShiftPurpose>(purpose_value);
+                TruckKnowledgeCard& card =
+                    loaded[source_to_loaded[source_card_index]];
+                const bool duplicate = std::any_of(
+                    card.shift_quality.begin(), card.shift_quality.end(),
+                    [&quality](const TruckShiftQuality& existing)
+                    {
+                        return existing.purpose == quality.purpose &&
+                               existing.from_gear == quality.from_gear &&
+                               existing.to_gear == quality.to_gear;
+                    });
+                if (duplicate)
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
+                card.shift_quality.push_back(quality);
                 ++last_load_report_.retained_records;
             }
             else
