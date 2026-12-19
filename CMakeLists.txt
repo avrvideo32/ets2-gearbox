@@ -18,6 +18,7 @@ set(ECODRIVE_CORE_SOURCES
     src/file_logger.cpp
     src/persistence_store.cpp
     src/telemetry_trace.cpp
+    src/trace_reader.cpp
     src/config.cpp
     src/trip_tracker.cpp
     src/adaptive_learner.cpp
@@ -108,6 +109,18 @@ if(BUILD_TESTING)
                 "ecodrive_core and ecodrive_unit_tests must not use DLL-only definitions: ${definitions}")
         endif()
     endforeach()
+
+    add_executable(ecodrive_trace_reader_tests
+        tests/trace_reader_tests.cpp
+    )
+    target_link_libraries(ecodrive_trace_reader_tests PRIVATE ecodrive_core)
+    ecodrive_configure_compile_target(ecodrive_trace_reader_tests)
+
+    add_test(
+        NAME ecodrive_trace_reader_tests
+        COMMAND ecodrive_trace_reader_tests
+    )
+    set_tests_properties(ecodrive_trace_reader_tests PROPERTIES TIMEOUT 20)
 
     add_test(
         NAME ecodrive_unit_tests

@@ -37,6 +37,10 @@ void TelemetryFrameProcessor::process(
     const bool driver_wants_drive = frame.throttle_active || cruise_active;
     const bool manual_driver_wants_drive = frame.throttle_active;
 
+    // This sample sequence is part of the production recovery handshake:
+    // restoration may only proceed after a fresh effective-clutch readback.
+    coasting_.observe_effective_clutch(
+        frame.clutch, frame.clutch_sample_sequence);
     shifter_.on_rpm_tick(frame.elapsed_updates);
 
     // The telemetry value is the selected cruise speed (zero means disabled).

@@ -21,7 +21,12 @@ struct TelemetryTraceFrame
 {
     std::uint64_t frame_index = 0;
     float elapsed_updates = 0.0f;
+    float dt_seconds = 0.0f;
     std::string status;
+    float previous_cruise_target_mps = 0.0f;
+    bool throttle_active = false;
+    bool minimum_gear_locked = false;
+    int selected_start_gear = 0;
 
     std::string truck_id;
     std::string truck_brand;
@@ -39,6 +44,13 @@ struct TelemetryTraceFrame
     bool motor_brake_active = false;
     int retarder_level = 0;
     float speed_limit_mps = 0.0f;
+    float learned_upshift_rpm_bias = 0.0f;
+    float borrowed_cruise_rpm_floor_nudge = 0.0f;
+    float learned_load_downshift_rpm_bias = 0.0f;
+    float learned_upshift_confidence = 0.0f;
+    float learned_downshift_confidence = 0.0f;
+    std::uint64_t learned_upshift_samples = 0;
+    std::uint64_t learned_downshift_samples = 0;
 
     float rpm = 0.0f;
     float speed_mps = 0.0f;

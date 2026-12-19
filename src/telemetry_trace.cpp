@@ -70,15 +70,27 @@ const char* input_name(unsigned index)
 
 void write_config(std::ostream& output, const Config& config)
 {
-    output
-        << "\"upshift_rpm\":"; write_json_float(output, config.upshift_rpm);
-    output << ",\"downshift_rpm\":"; write_json_float(output, config.downshift_rpm);
-    output << ",\"min_upshift_throttle\":"; write_json_float(output, config.min_upshift_throttle);
+    output << "\"upshift_rpm\":";
+    write_json_float(output, config.upshift_rpm);
+    output << ",\"downshift_rpm\":";
+    write_json_float(output, config.downshift_rpm);
+    output << ",\"min_upshift_throttle\":";
+    write_json_float(output, config.min_upshift_throttle);
+    output << ",\"high_throttle_upshift_enabled\":" << (config.high_throttle_upshift_enabled ? "true" : "false")
+        << ",\"high_throttle_upshift_throttle\":";
+    write_json_float(output, config.high_throttle_upshift_throttle);
+    output << ",\"high_throttle_upshift_rpm\":";
+    write_json_float(output, config.high_throttle_upshift_rpm);
     output << ",\"automatic_shift_cooldown_ms\":" << config.automatic_shift_cooldown_ms
         << ",\"max_forward_gear\":" << config.max_forward_gear
         << ",\"takeoff_gear\":" << config.takeoff_gear
         << ",\"multi_upshift_enabled\":" << (config.multi_upshift_enabled ? "true" : "false")
         << ",\"multi_upshift_max_gear\":" << config.multi_upshift_max_gear
+        << ",\"skip_upshift_rpm\":";
+    write_json_float(output, config.skip_upshift_rpm);
+    output << ",\"skip_upshift_max_cargo_kg\":";
+    write_json_float(output, config.skip_upshift_max_cargo_kg);
+    output << ",\"gearbox_mode_resync_request\":" << config.gearbox_mode_resync_request
         << ",\"in_gear_coasting_enabled\":" << (config.in_gear_coasting_enabled ? "true" : "false")
         << ",\"cruise_sailing_enabled\":" << (config.cruise_sailing_enabled ? "true" : "false")
         << ",\"coast_downshift_gears\":" << config.coast_downshift_gears
@@ -120,6 +132,13 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
     write_json_string(output, frame.status);
     output << ",\"elapsed_updates\":";
     write_json_float(output, frame.elapsed_updates);
+    output << ",\"dt_seconds\":";
+    write_json_float(output, frame.dt_seconds);
+    output << ",\"previous_cruise_target_mps\":";
+    write_json_float(output, frame.previous_cruise_target_mps);
+    output << ",\"throttle_active\":" << (frame.throttle_active ? "true" : "false")
+        << ",\"minimum_gear_locked\":" << (frame.minimum_gear_locked ? "true" : "false")
+        << ",\"selected_start_gear\":" << frame.selected_start_gear;
 
     output << ",\"truck\":{\"id\":";
     write_json_string(output, frame.truck_id);
@@ -152,6 +171,18 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
         << ",\"retarder_level\":" << frame.retarder_level
         << ",\"speed_limit_mps\":";
     write_json_float(output, frame.speed_limit_mps);
+    output << ",\"learned_upshift_rpm_bias\":";
+    write_json_float(output, frame.learned_upshift_rpm_bias);
+    output << ",\"borrowed_cruise_rpm_floor_nudge\":";
+    write_json_float(output, frame.borrowed_cruise_rpm_floor_nudge);
+    output << ",\"learned_load_downshift_rpm_bias\":";
+    write_json_float(output, frame.learned_load_downshift_rpm_bias);
+    output << ",\"learned_upshift_confidence\":";
+    write_json_float(output, frame.learned_upshift_confidence);
+    output << ",\"learned_downshift_confidence\":";
+    write_json_float(output, frame.learned_downshift_confidence);
+    output << ",\"learned_upshift_samples\":" << frame.learned_upshift_samples
+        << ",\"learned_downshift_samples\":" << frame.learned_downshift_samples;
     output << '}';
 
     output << ",\"telemetry\":{\"rpm\":";
@@ -541,7 +572,7 @@ void TelemetryTraceRecorder::writer_loop()
     {
         std::ostringstream header;
         header.imbue(std::locale::classic());
-        header << "{\"type\":\"session\",\"schema\":1,\"build_id\":";
+        header << "{\"type\":\"session\",\"schema\":2,\"build_id\":";
         write_json_string(header, build_id_);
         header << ",\"format\":\"jsonl\",\"max_bytes\":"
             << maximum_bytes_.load(std::memory_order_acquire) << '}';
