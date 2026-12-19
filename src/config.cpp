@@ -1,9 +1,11 @@
 #include "config.h"
+#include "file_path_utils.h"
 #include <windows.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -60,26 +62,13 @@ bool parse_bool(const std::string& text, bool& output)
     if (value == "false" || value == "0" || value == "no" || value == "off") { output = false; return true; }
     return false;
 }
-std::string get_dll_directory()
-{
-    HMODULE module = nullptr;
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(&get_dll_directory), &module)) return {};
-    // Match telemetry's module-path helper so renamed DLLs and long install
-    // paths resolve consistently for configuration and runtime data.
-    char path[32768]{};
-    const DWORD length = GetModuleFileNameA(
-        module, path, static_cast<DWORD>(sizeof(path)));
-    if (length == 0 || length >= sizeof(path)) return {};
-    std::string result(path, length);
-    const std::size_t slash = result.find_last_of("\\/");
-    if (slash == std::string::npos) return {};
-    result.resize(slash);
-    return result;
-}
 std::string get_config_path()
 {
-    const std::string directory = get_dll_directory();
-    return directory.empty() ? std::string{} : directory + "\\" + CONFIG_FILE_NAME;
+    const std::string module_path = ecodrive::current_module_path_utf8();
+    const std::size_t separator = module_path.find_last_of("\\\\/");
+    if (separator == std::string::npos)
+        return {};
+    return module_path.substr(0, separator + 1) + CONFIG_FILE_NAME;
 }
 }
 
@@ -139,7 +128,7 @@ void Config::write_log(scs_log_t log, const char* message) const
 bool Config::write_default_file(const char* path, scs_log_t log)
 {
     if (!path || !*path) return false;
-    std::ofstream file(path);
+    std::ofstream file(ecodrive::native_path_from_utf8(path));
     if (!file.is_open()) return false;
     file << "# EcoDrive Configuration File\n"
          << "upshift_rpm=1200\n"
@@ -204,7 +193,7 @@ bool Config::check_and_reload_if_modified(const std::string& path, scs_log_t log
         return false;
 
     WIN32_FILE_ATTRIBUTE_DATA attr{};
-    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
+    if (!GetFileAttributesExW(ecodrive::native_path_from_utf8(path).c_str(), GetFileExInfoStandard, &attr))
     {
         pending_file_write_time_ = 0;
         pending_file_size_ = 0;
@@ -282,7 +271,7 @@ bool Config::load_from_path(const std::string& path, scs_log_t log)
 
     WIN32_FILE_ATTRIBUTE_DATA attr{};
     const bool file_exists =
-        GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr) != 0;
+        GetFileAttributesExW(ecodrive::native_path_from_utf8(path).c_str(), GetFileExInfoStandard, &attr) != 0;
 
     if (!file_exists)
     {
@@ -303,7 +292,7 @@ bool Config::load_from_path(const std::string& path, scs_log_t log)
         }
 
         set_defaults();
-        if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attr))
+        if (GetFileAttributesExW(ecodrive::native_path_from_utf8(path).c_str(), GetFileExInfoStandard, &attr))
         {
             last_file_write_time_ =
                 (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
@@ -336,7 +325,7 @@ bool Config::load_from_path(const std::string& path, scs_log_t log)
         (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
         static_cast<uint64_t>(attr.nFileSizeLow);
 
-    std::ifstream file(path);
+    std::ifstream file(ecodrive::native_path_from_utf8(path));
     if (!file.is_open())
     {
         write_log(log, "EcoDrive: could not open ecodrive.cfg; keeping current settings");
@@ -350,7 +339,7 @@ bool Config::load_from_path(const std::string& path, scs_log_t log)
         return false;
 
     WIN32_FILE_ATTRIBUTE_DATA after_read{};
-    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &after_read))
+    if (!GetFileAttributesExW(ecodrive::native_path_from_utf8(path).c_str(), GetFileExInfoStandard, &after_read))
     {
         *this = previous;
         write_log(log, "EcoDrive: config file disappeared while being read; keeping current settings");
