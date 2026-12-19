@@ -18,6 +18,7 @@ set(ECODRIVE_CORE_SOURCES
     src/file_logger.cpp
     src/persistence_store.cpp
     src/telemetry_trace.cpp
+    src/trace_reader.cpp
     src/config.cpp
     src/trip_tracker.cpp
     src/adaptive_learner.cpp
