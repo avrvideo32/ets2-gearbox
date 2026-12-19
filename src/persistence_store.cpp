@@ -5,13 +5,19 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 namespace ecodrive
 {
+namespace
+{
+std::atomic<std::uint64_t> temporary_file_sequence{0};
+}
 
 PersistenceStore::PersistenceStore(
     std::string module_path_override,
@@ -80,7 +86,14 @@ bool PersistenceStore::write_atomically(
     if (path.empty())
         return false;
 
-    const std::string temporary_path = path + ".tmp";
+    // Each concurrent save gets its own sibling temporary file. The final
+    // MoveFileEx replacement remains atomic and only one complete snapshot
+    // can become the destination at a time.
+    const std::uint64_t sequence =
+        temporary_file_sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+    const std::string temporary_path =
+        path + ".tmp." + std::to_string(GetCurrentProcessId()) +
+        "." + std::to_string(sequence);
     const std::filesystem::path native_temporary =
         native_path_from_utf8(temporary_path);
     const std::filesystem::path native_destination =
