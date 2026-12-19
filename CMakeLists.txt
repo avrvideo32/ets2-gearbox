@@ -163,7 +163,16 @@ if(BUILD_TESTING)
     add_test(
         NAME ecodrive_unit_tests
         COMMAND ecodrive_unit_tests
+            --exclude telemetry_active_truck_profile_export_then_reset_is_scoped_and_persisted
     )
+    set_tests_properties(ecodrive_unit_tests PROPERTIES TIMEOUT 90)
+
+    add_test(
+        NAME ecodrive_active_profile_admin_tests
+        COMMAND ecodrive_unit_tests
+            --filter telemetry_active_truck_profile_export_then_reset_is_scoped_and_persisted
+    )
+    set_tests_properties(ecodrive_active_profile_admin_tests PROPERTIES TIMEOUT 30)
 
     if(MSVC)
         get_filename_component(ECODRIVE_COMPILER_DIRECTORY
