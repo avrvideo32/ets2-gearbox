@@ -11,7 +11,6 @@
 #include <sstream>
 #include <vector>
 #include <utility>
-#include <windows.h>
 
 #ifndef ECODRIVE_BUILD_ID
 #define ECODRIVE_BUILD_ID "unknown"
@@ -45,8 +44,6 @@ constexpr float ENGINE_RUNNING_RPM_THRESHOLD = 300.0f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 
-// Flush every message so shift/takeoff diagnostics are present even after a crash.
-constexpr unsigned FILE_LOG_FLUSH_INTERVAL = 1;
 // Verbose snapshots are a periodic overview, not a per-second trace.
 // Shift and safety events remain logged immediately when they occur.
 constexpr unsigned TELEMETRY_SNAPSHOT_LOG_INTERVAL = 300;
@@ -56,97 +53,6 @@ constexpr float MAX_ELAPSED_TIMER_SECONDS = 0.25f;
 constexpr float GRADE_EMA_TIME_CONSTANT_SECONDS = 0.1582f;
 constexpr std::int64_t REQUIRED_TELEMETRY_STALE_NS = 2000000000LL;
 
-std::string current_module_path()
-{
-    // Resolve the module containing this code rather than relying on the DLL
-    // filename. This continues to work if the user renames the plugin DLL.
-    static int module_anchor = 0;
-    HMODULE module = nullptr;
-    const DWORD flags =
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-    if (!GetModuleHandleExA(
-            flags, reinterpret_cast<LPCSTR>(&module_anchor), &module))
-        return {};
-
-    char buffer[32768]{};
-    const DWORD length = GetModuleFileNameA(
-        module, buffer, static_cast<DWORD>(sizeof(buffer)));
-    if (length == 0 || length >= sizeof(buffer))
-        return {};
-
-    return std::string(buffer, length);
-}
-
-std::string executable_module_path()
-{
-    char buffer[32768]{};
-    const DWORD length = GetModuleFileNameA(
-        nullptr, buffer, static_cast<DWORD>(sizeof(buffer)));
-    if (length == 0 || length >= sizeof(buffer))
-        return {};
-
-    return std::string(buffer, length);
-}
-
-std::string learning_path_for_id(const std::string& id)
-{
-    return learning_path_from_module_path(id, current_module_path());
-}
-
-std::string truck_knowledge_path()
-{
-    return truck_knowledge_path_from_module_path(current_module_path());
-}
-
-std::vector<std::string> legacy_learning_paths_for_id(const std::string& id)
-{
-    // These are read-only migration locations for files written by previous
-    // builds. New data always uses the canonical plugin-module path and the
-    // standard FNV-1a hash.
-    return legacy_learning_paths_from_module_paths(
-        id, current_module_path(), executable_module_path());
-}
-
-bool write_learning_snapshot_atomically(
-    const std::string& path, const std::string& contents)
-{
-    if (path.empty())
-        return false;
-
-    const std::string temporary_path = path + ".tmp";
-    {
-        std::ofstream output(
-            temporary_path,
-            std::ios::out | std::ios::trunc | std::ios::binary);
-        if (!output.is_open())
-        {
-            DeleteFileA(temporary_path.c_str());
-            return false;
-        }
-
-        output.write(
-            contents.data(), static_cast<std::streamsize>(contents.size()));
-        output.flush();
-        const bool write_succeeded = output.good();
-        output.close();
-        if (!write_succeeded || !output.good())
-        {
-            DeleteFileA(temporary_path.c_str());
-            return false;
-        }
-    }
-
-    if (!MoveFileExA(
-            temporary_path.c_str(), path.c_str(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    {
-        DeleteFileA(temporary_path.c_str());
-        return false;
-    }
-
-    return true;
-}
 
 } // namespace
 
@@ -311,12 +217,11 @@ void Telemetry::reset_runtime_state()
     speed_delta_ = 0.0f;
     previous_cruise_ = 0.0f;
     last_frame_time_ = {};
-    last_pending_learning_retry_time_ = {};
+    last_pending_persistence_retry_time_ = {};
     throttle_active_ = false;
     throttle_active_updates_ = 0.0f;
     throttle_inactive_updates_ = 0.0f;
     telemetry_log_counter_ = 0;
-    file_log_flush_counter_ = 0;
     last_gear_observation_time_ = {};
     longitudinal_acceleration_.store(0.0f, std::memory_order_relaxed);
     last_acceleration_update_ns_.store(0, std::memory_order_relaxed);
@@ -454,7 +359,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 void Telemetry::shutdown()
 {
     if (!initialized_.load(std::memory_order_acquire) &&
-        registration_state_.empty() && !file_log_.is_open() &&
+        registration_state_.empty() && !file_logger_.is_open() &&
         !trace_recorder_.is_open())
         return;
 
@@ -469,7 +374,7 @@ void Telemetry::shutdown()
     save_learning_for_current_truck();
     flush_active_truck_card();
     save_truck_knowledge_catalog();
-    retry_pending_learning_saves(true);
+    retry_pending_persistence_saves(true);
     reset_runtime_state();
     input_device_.set_logger({});
     close_file_log();
@@ -1411,7 +1316,7 @@ void Telemetry::record_trace_frame(
         if (trace_recorder_.is_flushing())
             return;
 
-        const std::string module_path = current_module_path();
+        const std::string& module_path = persistence_store_.module_path();
         const std::size_t separator = module_path.find_last_of("\\/");
         if (separator == std::string::npos)
         {
@@ -1672,7 +1577,7 @@ void Telemetry::record_trace_frame(
 void Telemetry::on_frame_end()
 {
     const auto now = time_source_->monotonic_now();
-    retry_pending_learning_saves();
+    retry_pending_persistence_saves();
     float dt = 0.0f;
     if (last_frame_time_.time_since_epoch().count() > 0)
         dt = std::chrono::duration<float>(now - last_frame_time_).count();
@@ -2440,11 +2345,11 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
     adaptive_learner_.reset();
     last_learning_save_time_ = time_source_->monotonic_now();
     learning_truck_id_ = truck_id;
-    learning_file_path_ = learning_path_for_id(truck_id);
+    learning_file_path_ = persistence_store_.learning_path_for_id(truck_id);
 
     if (learning_file_path_.empty())
     {
-        log("EcoDrive: could not determine a path for adaptive learning data.");
+        log("EcoDrive: could not determine a path for adaptive learning data.", FileLogSeverity::warning);
         return;
     }
 
@@ -2477,10 +2382,11 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
 
     // A previous write may have failed just before switching away from this
     // truck. Prefer that newer in-memory snapshot over the older disk copy.
-    if (const std::string* pending =
-            pending_learning_saves_.find(learning_file_path_))
+    std::string pending_learning_snapshot;
+    if (persistence_store_.read_pending_snapshot(
+            learning_file_path_, pending_learning_snapshot))
     {
-        std::istringstream input(*pending);
+        std::istringstream input(pending_learning_snapshot);
         if (adaptive_learner_.load_from_stream(input))
         {
             discard_out_of_range_learning();
@@ -2496,7 +2402,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
             return;
         }
         invalid_file_found = true;
-        pending_learning_saves_.discard(learning_file_path_);
+        persistence_store_.discard_pending_snapshot(learning_file_path_);
         adaptive_learner_.reset();
     }
 
@@ -2508,9 +2414,10 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
         if (path.empty())
             return false;
 
-        std::ifstream input(path);
-        if (!input.is_open())
+        std::string contents;
+        if (!persistence_store_.read_file(path, contents))
             return false;
+        std::istringstream input(contents);
 
         if (adaptive_learner_.load_from_stream(input))
         {
@@ -2543,7 +2450,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
     // DLL, or beside the game executable when the DLL name was not found.
     // Read those locations as a fallback, but always save to the new stable
     // module-relative path.
-    for (const std::string& legacy_path : legacy_learning_paths_for_id(truck_id))
+    for (const std::string& legacy_path : persistence_store_.legacy_learning_paths_for_id(truck_id))
     {
         if (legacy_path == learning_file_path_)
             continue;
@@ -2569,43 +2476,43 @@ void Telemetry::save_learning_for_current_truck()
     if (!adaptive_learner_.save_to_stream(serialized))
     {
         last_learning_save_time_ = time_source_->monotonic_now();
-        log("EcoDrive: failed to serialize adaptive learning data.");
+        log("EcoDrive: failed to serialize adaptive learning data.", FileLogSeverity::warning);
         return;
     }
 
     const std::string snapshot = serialized.str();
     last_learning_save_time_ = time_source_->monotonic_now();
-    if (!write_learning_snapshot_atomically(learning_file_path_, snapshot))
+    if (!persistence_store_.write_atomically(learning_file_path_, snapshot))
     {
-        pending_learning_saves_.remember(learning_file_path_, snapshot);
-        log("EcoDrive: failed to save adaptive learning data; queued snapshot for retry.");
+        persistence_store_.remember_pending_snapshot(learning_file_path_, snapshot);
+        log("EcoDrive: failed to save adaptive learning data; queued snapshot for retry.", FileLogSeverity::warning);
         return;
     }
 
-    pending_learning_saves_.discard(learning_file_path_);
+    persistence_store_.discard_pending_snapshot(learning_file_path_);
     log("EcoDrive: saved adaptive learning for this truck.");
 }
 
-void Telemetry::retry_pending_learning_saves(bool force)
+void Telemetry::retry_pending_persistence_saves(bool force)
 {
-    if (pending_learning_saves_.empty())
+    if (!persistence_store_.has_pending_snapshots())
         return;
 
     const auto now = time_source_->monotonic_now();
     if (!force &&
-        last_pending_learning_retry_time_.time_since_epoch().count() != 0 &&
-        now - last_pending_learning_retry_time_ < std::chrono::minutes(1))
+        last_pending_persistence_retry_time_.time_since_epoch().count() != 0 &&
+        now - last_pending_persistence_retry_time_ < std::chrono::minutes(1))
         return;
 
-    last_pending_learning_retry_time_ = now;
-    const std::size_t saved = pending_learning_saves_.retry(
-        write_learning_snapshot_atomically);
+    last_pending_persistence_retry_time_ = now;
+    const std::size_t saved =
+        persistence_store_.retry_pending_snapshots();
     if (saved > 0)
     {
         char message[128];
         std::snprintf(
             message, sizeof(message),
-            "EcoDrive: recovered %zu deferred adaptive-learning save(s).",
+            "EcoDrive: recovered %zu deferred persistence snapshot(s).",
             saved);
         log(message);
     }
@@ -2637,16 +2544,17 @@ void Telemetry::load_borrowed_prior_for_card(
     const std::string donor_profile_key = learning_profile_key(
         descriptor.identity, descriptor.forward_gears,
         descriptor.differential_ratio, descriptor.forward_ratios);
-    const std::string donor_path = learning_path_for_id(donor_profile_key);
+    const std::string donor_path = persistence_store_.learning_path_for_id(donor_profile_key);
     if (donor_profile_key.empty() || donor_path.empty() ||
         donor_path == learning_file_path_)
         return;
 
     bool loaded = false;
-    if (const std::string* pending =
-            pending_learning_saves_.find(donor_path))
+    std::string pending_donor_snapshot;
+    if (persistence_store_.read_pending_snapshot(
+            donor_path, pending_donor_snapshot))
     {
-        std::istringstream input(*pending);
+        std::istringstream input(pending_donor_snapshot);
         loaded = borrowed_adaptive_prior_.load_from_stream(input);
     }
 
@@ -2654,9 +2562,11 @@ void Telemetry::load_borrowed_prior_for_card(
     {
         if (path.empty())
             return false;
-        std::ifstream input(path, std::ios::in | std::ios::binary);
-        return input.is_open() &&
-            borrowed_adaptive_prior_.load_from_stream(input);
+        std::string contents;
+        if (!persistence_store_.read_file(path, contents))
+            return false;
+        std::istringstream input(contents);
+        return borrowed_adaptive_prior_.load_from_stream(input);
     };
 
     if (!loaded)
@@ -2667,7 +2577,7 @@ void Telemetry::load_borrowed_prior_for_card(
     if (!loaded)
     {
         for (const std::string& legacy_path :
-             legacy_learning_paths_for_id(donor_profile_key))
+             persistence_store_.legacy_learning_paths_for_id(donor_profile_key))
         {
             if (legacy_path == donor_path)
                 continue;
@@ -2747,11 +2657,11 @@ void Telemetry::load_truck_knowledge_catalog()
     if (truck_knowledge_loaded_)
         return;
 
-    truck_knowledge_file_path_ = truck_knowledge_path();
+    truck_knowledge_file_path_ = persistence_store_.truck_knowledge_path();
     truck_knowledge_loaded_ = true;
     if (truck_knowledge_file_path_.empty())
     {
-        log("EcoDrive: could not determine a path for the truck knowledge catalogue.");
+        log("EcoDrive: could not determine a path for the truck knowledge catalogue.", FileLogSeverity::warning);
         return;
     }
 
@@ -2767,13 +2677,14 @@ void Telemetry::load_truck_knowledge_catalog()
         log(message);
     };
 
-    if (const std::string* pending =
-            pending_learning_saves_.find(truck_knowledge_file_path_))
+    std::string pending_catalogue_snapshot;
+    if (persistence_store_.read_pending_snapshot(
+            truck_knowledge_file_path_, pending_catalogue_snapshot))
     {
-        std::istringstream input(*pending);
+        std::istringstream input(pending_catalogue_snapshot);
         if (truck_knowledge_catalog_.load_from_stream(input))
         {
-            pending_learning_saves_.discard(truck_knowledge_file_path_);
+            persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
             const PersistenceLoadReport report =
                 truck_knowledge_catalog_.last_load_report();
             if (report.needs_sanitization())
@@ -2787,12 +2698,14 @@ void Telemetry::load_truck_knowledge_catalog()
         }
         // Never allow an invalid deferred snapshot to be retried later over a
         // good on-disk catalogue. Fall back to the last atomic disk snapshot.
-        pending_learning_saves_.discard(truck_knowledge_file_path_);
+        persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
     }
 
-    std::ifstream input(truck_knowledge_file_path_, std::ios::in | std::ios::binary);
-    if (!input.is_open())
+    std::string catalogue_contents;
+    if (!persistence_store_.read_file(
+            truck_knowledge_file_path_, catalogue_contents))
         return;
+    std::istringstream input(catalogue_contents);
     if (!truck_knowledge_catalog_.load_from_stream(input))
     {
         // load_from_stream is transactional. Keep any existing in-memory
@@ -2882,93 +2795,71 @@ void Telemetry::save_truck_knowledge_catalog()
     if (truck_knowledge_catalog_.cards().empty())
         return;
     if (truck_knowledge_file_path_.empty())
-        truck_knowledge_file_path_ = truck_knowledge_path();
+        truck_knowledge_file_path_ = persistence_store_.truck_knowledge_path();
     if (truck_knowledge_file_path_.empty())
         return;
 
     std::ostringstream serialized;
     if (!truck_knowledge_catalog_.save_to_stream(serialized))
     {
-        log("EcoDrive: failed to serialize truck knowledge catalogue.");
+        log("EcoDrive: failed to serialize truck knowledge catalogue.", FileLogSeverity::warning);
         return;
     }
 
     const std::string snapshot = serialized.str();
     last_catalog_save_time_ = time_source_->monotonic_now();
-    if (!write_learning_snapshot_atomically(
+    if (!persistence_store_.write_atomically(
             truck_knowledge_file_path_, snapshot))
     {
-        pending_learning_saves_.remember(
+        persistence_store_.remember_pending_snapshot(
             truck_knowledge_file_path_, snapshot);
-        log("EcoDrive: failed to save truck knowledge catalogue; queued snapshot for retry.");
+        log("EcoDrive: failed to save truck knowledge catalogue; queued snapshot for retry.", FileLogSeverity::warning);
         return;
     }
-    pending_learning_saves_.discard(truck_knowledge_file_path_);
+    persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
 }
 
-void Telemetry::log(const char* message)
+void Telemetry::log(const char* message, FileLogSeverity severity)
 {
-    if (log_) log_(SCS_LOG_TYPE_message, message);
-    write_file_log(message);
+    if (!message)
+        return;
+
+    if (log_)
+    {
+        if (severity == FileLogSeverity::info)
+            log_(SCS_LOG_TYPE_message, message);
+        else
+            log_(SCS_LOG_TYPE_warning, message);
+    }
+    file_logger_.write(message, severity);
 }
 
 void Telemetry::open_file_log()
 {
-    if (!config_.telemetry_logging && !config_.shift_logging) return;
-    std::lock_guard<std::mutex> lock(file_log_mutex_);
+    if (!config_.telemetry_logging && !config_.shift_logging)
+        return;
 
-    if (!file_log_.is_open())
+    constexpr std::uint64_t MAXIMUM_LOG_BYTES = 8ull * 1024ull * 1024ull;
+    const std::string path = persistence_store_.log_file_path();
+    if (path.empty())
     {
-        const std::string module_path = current_module_path();
-        const std::size_t separator = module_path.find_last_of("\\/");
-        if (separator != std::string::npos)
-            file_log_path_ =
-                module_path.substr(0, separator + 1) + "ecodrive.log";
+        if (log_)
+            log_(SCS_LOG_TYPE_warning,
+                 "EcoDrive: could not determine plugin DLL directory for ecodrive.log");
+        return;
+    }
 
-        if (!file_log_path_.empty())
-        {
-            file_log_.open(file_log_path_, std::ios::out | std::ios::app);
-            if (file_log_.is_open())
-            {
-                file_log_ << "=== EcoDrive Telemetry Log Initialized ===\n";
-                file_log_.flush();
-            }
-            else if (log_)
-            {
-                log_(SCS_LOG_TYPE_warning, "EcoDrive: failed to open ecodrive.log");
-            }
-        }
-        else if (log_)
-        {
-            log_(SCS_LOG_TYPE_warning, "EcoDrive: could not determine plugin DLL directory for ecodrive.log");
-        }
+    if (!file_logger_.open(path, MAXIMUM_LOG_BYTES) && log_)
+    {
+        const std::string error = file_logger_.last_error();
+        log_(SCS_LOG_TYPE_warning,
+             error.empty() ? "EcoDrive: failed to open ecodrive.log" : error.c_str());
     }
 }
 
 void Telemetry::close_file_log()
 {
-    std::lock_guard<std::mutex> lock(file_log_mutex_);
-    if (file_log_.is_open())
-    {
-        file_log_ << "=== EcoDrive Telemetry Log Closed ===\n";
-        file_log_.flush();
-        file_log_.close();
-    }
-}
-
-void Telemetry::write_file_log(const char* message)
-{
-    if (!message) return;
-    std::lock_guard<std::mutex> lock(file_log_mutex_);
-    if (file_log_.is_open())
-    {
-        file_log_ << message << "\n";
-        if (++file_log_flush_counter_ >= FILE_LOG_FLUSH_INTERVAL)
-        {
-            file_log_.flush();
-            file_log_flush_counter_ = 0;
-        }
-    }
+    file_logger_.close();
 }
 
 }

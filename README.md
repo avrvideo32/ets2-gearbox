@@ -43,7 +43,7 @@ Multi-gear upshifts require a complete, verified path of gearbox ratios, at leas
 
 4. Start the game. Accept the SCS SDK activation prompt if the game displays one.
 
-Keep the DLL name as `ecodrive.dll`. The plugin creates `ecodrive.cfg` beside the DLL on first initialization. When logging is enabled, `ecodrive.log` is written to the same directory.
+Keep the DLL name as `ecodrive.dll`. The plugin creates `ecodrive.cfg` beside the DLL on first initialization. When logging is enabled, `ecodrive.log` is written to the same directory. The active log is capped at 8 MiB; the previous file is retained as `ecodrive.log.previous`. Informational messages are flushed in small batches, warnings immediately, and the log is flushed again on shutdown.
 
 The plugin registers its own semantic input device and sends gear, neutral, clutch, and cruise-resume input events through the SCS Input API. No separate keyboard macro or external telemetry reader is required. When SCS marks the device inactive, EcoDrive discards every command that has not yet been emitted and abandons the transient gearbox handoff; it still releases any press that had already reached SCS. A short inactive/active transition is detected on the next telemetry frame, so the old handoff cannot resume from a stale queue.
 

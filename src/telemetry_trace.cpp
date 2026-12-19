@@ -1,4 +1,7 @@
 #include "telemetry_trace.h"
+#include "file_path_utils.h"
+
+#include <windows.h>
 
 #include <algorithm>
 #include <cmath>
@@ -460,25 +463,34 @@ void TelemetryTraceRecorder::writer_loop()
     const std::string previous_path = path_ + ".previous";
     const std::string preserved_previous_path =
         previous_path + ".rotate-old";
+    const std::filesystem::path native_current =
+        native_path_from_utf8(path_);
+    const std::filesystem::path native_previous =
+        native_path_from_utf8(previous_path);
+    const std::filesystem::path native_preserved_previous =
+        native_path_from_utf8(preserved_previous_path);
     {
-        std::ifstream existing(path_, std::ios::binary);
+        std::ifstream existing(native_current, std::ios::binary);
         if (existing.good())
         {
             existing.close();
 
             // Keep the existing backup until the current trace has moved.
+            // Wide Win32 file operations preserve UTF-8 module paths, including
+            // renamed DLLs under non-ASCII and extended-length directories.
             bool preserved_old_backup = false;
             {
-                std::ifstream previous(previous_path, std::ios::binary);
+                std::ifstream previous(native_previous, std::ios::binary);
                 if (previous.good())
                 {
                     previous.close();
                     std::ifstream stale_rotation(
-                        preserved_previous_path, std::ios::binary);
+                        native_preserved_previous, std::ios::binary);
                     if (stale_rotation.good() ||
-                        std::rename(
-                            previous_path.c_str(),
-                            preserved_previous_path.c_str()) != 0)
+                        !MoveFileExW(
+                            native_previous.c_str(),
+                            native_preserved_previous.c_str(),
+                            MOVEFILE_WRITE_THROUGH))
                     {
                         failed_.store(true, std::memory_order_release);
                         accepting_frames_.store(false, std::memory_order_release);
@@ -492,12 +504,15 @@ void TelemetryTraceRecorder::writer_loop()
             }
 
             if (!failed_.load(std::memory_order_acquire) &&
-                std::rename(path_.c_str(), previous_path.c_str()) != 0)
+                !MoveFileExW(
+                    native_current.c_str(), native_previous.c_str(),
+                    MOVEFILE_WRITE_THROUGH))
             {
                 if (preserved_old_backup)
-                    std::rename(
-                        preserved_previous_path.c_str(),
-                        previous_path.c_str());
+                    MoveFileExW(
+                        native_preserved_previous.c_str(),
+                        native_previous.c_str(),
+                        MOVEFILE_WRITE_THROUGH);
                 failed_.store(true, std::memory_order_release);
                 accepting_frames_.store(false, std::memory_order_release);
                 set_error("could not rotate current trace; previous backup preserved");
@@ -505,14 +520,15 @@ void TelemetryTraceRecorder::writer_loop()
             else if (!failed_.load(std::memory_order_acquire) &&
                      preserved_old_backup)
             {
-                std::remove(preserved_previous_path.c_str());
+                DeleteFileW(native_preserved_previous.c_str());
             }
         }
     }
 
     if (!failed_.load(std::memory_order_acquire))
     {
-        output_.open(path_, std::ios::out | std::ios::trunc | std::ios::binary);
+        output_.open(
+            native_current, std::ios::out | std::ios::trunc | std::ios::binary);
         if (!output_.is_open())
         {
             failed_.store(true, std::memory_order_release);
