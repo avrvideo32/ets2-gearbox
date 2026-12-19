@@ -106,6 +106,9 @@ int main()
         std::cout << "[trace-reader] write and read structured decision frame" << std::endl;
         const std::filesystem::path writer_path =
             std::filesystem::temp_directory_path() / "ecodrive_trace_decision_writer.jsonl";
+        std::filesystem::remove(writer_path);
+        std::filesystem::remove(writer_path.string() + ".previous");
+        std::filesystem::remove(writer_path.string() + ".previous.rotate-old");
         ecodrive::TelemetryTraceRecorder recorder;
         require(recorder.start(writer_path.string(), "trace-reader-test", 1048576),
             "trace recorder did not start");
