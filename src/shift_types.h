@@ -97,7 +97,7 @@ struct PowertrainContext
 
     // True when at least one usable gear ratio is present. Call
     // has_ratio_for_gear() before using any particular candidate gear.
-    bool has_exact_ratios() const
+    bool has_usable_ratio_data() const
     {
         if (!has_valid_differential_ratio())
             return false;

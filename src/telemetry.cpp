@@ -2173,7 +2173,7 @@ void Telemetry::on_frame_end()
         char learned_shift_text[144];
         std::snprintf(
             learned_shift_text, sizeof(learned_shift_text),
-            "up %+0f rpm (%.2f/%llu) down +%.0f rpm (%.2f/%llu)",
+            "up %+.0f rpm (%.2f/%llu) down +%.0f rpm (%.2f/%llu)",
             context.learned_upshift_rpm_bias,
             context.learned_upshift_confidence,
             static_cast<unsigned long long>(context.learned_upshift_samples),

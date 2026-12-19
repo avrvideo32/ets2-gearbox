@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <exception>
 #include <iomanip>
+#include <locale>
 #include <sstream>
 #include <utility>
 
@@ -110,6 +111,7 @@ void write_config(std::ostream& output, const Config& config)
 std::string make_frame_line(const TelemetryTraceFrame& frame)
 {
     std::ostringstream output;
+    output.imbue(std::locale::classic());
     output << "{\"type\":\"frame\",\"frame\":" << frame.frame_index
         << ",\"status\":";
     write_json_string(output, frame.status);
@@ -371,7 +373,8 @@ bool TelemetryTraceRecorder::write_line(
 {
     if (!output_.is_open() ||
         failed_.load(std::memory_order_acquire) ||
-        size_limit_reached_.load(std::memory_order_acquire))
+        (size_limit_reached_.load(std::memory_order_acquire) &&
+         !allow_over_limit))
         return false;
 
     const std::uint64_t required =
@@ -386,8 +389,9 @@ bool TelemetryTraceRecorder::write_line(
         size_limit_reached_.store(true, std::memory_order_release);
         accepting_frames_.store(false, std::memory_order_release);
         set_error("trace reached configured size limit");
+        // Keep the stream open so writer_loop can append the small session-end
+        // record with allow_over_limit=true after draining accepted frames.
         output_.flush();
-        output_.close();
         return false;
     }
 
@@ -454,17 +458,54 @@ void TelemetryTraceRecorder::writer_loop()
     // All filesystem activity belongs to this worker, never the SCS frame
     // callback. Keep the previous completed/partial capture as one backup.
     const std::string previous_path = path_ + ".previous";
-    std::remove(previous_path.c_str());
+    const std::string preserved_previous_path =
+        previous_path + ".rotate-old";
     {
         std::ifstream existing(path_, std::ios::binary);
         if (existing.good())
         {
             existing.close();
-            if (std::rename(path_.c_str(), previous_path.c_str()) != 0)
+
+            // Keep the existing backup until the current trace has moved.
+            bool preserved_old_backup = false;
             {
+                std::ifstream previous(previous_path, std::ios::binary);
+                if (previous.good())
+                {
+                    previous.close();
+                    std::ifstream stale_rotation(
+                        preserved_previous_path, std::ios::binary);
+                    if (stale_rotation.good() ||
+                        std::rename(
+                            previous_path.c_str(),
+                            preserved_previous_path.c_str()) != 0)
+                    {
+                        failed_.store(true, std::memory_order_release);
+                        accepting_frames_.store(false, std::memory_order_release);
+                        set_error("could not preserve previous trace backup");
+                    }
+                    else
+                    {
+                        preserved_old_backup = true;
+                    }
+                }
+            }
+
+            if (!failed_.load(std::memory_order_acquire) &&
+                std::rename(path_.c_str(), previous_path.c_str()) != 0)
+            {
+                if (preserved_old_backup)
+                    std::rename(
+                        preserved_previous_path.c_str(),
+                        previous_path.c_str());
                 failed_.store(true, std::memory_order_release);
                 accepting_frames_.store(false, std::memory_order_release);
-                set_error("could not rotate previous trace file");
+                set_error("could not rotate current trace; previous backup preserved");
+            }
+            else if (!failed_.load(std::memory_order_acquire) &&
+                     preserved_old_backup)
+            {
+                std::remove(preserved_previous_path.c_str());
             }
         }
     }
@@ -483,6 +524,7 @@ void TelemetryTraceRecorder::writer_loop()
     if (output_.is_open() && !failed_.load(std::memory_order_acquire))
     {
         std::ostringstream header;
+        header.imbue(std::locale::classic());
         header << "{\"type\":\"session\",\"schema\":1,\"build_id\":";
         write_json_string(header, build_id_);
         header << ",\"format\":\"jsonl\",\"max_bytes\":"
@@ -569,14 +611,13 @@ void TelemetryTraceRecorder::writer_loop()
         queue_overflow = queue_overflow_;
     }
 
-    if (!queue_overflow &&
-        !failed_.load(std::memory_order_acquire) &&
-        !size_limit_reached_.load(std::memory_order_acquire))
+    if (!queue_overflow && !failed_.load(std::memory_order_acquire))
     {
         std::ostringstream end;
+        end.imbue(std::locale::classic());
         end << "{\"type\":\"end\",\"frames\":"
             << frames_written_.load(std::memory_order_acquire) << '}';
-        write_line(end.str());
+        write_line(end.str(), true);
     }
     else if (queue_overflow)
     {

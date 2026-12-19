@@ -86,7 +86,7 @@ int find_post_neutral_cruise_gear(
     const PowertrainContext& context)
 {
     if (!context.has_ratio_for_gear(current_gear) ||
-        !context.has_exact_ratios() ||
+        !context.has_usable_ratio_data() ||
         !std::isfinite(current_speed) ||
         !std::isfinite(cruise_target_speed) ||
         current_speed <= 0.1f ||
@@ -205,7 +205,6 @@ int find_safe_downshift_target(
     // specific candidate being considered. At the first missing/invalid
     // ratio, estimate one adjacent step from the last verified RPM and stop;
     // never skip an unknown intermediate gear.
-    float source_rpm = current_rpm;
     for (int candidate = current_gear - 1; candidate >= 1; --candidate)
     {
         float landing = 0.0f;
@@ -217,12 +216,10 @@ int find_safe_downshift_target(
         }
         else
         {
-            if (!std::isfinite(source_rpm) || source_rpm <= 0.0f)
-                return 0;
-            landing = source_rpm * 1.20f;
-            return (landing >= minimum_landing_rpm && landing <= rpm_limit)
-                ? candidate
-                : 0;
+            // A fixed multiplier cannot prove landing RPM for all 12/16-speed
+            // mod transmissions. Do not approve a safety-critical downshift
+            // from an assumed ratio; wait until this candidate is verifiable.
+            return 0;
         }
 
         if (landing > rpm_limit)
@@ -230,7 +227,6 @@ int find_safe_downshift_target(
         if (landing >= minimum_landing_rpm)
             return candidate;
 
-        source_rpm = landing;
     }
     return 0;
 }
