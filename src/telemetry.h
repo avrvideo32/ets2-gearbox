@@ -4,7 +4,6 @@
 #include "config.h"
 #include "trip_tracker.h"
 #include "adaptive_learner.h"
-#include "learning_storage.h"
 #include "truck_knowledge.h"
 #include "coasting_controller.h"
 #include "shifter.h"
