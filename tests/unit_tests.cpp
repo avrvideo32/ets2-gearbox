@@ -455,6 +455,11 @@ struct TelemetryTestAccess
         return telemetry.fuel_.load(std::memory_order_relaxed);
     }
 
+    static float map_scale(const Telemetry& telemetry)
+    {
+        return telemetry.map_scale_.load(std::memory_order_relaxed);
+    }
+
     static bool borrowed_has_data(const Telemetry& telemetry)
     {
         return telemetry.borrowed_adaptive_prior_.has_data();
@@ -1584,6 +1589,23 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
     }
 
     std::filesystem::remove(config_path);
+}
+
+TEST_CASE(local_scale_channel_registration_and_readback)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    const auto channel = std::find_if(
+        fixture.host.channels.begin(), fixture.host.channels.end(),
+        [](const FakeSCSChannelSubscription& entry)
+        {
+            return entry.name == "local.scale";
+        });
+    CHECK(channel != fixture.host.channels.end());
+    if (channel != fixture.host.channels.end())
+        CHECK_EQ(channel->type, SCS_VALUE_TYPE_float);
+    CHECK(fixture.host.emit_float("local.scale", 18.0f));
+    CHECK_NEAR(TelemetryTestAccess::map_scale(fixture.telemetry), 18.0f, 0.001f);
 }
 
 TEST_CASE(retarder_channel_registration_availability_is_explicit)
