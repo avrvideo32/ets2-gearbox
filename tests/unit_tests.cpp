@@ -4366,10 +4366,10 @@ TEST_CASE(trip_tracker_applies_live_map_scale_only_to_distance)
     TripTracker tracker;
     tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.5f, 18.0f);
 
-    // 250 ms is the existing maximum integration interval: 10 m/s * 0.25 s
-    // * 18 map scale = 45 m. Drive time remains real elapsed time.
+    // 250 ms is the existing maximum real-time integration interval:
+    // distance and simulated drive time both use the SCS 18x map scale.
     CHECK_NEAR(tracker.metrics().distance_meters, 45.0f, 0.001f);
-    CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.25f, 0.001f);
+    CHECK_NEAR(tracker.metrics().drive_time_seconds, 4.5f, 0.001f);
     CHECK_NEAR(tracker.session_metrics().distance_meters, 45.0f, 0.001f);
 }
 
