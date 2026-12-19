@@ -24,6 +24,12 @@ void require(bool condition, const char* message)
 class ReplayClock final : public TimeSource
 {
 public:
+    ReplayClock()
+        : monotonic_(std::chrono::steady_clock::time_point{} + std::chrono::seconds(1)),
+          wall_(std::chrono::system_clock::time_point{} + std::chrono::seconds(1))
+    {
+    }
+
     std::chrono::steady_clock::time_point monotonic_now() const override
     {
         return monotonic_;
@@ -157,7 +163,13 @@ public:
         const std::size_t event_count =
             input.drain_emitted_events(events, 16, dropped_events);
         require(dropped_events == 0, "emitted-event ring overflowed");
-        require(event_count <= 16, "unexpected event count");
+        require(event_count == output.edges.size(), "fake host and emitted-event journal diverged");
+        for (std::size_t i = 0; i < event_count; ++i)
+        {
+            const std::string expected = std::to_string(events[i].input_index) +
+                (events[i].pressed ? "+" : "-");
+            require(expected == output.edges[i], "emitted-event edge order changed");
+        }
     }
 
     ReplayOutput output;
