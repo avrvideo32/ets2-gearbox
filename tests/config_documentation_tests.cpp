@@ -95,8 +95,11 @@ bool check_documentation_row(
     }
 
     const auto columns = split_columns(matched);
-    const std::string documented_default = trim(columns[2]);
+    std::string documented_default = trim(columns[2]);
     const std::string documented_range = trim(columns[3]);
+    if (documented_default.size() >= 2 && documented_default.front() == '`' &&
+        documented_default.back() == '`')
+        documented_default = documented_default.substr(1, documented_default.size() - 2);
     const double actual_default = setting.value(defaults);
 
     if (setting.boolean)
