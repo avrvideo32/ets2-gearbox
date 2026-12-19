@@ -83,6 +83,14 @@ bool PersistenceStore::write_atomically(
     const std::string& path,
     const std::string& contents) const
 {
+    std::lock_guard<std::mutex> transaction_lock(snapshot_write_mutex_);
+    return write_atomically_unlocked(path, contents);
+}
+
+bool PersistenceStore::write_atomically_unlocked(
+    const std::string& path,
+    const std::string& contents) const
+{
     if (path.empty())
         return false;
 
@@ -139,10 +147,11 @@ bool PersistenceStore::save_snapshot(
     const std::string& path,
     const std::string& contents)
 {
+    std::lock_guard<std::mutex> transaction_lock(snapshot_write_mutex_);
     if (path.empty())
         return false;
 
-    if (!write_atomically(path, contents))
+    if (!write_atomically_unlocked(path, contents))
     {
         remember_pending_snapshot(path, contents);
         return false;
@@ -194,20 +203,19 @@ std::size_t PersistenceStore::pending_snapshot_count() const
 
 std::size_t PersistenceStore::retry_pending_snapshots(SnapshotWriter writer)
 {
-    if (!writer)
-    {
-        writer = [this](const std::string& path, const std::string& contents)
-        {
-            return write_atomically(path, contents);
-        };
-    }
-
+    // Serialize the entire retry with direct saves. Otherwise a retry could
+    // write an older deferred snapshot after a newer save has reached disk.
+    std::lock_guard<std::mutex> transaction_lock(snapshot_write_mutex_);
+    const bool use_atomic_writer = !writer;
     std::lock_guard<std::mutex> lock(pending_mutex_);
     std::size_t saved = 0;
     for (auto current = pending_snapshots_.begin();
          current != pending_snapshots_.end();)
     {
-        if (writer(current->first, current->second))
+        const bool write_succeeded = use_atomic_writer
+            ? write_atomically_unlocked(current->first, current->second)
+            : writer(current->first, current->second);
+        if (write_succeeded)
         {
             current = pending_snapshots_.erase(current);
             ++saved;
