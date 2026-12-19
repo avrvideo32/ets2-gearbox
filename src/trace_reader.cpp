@@ -429,8 +429,10 @@ bool read_unsigned(
     double value = 0.0;
     if (!read_number(object, key, value, error))
         return false;
+    // 2^64 is exactly representable as double; uint64_t max is not.
+    // Reject that boundary rather than risk an out-of-range float conversion.
     if (std::floor(value) != value || value < 0.0 ||
-        value > static_cast<double>(std::numeric_limits<std::uint64_t>::max()))
+        value >= 18446744073709551616.0)
     {
         error = std::string("field '") + key + "' must be a non-negative integer";
         return false;
