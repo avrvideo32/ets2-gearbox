@@ -43,6 +43,7 @@ constexpr unsigned THROTTLE_DEBOUNCE_DOWN_UPDATES = 3;
 constexpr float ENGINE_RUNNING_RPM_THRESHOLD = 300.0f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
+constexpr float GEARBOX_MODE_RESYNC_STANDSTILL_SPEED_MPS = 0.10f;
 
 // Verbose snapshots are a periodic overview, not a per-second trace.
 // Shift and safety events remain logged immediately when they occur.
@@ -101,6 +102,8 @@ Telemetry::Telemetry(
 
 void Telemetry::reset_control_state_after_input_inactivity()
 {
+    require_gearbox_mode_resync_after_input_interruption();
+
     // Do not let a queued toggle, Drive selection, gear step, cruise-resume or
     // clutch hold survive an input-device interruption. The input callback
     // already clears the command slots; repeat it here to close any race with
@@ -123,6 +126,8 @@ void Telemetry::reset_control_state_after_input_inactivity()
 
 void Telemetry::on_input_device_shutdown()
 {
+    require_gearbox_mode_resync_after_input_interruption();
+
     // The input API is going away independently of telemetry. Its shutdown
     // discards queued transemi/geardrive events, so the coasting controller
     // must not retain an Automatic-mode assumption across that boundary.
@@ -131,6 +136,75 @@ void Telemetry::on_input_device_shutdown()
     coasting_.reset(false);
     adaptive_learner_.cancel_observation();
     handled_input_inactivity_generation_ = input_device_.inactivity_generation();
+}
+
+void Telemetry::require_gearbox_mode_resync_after_input_interruption()
+{
+    // An input interruption while Automatic owns a neutral handoff loses the
+    // only transaction context EcoDrive had for the game-side mode. Do not
+    // resume Sequential commands merely because the semantic device returned.
+    if (!coasting_.is_automatic_gearbox_handoff() ||
+        gearbox_mode_resync_required_)
+    {
+        return;
+    }
+
+    gearbox_mode_resync_required_ = true;
+    gearbox_mode_resync_block_logged_ = true;
+    log(
+        "EcoDrive: SCS input stopped during an Automatic gearbox handoff; the actual ETS2 mode is unknown. Automatic shifting is locked out. Stop, confirm Sequential and a forward gear in-game, then increment gearbox_mode_resync_request.",
+        FileLogSeverity::warning);
+}
+
+bool Telemetry::process_gearbox_mode_resync_request(
+    int current_gear,
+    float current_speed)
+{
+    const unsigned request = config_.gearbox_mode_resync_request;
+    if (request == 0 ||
+        request <= last_processed_gearbox_mode_resync_request_)
+    {
+        return false;
+    }
+
+    // Consume every newly observed token exactly once, including rejected
+    // requests. A rejected request must be incremented again after the driver
+    // has reached the safe recovery conditions.
+    last_processed_gearbox_mode_resync_request_ = request;
+    gearbox_mode_resync_required_ = true;
+    gearbox_mode_resync_block_logged_ = false;
+
+    const int maximum_gear = effective_max_gear();
+    if (input_device_.is_inactive() ||
+        !std::isfinite(current_speed) ||
+        current_speed > GEARBOX_MODE_RESYNC_STANDSTILL_SPEED_MPS ||
+        current_gear < 1 ||
+        current_gear > maximum_gear)
+    {
+        char message[384];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: gearbox mode resync request %u consumed but not accepted | gear %d / valid 1-%d | speed %.2f m/s | input %s. Stop, confirm Sequential and a forward gear in-game, then increase gearbox_mode_resync_request again. No gear or mode input was sent.",
+            request, current_gear, maximum_gear, current_speed,
+            input_device_.is_inactive() ? "inactive" : "active");
+        log(message, FileLogSeverity::warning);
+        gearbox_mode_resync_block_logged_ = true;
+        return true;
+    }
+
+    // This is an explicit operator acknowledgement, not an automatic mode
+    // toggle. Discard only commands that have not reached SCS; an already
+    // emitted press is still paired with its normal release by InputDevice.
+    input_device_.cancel_pending_commands(false, false);
+    shifter_.reset();
+    coasting_.reset(false);
+    adaptive_learner_.cancel_observation();
+
+    gearbox_mode_resync_required_ = false;
+    gearbox_mode_resync_block_logged_ = false;
+    log(
+        "EcoDrive: operator-confirmed gearbox resynchronization accepted; assuming Sequential from the driver's in-game confirmation. Pending commands and stale handoff state cleared; no gear or mode input was sent.");
+    return true;
 }
 
 void Telemetry::reset_runtime_state()
@@ -245,6 +319,14 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         config_.load(log_);
     else
         config_.load_from_path(config_path_, log_);
+    if (!gearbox_mode_resync_token_initialized_)
+    {
+        // A non-zero value present at startup is the saved counter baseline,
+        // not an instruction to replay an old resynchronization request.
+        last_processed_gearbox_mode_resync_request_ =
+            config_.gearbox_mode_resync_request;
+        gearbox_mode_resync_token_initialized_ = true;
+    }
     open_file_log();
     input_device_.set_logger([this](const char* message) { this->log(message); });
 
@@ -1815,6 +1897,34 @@ void Telemetry::on_frame_end()
     {
         selected_start_gear_ = current_gear;
     }
+
+    // Process operator acknowledgement before the shifter/coasting controllers
+    // can enqueue any new command. A resync never emits transemi or a gear mix.
+    const bool resync_request_observed =
+        process_gearbox_mode_resync_request(current_gear, speed_abs);
+    if (resync_request_observed || gearbox_mode_resync_required_)
+    {
+        previous_speed_ = speed_abs;
+        previous_gear_ = current_gear;
+        previous_cruise_ = cruise;
+        speed_delta_ = 0.0f;
+        throttle_active_ = false;
+        throttle_active_updates_ = 0.0f;
+        throttle_inactive_updates_ = 0.0f;
+        if (gearbox_mode_resync_required_ &&
+            !gearbox_mode_resync_block_logged_)
+        {
+            log("EcoDrive: gearbox mode is unverified; automatic shifting remains paused until Sequential mode and a forward gear are confirmed in-game and a new gearbox_mode_resync_request is submitted.", FileLogSeverity::warning);
+            gearbox_mode_resync_block_logged_ = true;
+        }
+        record_trace_frame(
+            gearbox_mode_resync_required_
+                ? "gearbox_mode_resync_required"
+                : "gearbox_mode_resynchronized",
+            elapsed_updates);
+        return;
+    }
+
     if (current_gear > 0 && current_gear >= minimum_gear_.load(std::memory_order_relaxed)) minimum_gear_locked_.store(true, std::memory_order_relaxed);
     if (speed_abs <= STANDSTILL_SPEED_THRESHOLD && !throttle_active_)
     {
