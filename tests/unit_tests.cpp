@@ -3345,6 +3345,28 @@ TEST_CASE(file_logger_rotation_failure_preserves_active_log_and_previous_backup)
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE(file_logger_rejects_oversized_entry_without_exceeding_cap)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_file_logger_oversized_entry";
+    std::filesystem::create_directories(root);
+    const std::filesystem::path path = root / "ecodrive.log";
+    constexpr std::uint64_t maximum_bytes = 128;
+
+    FileLogger logger;
+    CHECK(logger.open(path.u8string(), maximum_bytes));
+    const std::uint64_t before = logger.bytes_written();
+    const std::string oversized(maximum_bytes, 'x');
+    CHECK(!logger.write(oversized.c_str()));
+    CHECK_EQ(logger.bytes_written(), before);
+    CHECK(logger.bytes_written() <= maximum_bytes);
+    CHECK(!logger.last_error().empty());
+    logger.close();
+    CHECK(std::filesystem::file_size(path) <= maximum_bytes);
+
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE(file_logger_appends_existing_log_and_flushes_info_batch)
 {
     const std::filesystem::path root =
