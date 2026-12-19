@@ -1343,7 +1343,7 @@ TEST_CASE(telemetry_truck_swap_resets_optional_channel_freshness_until_new_sampl
     placement.orientation.pitch = std::atan(0.10f) / TWO_PI;
     CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
     CHECK(fixture.host.emit_bool("truck.brake.motor", true));
-    CHECK(fixture.host.emit_s32("truck.brake.retarder", 3));
+    CHECK(fixture.host.emit_u32("truck.brake.retarder", 3));
     CHECK(fixture.host.emit_float("truck.navigation.speed.limit", 22.0f));
     CHECK(fixture.host.emit_float("truck.fuel.amount", 875.0f));
 
@@ -1381,7 +1381,7 @@ TEST_CASE(telemetry_truck_swap_resets_optional_channel_freshness_until_new_sampl
     placement.orientation.pitch = 0.0f;
     CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
     CHECK(fixture.host.emit_bool("truck.brake.motor", false));
-    CHECK(fixture.host.emit_s32("truck.brake.retarder", 1));
+    CHECK(fixture.host.emit_u32("truck.brake.retarder", 1));
     CHECK(fixture.host.emit_float("truck.navigation.speed.limit", 18.0f));
     CHECK(fixture.host.emit_float("truck.fuel.amount", 860.0f));
 
