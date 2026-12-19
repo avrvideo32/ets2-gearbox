@@ -204,7 +204,7 @@ ReplayOutput run_normal_shift()
 ReplayOutput run_in_gear_coast()
 {
     ReplayHarness replay;
-    auto frame = make_frame(5, 1300.0f, 20.0f, 0.0f, 0.0f, 0.0f);
+    auto frame = make_frame(5, 1500.0f, 8.0f, 0.0f, 0.0f, 0.0f);
     frame.config.in_gear_coasting_enabled = true;
     frame.config.coast_zero_throttle_delay_updates = 1;
     frame.config.coast_downshift_gears = 1;
