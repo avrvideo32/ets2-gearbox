@@ -603,6 +603,7 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
         force_restore && resume_cruise_on_forced_restore;
     resume_cruise_after_restore_ =
         has_cruise_memory && !cruise_active && cruise_resume_requested;
+    cruise_resume_wait_logged_ = false;
 
     const int safe_max = std::max(1, effective_max_gear);
     const int takeoff = std::clamp(config.takeoff_gear, 1, safe_max);
