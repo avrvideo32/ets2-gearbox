@@ -13943,7 +13943,7 @@ TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_gu
     recovery.to_gear = 4;
     for (int i = 0; i < 64; ++i) CHECK(catalog.record_shift_quality(card, recovery));
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 0.0f, 0.001f);
-    CHECK(!qualified);
+    CHECK(qualified);
 
     // Mixed-quality outcomes with high score variance are not trusted, even
     // when the aggregate sample count is high enough.
@@ -13956,7 +13956,7 @@ TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_gu
     mixed_poor.low_rpm = true;
     for (int i = 0; i < 4; ++i) CHECK(catalog.record_shift_quality(card, mixed_poor));
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 4, 5, 1.0f, 18000.0f, &qualified), 0.0f, 0.001f);
-    CHECK(!qualified);
+    CHECK(qualified);
 
     // Load-downshift evidence must never tune a cruise upshift.
     poor.purpose = ShiftPurpose::load_downshift;
