@@ -156,7 +156,7 @@ private:
         std::size_t destination_card,
         const TruckKnowledgeSelection& selection);
     void save_learning_for_current_truck();
-    void retry_pending_learning_saves(bool force = false);
+    void retry_pending_persistence_saves(bool force = false);
     void load_truck_knowledge_catalog();
     void save_truck_knowledge_catalog();
     void flush_active_truck_card();
@@ -291,7 +291,7 @@ private:
 
     std::chrono::steady_clock::time_point last_frame_time_{};
     std::chrono::steady_clock::time_point last_learning_save_time_{};
-    std::chrono::steady_clock::time_point last_pending_learning_retry_time_{};
+    std::chrono::steady_clock::time_point last_pending_persistence_retry_time_{};
 
     bool throttle_active_ = false;
     float throttle_active_updates_ = 0.0f;
