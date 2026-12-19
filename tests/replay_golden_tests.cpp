@@ -88,7 +88,7 @@ TelemetryTraceFrame make_frame(
     frame.fuel_litres = 500.0f;
     frame.forward_gears = 6;
     frame.forward_ratio_count = 6;
-    frame.forward_ratios = {{12.0f, 8.0f, 6.0f, 4.5f, 3.5f, 2.7f}};
+    frame.forward_ratios = {{12.0f, 8.0f, 6.0f, 4.5f, 3.5f, 2.9f}};
     frame.differential_ratio = 2.85f;
     frame.rpm_limit = 2300.0f;
     frame.wheel_radius = 0.51f;
@@ -222,7 +222,7 @@ ReplayOutput run_in_gear_coast()
 ReplayOutput run_multi_upshift_burst()
 {
     ReplayHarness replay;
-    auto frame = make_frame(3, 1900.0f, 15.0f, 0.80f, 0.0f, 0.0f);
+    auto frame = make_frame(3, 2000.0f, 7.7f, 0.80f, 0.0f, 0.0f);
     frame.config.multi_upshift_enabled = true;
     frame.config.multi_upshift_max_gear = 5;
     frame.config.skip_upshift_max_cargo_kg = 50000.0f;
@@ -234,7 +234,7 @@ ReplayOutput run_multi_upshift_burst()
     replay.run(frame); // clutch settle
     replay.run(frame); // first gear-up PRESS
 
-    auto intermediate = make_frame(4, 1425.0f, 15.0f, 0.80f, 0.0f, 0.0f);
+    auto intermediate = make_frame(4, 1425.0f, 7.7f, 0.80f, 0.0f, 0.0f);
     intermediate.previous_gear = 3;
     intermediate.config.multi_upshift_enabled = true;
     intermediate.config.multi_upshift_max_gear = 5;
@@ -243,7 +243,7 @@ ReplayOutput run_multi_upshift_burst()
     replay.run(intermediate); // inter-pulse gap
     replay.run(intermediate); // second gear-up PRESS
 
-    auto target = make_frame(5, 1108.0f, 15.0f, 0.80f, 0.0f, 0.0f);
+    auto target = make_frame(5, 1190.0f, 7.7f, 0.80f, 0.0f, 0.0f);
     target.previous_gear = 4;
     target.config.multi_upshift_enabled = true;
     target.config.multi_upshift_max_gear = 5;
