@@ -576,3 +576,69 @@ The following useful features are already tracked in **Future improvements — s
 - [x] Keep low-speed safety recovery unchanged.
 - [x] Add regression coverage for service brake, retarder and engine-brake activity during Neutral sailing.
 - [ ] In-game validation: confirm service brake, automatic retarder and automatic engine brake do not engage a gear while sailing; separately verify accelerator recovery and low-speed safety recovery.
+
+## Follow-up code audit findings — 2026-12-19
+
+The following backlog items are transcribed and grouped from the additional static audit supplied on 2026-12-19. They are **not marked fixed**: re-check each finding against the latest source and open PRs before implementation, because the audit may predate recent merges. Add regression tests before changing control behavior. The existing P2 task to clarify `PowertrainContext::has_exact_ratios()` remains the shared helper-cleanup item; the safety checks below require explicit complete/contiguous-ratio semantics and must not rely on that helper's current name.
+
+### P0 — prevent unsafe or permanent Automatic-handoff states
+
+- [ ] **P0 — Gate cruise sailing when the required transmission ratios are unavailable.** Audit finding: `should_start_cruise_sailing()`, `start_cruise_sailing()` and the `Telemetry::update_shift_control()` entry path do not consistently require sufficient ratio data, while `accept_automatic_gear_selection()` rejects every selected gear without a ratio. A modded truck with missing ratio telemetry can therefore enter Neutral, switch to Automatic and wait indefinitely for a gear EcoDrive will never accept.
+  - Before entering cruise sailing, require the ratio coverage needed to validate a safe game-selected cruise gear (use complete/contiguous checks where the calculation needs them; do not treat “at least one usable ratio” as a complete set).
+  - Handle ratio data becoming unavailable during the handoff with a conservative, explicit fallback/diagnostic path so the controller cannot become permanently stuck in Automatic. Do not add a timeout that blindly switches back to Sequential while the truck is still in Neutral.
+  - **Automated proof:** missing all ratios, partial/non-contiguous ratios, ratios disappearing mid-handoff, a valid exact target, and a safe-but-wrong game-selected gear. **In-game proof:** test a modded transmission with incomplete SCS ratio metadata.
+
+- [ ] **P0 — Accept safe crawl/takeoff gears during Automatic handoff.** Audit finding: `accept_automatic_gear_selection()` treats only speeds at or below 0.05 m/s as standstill, then applies the 500 RPM minimum landing check. This can reject a legitimate first/second gear while the truck is creeping to a stop, even though the shared standstill threshold elsewhere is 0.50 m/s.
+  - Align the crawl/standstill handling with `STANDSTILL_SPEED_THRESHOLD` (0.50 m/s), or explicitly permit the validated safe takeoff gear below that speed without applying the normal re-engagement RPM floor.
+  - Retain predicted-RPM and gear-validity protections outside the crawl/takeoff case.
+  - **Automated proof:** safe takeoff selection at zero speed and throughout the crawl band; rejection of unsafe gears and invalid selections above the band. **In-game proof:** slow roll-to-stop during the Automatic handoff.
+
+### P1 — controller state, learning and configuration correctness
+
+- [ ] **P1 — Reset event-channel freshness timestamps on truck configuration changes.** In `Telemetry::handle_configuration()`, reset the last-update timestamps for motor brake, retarder, speed limit, world placement and fuel whenever the associated values are cleared for a new truck. Otherwise stale timestamps can make cleared values appear fresh across a configuration boundary.
+  - **Automated proof:** change truck configuration after valid event-driven channel samples; verify cleared values are stale until fresh events arrive and fuel does not temporarily expose a fresh `-1.0` value.
+
+- [ ] **P1 — Make configured and effective RPM limits consistent and visible.** Audit finding: `config.cpp` accepts `upshift_rpm` values in a wider range than the `[950, 1300]` clamp applied by `Shifter::update_automatic_shifter()`, silently ignoring some user settings. The adaptive cruise-economy floor also has different effective bounds depending on whether adaptive learning is enabled.
+  - Choose and document the intended normal-upshift limits, then make config validation and runtime clamping agree or log the effective value and why it differs.
+  - Preserve the currently intended adaptive cruise-economy band of 950–1,200 RPM; do not widen learner bounds as a side effect of fixing parser/runtime consistency.
+  - **Automated proof:** boundary values, adaptive learning on/off, generated config, and diagnostics for out-of-range values.
+
+- [ ] **P1 — Correct the first-frame speed/RPM sample in `AdaptiveLearner::on_speed_update()`.** Seed `learning_last_observed_speed_` and `learning_last_observed_rpm_` from the first telemetry frame actually observed in the target gear. Begin accumulating per-frame deltas only from the next target-gear frame, so the entire shift-duration speed change is not divided by a single frame's elapsed updates.
+  - **Automated proof:** a multi-frame shift with a known speed change must produce a per-frame average independent of the number of frames spent shifting.
+
+- [ ] **P1 — Recheck the cruise target before accepting a cruise-upshift observation.** In `Shifter::on_speed_sample()`, apply the same `CRUISE_TARGET_SPEED_TOLERANCE` comparison against `cruise_shift_start_target_speed_` used by the downshift path. A small user set-speed decrease during an observation must not be misclassified as a failed upshift, penalize the learner or trigger an uphill upshift hold.
+  - **Automated proof:** small target decreases within tolerance, larger target changes, and unchanged-target genuine speed loss.
+
+- [ ] **P1 — Make the accelerator restore threshold explicit during Neutral sailing.** Audit finding: the immediate pedal-exit condition uses a 0.02 throttle threshold and bypasses `config.restore_throttle` and its debounce. Decide and document whether this low threshold is intentionally the immediate Neutral-sailing exit; if so, keep it as a separate named setting/constant rather than silently bypassing the ordinary restore threshold. Preserve the required behavior that pressing the accelerator restores a gear.
+  - **Automated proof:** tiny pedal noise, intentional accelerator input, configured restore threshold and debounce boundaries.
+
+### P2 — robustness, diagnostics and build hygiene
+
+- [ ] **P2 — Preserve wheel-radius precision in the truck knowledge catalogue.** In `TruckKnowledgeCatalog::record_wheel_radius()`, promote the accumulated radius/sample-count calculation to `double` before multiplication and cast back only when storing the result. Match the precision handling already used by `record_job()`.
+  - **Automated proof:** large sample counts retain fractional precision and weighted-average behavior.
+
+- [ ] **P2 — Fix InputDevice synchronization consistency.** Pair the release store of `clutch_hold_` with an acquire load in the event path, and make `registered_` registration/shutdown accesses consistently synchronized (for example, under `event_mutex_` or with a correctly defined atomic protocol).
+  - **Automated proof:** exercise clutch-hold changes, registration and shutdown paths; run available race/sanitizer checks where supported.
+
+- [ ] **P2 — Make telemetry trace rotation failure-safe and output deterministic.** Do not delete the previous backup before confirming the current trace can be renamed into its place; preserve the old backup if rotation fails. Ensure the final session-end record can be written when the configured size cap is reached, and imbue JSON output streams with the classic locale.
+  - **Automated proof:** rename failure preserves the previous backup, the end marker is emitted at the size boundary, and decimal formatting is locale-independent.
+
+- [ ] **P2 — Correct adaptive-learning diagnostic RPM reporting.** In `AdaptiveLearner::finish_observation()`, log the current observation's peak RPM rather than pairing its minimum RPM with the bucket's lifetime `peak_rpm_after`.
+
+- [ ] **P2 — Harden configuration path and diagnostics.** Replace the 260-byte `MAX_PATH` buffer in `get_dll_directory()` with the same long-path-safe approach used by telemetry module-path discovery. Make precedence between `logging_level=` and the individual telemetry/shift logging keys explicit and warn on conflicting settings. Log when `downshift_rpm` is clamped to remain below `upshift_rpm`.
+
+- [ ] **P2 — Make missing-ratio downshift estimates conservative.** Review the fixed `1.20f` fallback used to estimate landing RPM when gear ratios are absent. It may understate the ratio step on some 12/16-speed transmissions and approve a downshift too close to the engine RPM limit. Prefer a demonstrably conservative bound or reject safety-critical estimates when adequate ratio data is unavailable.
+  - **Automated proof:** missing-ratio cases, larger real ratio steps, engine-limit headroom and retained safe behavior for supported fallback cases.
+
+- [ ] **P2 — Scope GitHub Actions write permissions to the release job.** Move `contents: write` away from workflow-wide permissions and grant it only to the release job/step that needs to publish artifacts/releases.
+
+- [ ] **P2 — Apply DLL export definitions only to the plugin target.** Replace directory-wide `add_compile_definitions(_USRDLL SCS_PLUGIN_EXPORTS)` with target-scoped definitions so `ecodrive_unit_tests` is not compiled with DLL export macros.
+
+### P3 — repository hygiene
+
+- [ ] **P3 — Add a project-appropriate `.gitignore` and review committed runtime artefacts.** Ignore generated binaries, build directories, local configuration and generated traces/logs where appropriate. Review the existing committed runtime logs before removing anything; retain logs that are still referenced as regression/audit evidence. Identify and remove the reported stray one-byte test files only after confirming they are not required fixtures.
+
+### Reviewed audit note — Neutral-sailing overspeed behavior
+
+The audit questioned the absence of an overspeed-only exit from Neutral sailing. **Do not restore an overspeed-only exit based solely on that finding.** The current user-approved behavior, reflected in the PR #56 follow-up above, is to remain in Neutral during downhill overspeed until accelerator/power demand, brake/retarder intervention or low-speed safety recovery calls for a gear. Revisit only if the intended driving/safety contract changes; do not reintroduce the previously removed saved-cruise-target overspeed trigger as an incidental fix.
+
