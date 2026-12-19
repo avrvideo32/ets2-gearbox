@@ -184,6 +184,33 @@ public:
     }
 
     SailingPhase phase() const { return coasting.sailing_phase(); }
+    bool restore_active() const { return coasting.is_restore_in_progress(); }
+    bool clutch_held() const { return input.is_clutch_held(); }
+
+    void prepare_standstill_restore_for_manual_takeover()
+    {
+        Config config;
+        config.takeoff_gear = 2;
+        PowertrainContext context;
+        context.differential_ratio = 2.85f;
+        context.forward_ratios = {12.0f, 8.0f, 6.0f, 4.5f, 3.5f, 2.7f};
+        context.wheel_radius = 0.51f;
+        context.rpm_limit = 2300.0f;
+
+        coasting.set_remembered_cruise_speed(22.0f);
+        coasting.start_restore_if_needed(
+            input, 0, 0.0f, 0.0f, false, true, false,
+            1, 6, config, [](const char*) {}, context, true, false);
+        require(coasting.is_restore_in_progress() && input.is_clutch_held(),
+            "standstill replay did not establish the protected restore/clutch hold");
+
+        // Model the pending sequential restore step. The game will select
+        // first gear instead of the requested second gear on the next frame.
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(2);
+        shifter.set_shift_purpose(ShiftPurpose::restore);
+        shifter.set_shift_wait_updates(1.0f);
+    }
 
     ReplayOutput output;
 
@@ -419,6 +446,24 @@ ReplayOutput run_neutral_automatic_recovery(float recovery_speed = 15.0f, int se
     return replay.output;
 }
 
+std::string run_standstill_manual_takeover_replay()
+{
+    ReplayHarness replay;
+    replay.prepare_standstill_restore_for_manual_takeover();
+
+    auto selected = make_frame(1, 800.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    selected.previous_gear = 0;
+    selected.config.takeoff_gear = 2;
+    selected.clutch_sample_sequence = 2;
+    replay.run(selected);
+
+    require(!replay.restore_active(),
+        "safe first-gear standstill takeover did not end neutral restoration");
+    require(!replay.clutch_held(),
+        "safe first-gear standstill takeover left the virtual clutch held");
+    return replay.output.serialize();
+}
+
 void verify_missing_ratio_replay()
 {
     ReplayHarness replay;
@@ -538,6 +583,11 @@ int main()
         const auto crawl_b = run_neutral_automatic_recovery(0.20f, 1);
         require(crawl_a.serialize() == crawl_b.serialize(),
             "crawl-speed Neutral/Automatic recovery replay was not deterministic");
+
+        const auto standstill_a = run_standstill_manual_takeover_replay();
+        const auto standstill_b = run_standstill_manual_takeover_replay();
+        require(standstill_a == standstill_b,
+            "standstill manual-takeover replay was not deterministic");
 
         verify_missing_ratio_replay();
         verify_neutral_sailing_telemetry_stall_replay();
