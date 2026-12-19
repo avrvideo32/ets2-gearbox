@@ -109,7 +109,7 @@ std::string PersistenceStore::export_directory_path() const
         learning_directory_from_module_path(module_path_);
     return directory.empty()
         ? std::string{}
-        : directory + "ecodrive-exports\\\\";
+        : directory + "ecodrive-exports\\";
 }
 
 std::vector<std::string> PersistenceStore::legacy_learning_paths_for_id(
