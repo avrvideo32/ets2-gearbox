@@ -383,6 +383,24 @@ ReplayOutput run_neutral_automatic_recovery()
             "Neutral/Automatic recovery input-edge order changed; actual=[" +
             actual.str() + "]");
     }
+    // Continue the same recovery at the effective top gear. The cruise
+    // target remains active; once the short post-shift grace expires, the
+    // current top gear must release the recovery gate without another shift.
+    const std::size_t intents_before_top_gear_check = replay.output.intents.size();
+    const std::size_t edges_before_top_gear_check = replay.output.edges.size();
+    auto top_gear_cruise = make_frame(6, 1675.0f, 15.0f, 0.0f, 14.5f, 14.5f);
+    top_gear_cruise.previous_gear = 6;
+    top_gear_cruise.forward_ratios[5] = 2.1f;
+    top_gear_cruise.clutch_sample_sequence = 8;
+    for (int i = 0; i < 40 &&
+         replay.phase() == SailingPhase::post_neutral_recovery; ++i)
+        replay.run(top_gear_cruise);
+
+    require(replay.phase() == SailingPhase::completed,
+        "top-gear cruise recovery did not release the post-neutral gate");
+    require(replay.output.intents.size() == intents_before_top_gear_check &&
+            replay.output.edges.size() == edges_before_top_gear_check,
+        "top-gear cruise recovery emitted an unnecessary gear/input command");
     return replay.output;
 }
 
@@ -436,7 +454,7 @@ int main()
 
         verify_lifecycle_rejections();
         std::cout << "[replay-golden] normal shift, multi-upshift burst, in-gear coast, "
-                     "cruise sailing, Neutral/Automatic recovery, stale telemetry and "
+                     "cruise sailing, Neutral/Automatic and top-gear recovery, stale telemetry and "
                      "input inactivity passed\n";
         return 0;
     }
