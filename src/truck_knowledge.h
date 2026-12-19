@@ -503,6 +503,18 @@ public:
         return cards_.size() - 1;
     }
 
+    // Clear one card's learned state while preserving its exact truck and
+    // transmission identity. Other cards in this catalogue are untouched.
+    bool reset_card(std::size_t index)
+    {
+        if (index >= cards_.size())
+            return false;
+        TruckKnowledgeCard reset;
+        reset.descriptor = cards_[index].descriptor;
+        cards_[index] = std::move(reset);
+        return true;
+    }
+
     bool record_valid_driving(
         std::size_t index, double seconds, std::uint64_t accepted_observations)
     {
@@ -1209,6 +1221,18 @@ public:
             }
         }
         return stream.good();
+    }
+
+    // Export one card using the normal catalogue schema and parser. This
+    // snapshot is a standalone archive, not a replacement for the live
+    // multi-truck catalogue file.
+    bool save_card_to_stream(std::size_t index, std::ostream& stream) const
+    {
+        if (index >= cards_.size())
+            return false;
+        TruckKnowledgeCatalog selected_card;
+        selected_card.cards_.push_back(cards_[index]);
+        return selected_card.save_to_stream(stream);
     }
 
     bool load_from_stream(std::istream& stream)

@@ -2501,6 +2501,12 @@ void Shifter::on_gear_update(
     }
 }
 
+void Shifter::reset_shift_quality_learning()
+{
+    shift_quality_evaluator_.reset();
+    completed_quality_scores_.clear();
+}
+
 void Shifter::reset()
 {
     // Do not carry an unfinished observation or undelivered result across

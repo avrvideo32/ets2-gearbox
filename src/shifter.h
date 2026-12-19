@@ -88,6 +88,7 @@ public:
         const PowertrainContext& context = {});
 
     void set_multi_shift_active(bool active, int start_gear, bool priority = false);
+    void reset_shift_quality_learning();
 
     std::vector<ShiftQualityEvaluator::CompletedScore>
     take_completed_quality_scores()

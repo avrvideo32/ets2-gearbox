@@ -103,6 +103,15 @@ std::string PersistenceStore::pending_journal_path() const
         : directory + "ecodrive-pending-saves.dat";
 }
 
+std::string PersistenceStore::export_directory_path() const
+{
+    const std::string directory =
+        learning_directory_from_module_path(module_path_);
+    return directory.empty()
+        ? std::string{}
+        : directory + "ecodrive-exports\\";
+}
+
 std::vector<std::string> PersistenceStore::legacy_learning_paths_for_id(
     const std::string& id) const
 {
