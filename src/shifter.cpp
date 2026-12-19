@@ -1452,7 +1452,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // Truck-specific learned bias may refine the adaptive floor, but the
         // cruise economy working band must remain bounded at 950-1200 RPM.
         adaptive_floor = std::clamp(
-            adaptive_floor + learned_upshift_rpm_bias, 950.0f, 1200.0f);
+            adaptive_floor + learned_upshift_rpm_bias +
+                std::clamp(
+                    context.borrowed_cruise_rpm_floor_nudge,
+                    -25.0f, 25.0f),
+            950.0f, 1200.0f);
     }
     const bool failed_gear_blocked =
         cruise_block_updates_ > 0 && cruise_blocked_upshift_gear_ == g + 1;

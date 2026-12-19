@@ -1953,16 +1953,13 @@ void Telemetry::on_frame_end()
                         0,
                         std::chrono::duration_cast<std::chrono::seconds>(
                             now_wall).count()));
-            context.learned_upshift_rpm_bias =
+            context.borrowed_cruise_rpm_floor_nudge =
                 borrowed_adaptive_prior_.calculate_borrowed_cruise_rpm_floor_nudge(
                     current_gear, speed_delta_, sim_throttle,
                     context.cargo_mass_kg, context.grade_percent,
                     cruise, context.rpm_limit,
                     destination.borrowed_confidence,
                     local_progress, now_unix_seconds);
-            context.learned_upshift_confidence =
-                context.learned_upshift_rpm_bias == 0.0f
-                    ? 0.0f : destination.borrowed_confidence;
         }
     }
 
