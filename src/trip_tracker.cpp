@@ -40,11 +40,11 @@ void TripTracker::on_rpm_sample(
 
         if (gear == 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
         {
-            metrics.coast_time_seconds += dt;
+            metrics.coast_time_seconds += dt * distance_scale;
         }
         else if (gear != 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
         {
-            metrics.drive_time_seconds += dt;
+            metrics.drive_time_seconds += dt * distance_scale;
             if (std::isfinite(rpm) && rpm >= 0.0f)
             {
                 metrics.rpm_sample_sum += rpm;
