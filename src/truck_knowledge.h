@@ -622,7 +622,7 @@ public:
         if (performance.quality_samples >= 8)
         {
             const float deviation = std::sqrt(std::max(
-                0.0f, performance.acceleration_variance));
+                0.0, performance.acceleration_variance));
             const float outlier_limit = std::max(0.75f, deviation * 4.0f);
             if (std::fabs(
                     acceleration_mps2 -

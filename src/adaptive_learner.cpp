@@ -121,34 +121,35 @@ void AdaptiveLearner::record_shift_acknowledgement_failure()
         learning_shift_from_gear_, learning_shift_to_gear_,
         learning_shift_throttle_, learning_shift_speed_delta_);
     ShiftLearning& learning = shift_learning_[bucket];
-    if (learning.acknowledgement_failures < 1000000u)
+    if (learning.acknowledgement_failures <
+        std::numeric_limits<unsigned>::max())
         ++learning.acknowledgement_failures;
 
-    const double speed_variance = learning.attempts > 1
-        ? learning.speed_loss_m2 / static_cast<double>(learning.attempts - 1)
-        : 0.0;
-    const double rpm_variance = learning.attempts > 1
-        ? learning.rpm_after_m2 / static_cast<double>(learning.attempts - 1)
-        : 0.0;
-    const double speed_quality = 1.0 /
-        (1.0 + std::sqrt(std::max(0.0, speed_variance)) /
+    const float speed_variance = learning.attempts > 1
+        ? learning.speed_loss_m2 / static_cast<float>(learning.attempts - 1)
+        : 0.0f;
+    const float rpm_variance = learning.attempts > 1
+        ? learning.rpm_after_m2 / static_cast<float>(learning.attempts - 1)
+        : 0.0f;
+    const float speed_quality = 1.0f /
+        (1.0f + std::sqrt(std::max(0.0f, speed_variance)) /
                    ADAPTIVE_SPEED_LOSS_STABILITY_SCALE);
-    const double rpm_quality = 1.0 /
-        (1.0 + std::sqrt(std::max(0.0, rpm_variance)) /
+    const float rpm_quality = 1.0f /
+        (1.0f + std::sqrt(std::max(0.0f, rpm_variance)) /
                    ADAPTIVE_RPM_STABILITY_SCALE);
-    const double attempts = static_cast<double>(learning.attempts);
-    const double failures = static_cast<double>(learning.acknowledgement_failures);
-    const double acknowledgement_quality =
-        attempts / std::max(1.0, attempts + failures);
+    const float attempts = static_cast<float>(learning.attempts);
+    const float failures = static_cast<float>(learning.acknowledgement_failures);
+    const float acknowledgement_quality =
+        attempts / std::max(1.0f, attempts + failures);
     learning.sample_quality = learning.attempts == 0
         ? 0.0f
-        : static_cast<float>(std::clamp(
-              std::sqrt(speed_quality * rpm_quality) * acknowledgement_quality,
-              0.0, 1.0));
-    learning.confidence = static_cast<float>(std::clamp(
-        std::min(1.0, attempts / ADAPTIVE_CONFIDENCE_SAMPLE_TARGET) *
+        : std::clamp(std::sqrt(speed_quality * rpm_quality) *
+                         acknowledgement_quality,
+                     0.0f, 1.0f);
+    learning.confidence = std::clamp(
+        std::min(1.0f, attempts / ADAPTIVE_CONFIDENCE_SAMPLE_TARGET) *
             learning.sample_quality,
-        0.0, 1.0));
+        0.0f, 1.0f);
     const auto now = time_source_->wall_now().time_since_epoch();
     learning.last_updated_unix_seconds = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::seconds>(now).count());
@@ -314,26 +315,21 @@ void AdaptiveLearner::finish_observation(
     const std::size_t bucket = learning_bucket_index(learning_shift_from_gear_, learning_shift_to_gear_, learning_shift_throttle_, learning_shift_speed_delta_);
     ShiftLearning& learning = shift_learning_[bucket];
     ++learning.attempts;
-    const double speed_loss_delta =
-        static_cast<double>(speed_loss) - learning.average_speed_loss;
+    const float speed_loss_delta = speed_loss - learning.average_speed_loss;
     learning.average_speed_loss +=
-        speed_loss_delta / static_cast<double>(learning.attempts);
+        speed_loss_delta / static_cast<float>(learning.attempts);
     learning.speed_loss_m2 +=
-        speed_loss_delta * (static_cast<double>(speed_loss) -
-                            learning.average_speed_loss);
+        speed_loss_delta * (speed_loss - learning.average_speed_loss);
 
-    const double rpm_delta =
-        static_cast<double>(observed_rpm) - learning.average_rpm_after;
+    const float rpm_delta = observed_rpm - learning.average_rpm_after;
     learning.average_rpm_after +=
-        rpm_delta / static_cast<double>(learning.attempts);
+        rpm_delta / static_cast<float>(learning.attempts);
     learning.rpm_after_m2 +=
-        rpm_delta * (static_cast<double>(observed_rpm) -
-                     learning.average_rpm_after);
+        rpm_delta * (observed_rpm - learning.average_rpm_after);
     const auto update_average = [attempts = learning.attempts](
-        double& average, float sample)
+        float& average, float sample)
     {
-        average += (static_cast<double>(sample) - average) /
-            static_cast<double>(attempts);
+        average += (sample - average) / static_cast<float>(attempts);
     };
     update_average(learning.average_rpm_before, learning_context_.rpm_before);
     update_average(learning.average_start_speed, learning_shift_start_speed_);
@@ -364,36 +360,35 @@ void AdaptiveLearner::finish_observation(
         learning.peak_rpm_after,
         learning_peak_rpm_after_ > 0.0f ? learning_peak_rpm_after_ : observed_rpm);
 
-    const double speed_loss_variance = learning.attempts > 1
-        ? learning.speed_loss_m2 / static_cast<double>(learning.attempts - 1)
-        : 0.0;
-    const double speed_loss_stddev =
-        std::sqrt(std::max(0.0, speed_loss_variance));
-    const double stability_quality = 1.0 /
-        (1.0 + speed_loss_stddev / ADAPTIVE_SPEED_LOSS_STABILITY_SCALE);
-    const double acknowledgement_attempts =
-        static_cast<double>(learning.attempts);
-    const double acknowledgement_failures =
-        static_cast<double>(learning.acknowledgement_failures);
-    const double acknowledgement_quality =
+    const float speed_loss_variance = learning.attempts > 1
+        ? learning.speed_loss_m2 / static_cast<float>(learning.attempts - 1)
+        : 0.0f;
+    const float speed_loss_stddev = std::sqrt(std::max(0.0f, speed_loss_variance));
+    const float stability_quality = 1.0f /
+        (1.0f + speed_loss_stddev / ADAPTIVE_SPEED_LOSS_STABILITY_SCALE);
+    const float acknowledgement_attempts =
+        static_cast<float>(learning.attempts);
+    const float acknowledgement_failures =
+        static_cast<float>(learning.acknowledgement_failures);
+    const float acknowledgement_quality =
         acknowledgement_attempts /
-        std::max(1.0, acknowledgement_attempts + acknowledgement_failures);
-    const double rpm_after_variance = learning.attempts > 1
-        ? learning.rpm_after_m2 / static_cast<double>(learning.attempts - 1)
-        : 0.0;
-    const double rpm_after_stddev =
-        std::sqrt(std::max(0.0, rpm_after_variance));
-    const double rpm_stability_quality = 1.0 /
-        (1.0 + rpm_after_stddev / ADAPTIVE_RPM_STABILITY_SCALE);
-    learning.sample_quality = static_cast<float>(std::clamp(
+        std::max(1.0f, acknowledgement_attempts + acknowledgement_failures);
+    const float rpm_after_variance = learning.attempts > 1
+        ? learning.rpm_after_m2 / static_cast<float>(learning.attempts - 1)
+        : 0.0f;
+    const float rpm_after_stddev =
+        std::sqrt(std::max(0.0f, rpm_after_variance));
+    const float rpm_stability_quality = 1.0f /
+        (1.0f + rpm_after_stddev / ADAPTIVE_RPM_STABILITY_SCALE);
+    learning.sample_quality = std::clamp(
         std::sqrt(stability_quality * rpm_stability_quality) *
             acknowledgement_quality,
-        0.0, 1.0));
-    learning.confidence = static_cast<float>(std::clamp(
-        std::min(1.0, static_cast<double>(learning.attempts) /
+        0.0f, 1.0f);
+    learning.confidence = std::clamp(
+        std::min(1.0f, static_cast<float>(learning.attempts) /
                            ADAPTIVE_CONFIDENCE_SAMPLE_TARGET) *
             learning.sample_quality,
-        0.0, 1.0));
+        0.0f, 1.0f);
     const auto now = time_source_->wall_now().time_since_epoch();
     learning.last_updated_unix_seconds = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::seconds>(now).count());
@@ -818,7 +813,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
 bool AdaptiveLearner::save_to_stream(std::ostream& stream) const
 {
     stream << "ECODRIVE_LEARNING 3\n";
-    stream << std::setprecision(17);
+    stream << std::setprecision(7);
     for (std::size_t index = 0; index < shift_learning_.size(); ++index)
     {
         const ShiftLearning& value = shift_learning_[index];

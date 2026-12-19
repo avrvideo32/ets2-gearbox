@@ -11573,8 +11573,8 @@ TEST_CASE(adaptive_learning_rejects_unbounded_acknowledgement_failure_counts)
             corrupt << (i == 0 ? "" : " ") << tokens[i];
         corrupt << '\\n';
         AdaptiveLearner restored;
-        CHECK(!restored.load_from_stream(
-            *new std::istringstream(corrupt.str())));
+        std::istringstream corrupted_input(corrupt.str());
+        CHECK(!restored.load_from_stream(corrupted_input));
         CHECK_EQ(restored.last_load_report().rejected_records, 1u);
     }
 }
