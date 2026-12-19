@@ -118,6 +118,96 @@ int rolling_recovery_min_gear(float speed, int takeoff_gear, int effective_max_g
 }
 }
 
+bool CoastingController::can_start_sailing_from_current_phase() const noexcept
+{
+    return sailing_phase_ == SailingPhase::idle ||
+           sailing_phase_ == SailingPhase::completed ||
+           sailing_phase_ == SailingPhase::aborted;
+}
+
+bool CoastingController::transition_sailing_phase(SailingPhase next)
+{
+    if (next == sailing_phase_)
+        return true;
+
+    bool allowed = false;
+    switch (sailing_phase_)
+    {
+    case SailingPhase::idle:
+        allowed = next == SailingPhase::neutral_entry_pending ||
+                  next == SailingPhase::gear_restore ||
+                  next == SailingPhase::post_neutral_recovery;
+        break;
+    case SailingPhase::neutral_entry_pending:
+        allowed = next == SailingPhase::neutral_sailing ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::neutral_sailing:
+        allowed = next == SailingPhase::automatic_selection_pending ||
+                  next == SailingPhase::sequential_return_pending ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::gear_restore:
+        allowed = next == SailingPhase::cruise_resume_pending ||
+                  next == SailingPhase::post_neutral_recovery ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::automatic_selection_pending:
+        allowed = next == SailingPhase::sequential_return_pending ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::sequential_return_pending:
+        allowed = next == SailingPhase::cruise_resume_pending ||
+                  next == SailingPhase::post_neutral_recovery ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::cruise_resume_pending:
+        allowed = next == SailingPhase::post_neutral_recovery ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::post_neutral_recovery:
+        allowed = next == SailingPhase::completed ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::completed:
+        allowed = next == SailingPhase::neutral_entry_pending ||
+                  next == SailingPhase::gear_restore;
+        break;
+    case SailingPhase::aborted:
+        allowed = next == SailingPhase::idle ||
+                  next == SailingPhase::neutral_entry_pending ||
+                  next == SailingPhase::gear_restore;
+        break;
+    }
+
+    if (allowed)
+        sailing_phase_ = next;
+    return allowed;
+}
+
+void CoastingController::set_restore_in_progress(bool v)
+{
+    if (v)
+    {
+        const SailingPhase next = is_cruise_sailing()
+            ? SailingPhase::automatic_selection_pending
+            : SailingPhase::gear_restore;
+        transition_sailing_phase(next);
+    }
+    else if (is_restore_in_progress())
+    {
+        transition_sailing_phase(SailingPhase::aborted);
+    }
+}
+
+void CoastingController::set_post_neutral_recovery(bool v)
+{
+    if (v)
+        transition_sailing_phase(SailingPhase::post_neutral_recovery);
+    else if (is_post_neutral_recovery())
+        transition_sailing_phase(SailingPhase::completed);
+}
+
 void CoastingController::on_throttle_sample(float sim_throttle, float driver_throttle, int current_gear, bool shift_in_progress, const Config& config, float elapsed_updates)
 {
     const float elapsed = std::max(0.0f, elapsed_updates);
@@ -383,9 +473,8 @@ bool CoastingController::should_start_cruise_sailing(
     constexpr float MIN_SAILING_SPEED_MPS = 8.0f;
 
     if (!config.cruise_sailing_enabled || shift_in_progress ||
-        in_gear_coasting_ || cruise_sailing_pending_ || cruise_sailing_active_ ||
-        restore_in_progress_ || cruise_sailing_entry_hold_updates_ > 0.0f ||
-        !cruise_active)
+        in_gear_coasting_ || !can_start_sailing_from_current_phase() ||
+        cruise_sailing_entry_hold_updates_ > 0.0f || !cruise_active)
         return false;
 
     if (!std::isfinite(current_speed) || !std::isfinite(cruise_target_speed) ||
@@ -464,8 +553,7 @@ bool CoastingController::start_cruise_sailing(
     if (!config.cruise_sailing_enabled || current_gear <= 1 ||
         !std::isfinite(current_speed) || !std::isfinite(current_rpm) ||
         !std::isfinite(cruise_target_speed) || std::fabs(current_speed) < 8.0f ||
-        cruise_target_speed <= 0.1f || cruise_sailing_pending_ ||
-        cruise_sailing_active_ || restore_in_progress_)
+        cruise_target_speed <= 0.1f || !can_start_sailing_from_current_phase())
         return false;
 
     const float entry_overspeed = std::fabs(current_speed) - cruise_target_speed;
@@ -483,8 +571,11 @@ bool CoastingController::start_cruise_sailing(
     remembered_cruise_speed_ = cruise_target_speed;
     neutral_entry_speed_ = std::fabs(current_speed);
     neutral_entry_rpm_ = current_rpm;
-    cruise_sailing_pending_ = true;
-    cruise_sailing_active_ = false;
+    if (!transition_sailing_phase(SailingPhase::neutral_entry_pending))
+    {
+        input.cancel_gear_command();
+        return false;
+    }
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
@@ -509,7 +600,7 @@ bool CoastingController::should_restore_from_cruise_sailing(
     (void)context; // Retarder and motor-brake activity must not end Neutral sailing.
     constexpr float EFFECTIVE_THROTTLE_DEMAND = 0.05f;
 
-    if (!cruise_sailing_active_ || current_gear != 0 || restore_in_progress_)
+    if (!is_cruise_sailing() || current_gear != 0 || is_restore_in_progress())
         return false;
 
     if (driver_wants_drive ||
@@ -529,7 +620,7 @@ bool CoastingController::should_restore_from_cruise_sailing(
 
 void CoastingController::observe_cruise_state(bool cruise_active)
 {
-    if (cruise_sailing_active_ && cruise_active)
+    if (is_cruise_sailing() && cruise_active)
         cruise_active_seen_during_sailing_ = true;
 }
 
@@ -562,12 +653,11 @@ void CoastingController::on_cruise_target_sample(
 
 void CoastingController::on_neutralize_failed(InputDevice& input)
 {
-    if (!cruise_sailing_pending_)
+    if (!is_cruise_sailing_pending())
         return;
 
     input.cancel_gear_command();
-    cruise_sailing_pending_ = false;
-    cruise_sailing_active_ = false;
+    transition_sailing_phase(SailingPhase::aborted);
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
@@ -585,7 +675,7 @@ bool CoastingController::should_restore_from_neutral(
     bool cruise_active,
     const Config& config) const
 {
-    if (current_gear != 0 || restore_in_progress_)
+    if (current_gear != 0 || is_restore_in_progress())
         return false;
 
     const bool direct_throttle_request =
@@ -615,7 +705,7 @@ void CoastingController::observe_effective_clutch(
 
 void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore, bool resume_cruise_on_forced_restore, const char* restore_reason)
 {
-    if (shift_in_progress || restore_in_progress_ || current_gear != 0)
+    if (shift_in_progress || is_restore_in_progress() || current_gear != 0)
         return;
 
     if (!std::isfinite(speed))
@@ -681,36 +771,19 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     restore_target_gear_ =
         std::clamp(restore_target_gear_, recovery_minimum, safe_max);
     restore_minimum_gear_ = recovery_minimum;
-    post_neutral_recovery_ = false;
 
-    // Cruise sailing normally enters Automatic as soon as Neutral is
-    // confirmed. Keep this defensive path for a recovery that reaches here
-    // without the confirmation callback having established the handoff.
-    if (cruise_sailing_active_ && !automatic_gearbox_handoff_)
-    {
-        automatic_gearbox_toggle_sequence_ =
-            input.gearbox_mode_toggle_press_count();
-        automatic_gearbox_handoff_ = true;
-        automatic_gearbox_wait_logged_ = false;
-        automatic_gearbox_rejected_gear_ = 0;
-        automatic_gearbox_rejection_reason_ =
-            AutomaticGearRejectionReason::none;
-        automatic_gearbox_wait_updates_ = 0.0f;
-        automatic_gearbox_diagnostic_updates_ = 0.0f;
-        automatic_gear_drive_requested_ = false;
-        automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
-        const bool queued =
-            input.request_command(InputDevice::Command::gearbox_mode_toggle);
-        if (config.shift_logging && logger)
-            logger(queued
-                ? "EcoDrive: queued transemi -> Automatic for cruise-neutral recovery."
-                : "EcoDrive: Automatic handoff is pending; retrying transemi when the SCS input device is available.");
-    }
+    // The phase identifies whether this restore is an Automatic selection
+    // transaction or a Sequential, clutch-protected gear restore. Cruise
+    // sailing can only enter restore from Neutral sailing, whose handoff
+    // ownership is established by the Neutral acknowledgement.
+    const SailingPhase restore_phase = is_cruise_sailing()
+        ? SailingPhase::automatic_selection_pending
+        : SailingPhase::gear_restore;
+    if (!transition_sailing_phase(restore_phase))
+        return;
 
-    // Keep the drivetrain disconnected while moving through intermediate
-    // gears. ETS2 Automatic owns clutch/gear selection during the handoff.
-    input.set_clutch_hold(!automatic_gearbox_handoff_);
-    restore_in_progress_ = true;
+    // Keep the drivetrain disconnected while ETS2 Automatic owns selection.
+    input.set_clutch_hold(!is_automatic_gearbox_handoff());
     restore_wait_updates_ = 0;
     restore_throttle_updates_ = 0;
     restore_failure_count_ = 0;
@@ -757,15 +830,15 @@ void CoastingController::update_restore_logic(
     float& shift_wait_updates,
     float elapsed_updates)
 {
-    if (!restore_in_progress_ || shift_in_progress || restore_retry_exhausted_)
+    if (!is_restore_in_progress() || shift_in_progress || restore_retry_exhausted_)
         return;
 
-    if (automatic_gearbox_handoff_)
+    if (is_automatic_gearbox_handoff())
     {
         // Once the return toggle has been scheduled, only the mode updater
         // below the telemetry gear callback may complete this phase. Keep
         // suppressing sequential commands until SCS emits the actual press.
-        if (automatic_gearbox_return_pending_)
+        if (sailing_phase_ == SailingPhase::sequential_return_pending)
             return;
 
         // The initial keypress may be delayed while SCS marks the semantic
@@ -865,7 +938,13 @@ void CoastingController::update_restore_logic(
     // releasing the clutch hold or resuming cruise.
     if (current_gear >= restore_target_gear_)
     {
-        restore_in_progress_ = false;
+        const bool resume_cruise = resume_cruise_after_restore_;
+        const SailingPhase completed_phase = resume_cruise
+            ? SailingPhase::cruise_resume_pending
+            : SailingPhase::post_neutral_recovery;
+        if (!transition_sailing_phase(completed_phase))
+            return;
+
         restore_target_gear_ = 0;
         restore_wait_updates_ = 0;
         restore_last_clutch_sample_sequence_ = 0;
@@ -875,25 +954,19 @@ void CoastingController::update_restore_logic(
         restore_failure_count_ = 0;
         input.set_clutch_hold(false);
         remembered_gear_ = current_gear;
-        post_neutral_recovery_ = true;
 
-        const bool resume_cruise = resume_cruise_after_restore_;
         if (resume_cruise)
             cruise_sailing_entry_hold_updates_ =
                 CRUISE_SAILING_ENTRY_HOLD_UPDATES;
-        resume_cruise_after_restore_ = false;
         cruise_resume_wait_logged_ = false;
-        cruise_sailing_pending_ = false;
-        cruise_sailing_active_ = false;
         cruise_active_seen_during_sailing_ = false;
         remembered_cruise_speed_ = 0.0f;
         neutral_entry_speed_ = 0.0f;
         neutral_entry_rpm_ = 0.0f;
         if (resume_cruise)
         {
-            input.request_command(InputDevice::Command::cruise_resume);
             if (config.shift_logging && logger)
-                logger("EcoDrive: safe restoration gear and clutch readback confirmed -> queued cruise resume.");
+                logger("EcoDrive: safe restoration gear and clutch readback confirmed -> cruise resume pending.");
         }
         else if (config.shift_logging && logger)
             logger("EcoDrive: gear restoration complete; clutch readback confirmed; cruise resume not required.");
