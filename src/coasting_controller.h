@@ -231,6 +231,15 @@ public:
                sailing_phase_ == SailingPhase::sequential_return_pending;
     }
 
+    // Includes the short cruise-resume/post-neutral tail after the return
+    // transemi press is emitted; interruption there still makes mode uncertain.
+    bool has_unresolved_gearbox_mode_handoff() const noexcept
+    {
+        return is_automatic_gearbox_handoff() ||
+               sailing_phase_ == SailingPhase::cruise_resume_pending ||
+               sailing_phase_ == SailingPhase::post_neutral_recovery;
+    }
+
     // Completes a queued return-to-Sequential only after SCS has actually
     // emitted the transemi press; also retries a blocked cruise-resume action.
     void update_automatic_gearbox_mode(

@@ -476,6 +476,83 @@ struct TelemetryTestAccess
         return telemetry.adaptive_learner_.recommendations_enabled();
     }
 
+    static void set_resync_request(Telemetry& telemetry, unsigned request)
+    {
+        telemetry.config_.gearbox_mode_resync_request = request;
+    }
+
+    static void set_resync_counter_baseline(Telemetry& telemetry, unsigned request)
+    {
+        telemetry.last_processed_gearbox_mode_resync_request_ = request;
+        telemetry.gearbox_mode_resync_token_initialized_ = true;
+    }
+
+    static void set_forward_gear_count(Telemetry& telemetry, int count)
+    {
+        telemetry.detected_forward_gears_ = count;
+    }
+
+    static bool process_resync_request(
+        Telemetry& telemetry, int current_gear, float current_speed)
+    {
+        return telemetry.process_gearbox_mode_resync_request(
+            current_gear, current_speed);
+    }
+
+    static bool resync_required(const Telemetry& telemetry)
+    {
+        return telemetry.gearbox_mode_resync_required_;
+    }
+
+    static bool automatic_handoff_active(const Telemetry& telemetry)
+    {
+        return telemetry.coasting_.is_automatic_gearbox_handoff();
+    }
+
+    static void enter_post_neutral_recovery(Telemetry& telemetry)
+    {
+        telemetry.coasting_.set_post_neutral_recovery(true);
+    }
+
+    static bool gearbox_mode_toggle_pending(const Telemetry& telemetry)
+    {
+        return telemetry.input_device_.is_gearbox_mode_toggle_pending();
+    }
+
+    static bool start_automatic_handoff(Telemetry& telemetry)
+    {
+        const auto logger = [](const char*) {};
+        if (!telemetry.coasting_.start_cruise_sailing(
+                telemetry.input_device_, 6, 9.0f, 1300.0f, 8.5f,
+                telemetry.config_, logger))
+        {
+            return false;
+        }
+
+        scs_input_event_t event{};
+        if (poll_input(
+                telemetry.input_device_, event,
+                SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != SCS_RESULT_ok ||
+            event.input_index != 2u || event.value_bool.value == 0)
+        {
+            return false;
+        }
+        if (poll_input(
+                telemetry.input_device_, event,
+                SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame) != SCS_RESULT_ok ||
+            event.input_index != 2u || event.value_bool.value != 0)
+        {
+            return false;
+        }
+
+        telemetry.coasting_.on_shift_confirmed(
+            telemetry.input_device_, ShiftPurpose::neutralize, 0, 6,
+            telemetry.config_, logger);
+        telemetry.coasting_.update_automatic_gearbox_mode(
+            telemetry.input_device_, telemetry.config_, logger);
+        return telemetry.coasting_.is_automatic_gearbox_handoff();
+    }
+
     static std::string module_path()
     {
         char path[32768]{};
@@ -2553,6 +2630,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK(config.cruise_sailing_enabled);
     CHECK_EQ(config.coast_downshift_gears, 2u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
+    CHECK_EQ(config.gearbox_mode_resync_request, 0u);
     CHECK_EQ(config.restore_wait_updates, 2u);
     CHECK(config.cruise_economy_enabled);
     CHECK_NEAR(config.cruise_economy_min_rpm, 1000.0f, 0.001f);
@@ -2579,6 +2657,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
         "multi_upshift_max_gear=12\n"
         "neutral_coasting_enabled=0\n"
         "cruise_sailing_enabled=off\n"
+        "gearbox_mode_resync_request=19\n"
         "retarder_downshift_enabled=yes\n"
         "speed_limit_awareness_enabled=no\n"
         "trip_summary_interval_minutes=0\n"
@@ -2592,6 +2671,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
     CHECK_EQ(config.multi_upshift_max_gear, 12);
     CHECK(!config.in_gear_coasting_enabled);
     CHECK(!config.cruise_sailing_enabled);
+    CHECK_EQ(config.gearbox_mode_resync_request, 19u);
     CHECK(config.retarder_downshift_enabled);
     CHECK(!config.speed_limit_awareness_enabled);
     CHECK_EQ(config.trip_summary_interval_minutes, 0u);
@@ -2624,12 +2704,14 @@ TEST_CASE(config_parser_rejects_negative_unsigned_values)
         "automatic_shift_cooldown_ms=-1\n"
         "coast_zero_throttle_delay_updates=-2\n"
         "restore_wait_updates=-3\n"
+        "gearbox_mode_resync_request=-5\n"
         "trip_summary_interval_minutes=-4\n");
 
     CHECK(config.load_from_stream(input));
     CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
     CHECK_EQ(config.restore_wait_updates, 2u);
+    CHECK_EQ(config.gearbox_mode_resync_request, 0u);
     CHECK_EQ(config.trip_summary_interval_minutes, 5u);
 }
 
@@ -13568,4 +13650,300 @@ TEST_CASE(cruise_sailing_phase_machine_preserves_explicit_cruise_cancellation)
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
+}
+
+
+TEST_CASE(telemetry_gearbox_mode_resync_cancels_pending_neutral_handoff_without_gear_or_toggle_input)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+
+    CHECK(TelemetryTestAccess::start_automatic_handoff(telemetry));
+    CHECK(TelemetryTestAccess::automatic_handoff_active(telemetry));
+    CHECK(TelemetryTestAccess::gearbox_mode_toggle_pending(telemetry));
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+
+    TelemetryTestAccess::set_resync_request(telemetry, 1);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+
+    CHECK(!TelemetryTestAccess::resync_required(telemetry));
+    CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
+    CHECK(!TelemetryTestAccess::gearbox_mode_toggle_pending(telemetry));
+    CHECK(!input.is_gear_drive_pending());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+    CHECK(!TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(telemetry_gearbox_mode_resync_never_retries_an_already_emitted_toggle_press)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+
+    CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 1u);
+
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+    TelemetryTestAccess::set_resync_request(telemetry, 1);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+
+    // The already-delivered keypress is paired with its one release. Resync
+    // must not issue a second transemi press or any gear-selection command.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 1u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(telemetry_gearbox_mode_resync_consumes_rejected_tokens_and_requires_a_newer_safe_request)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+
+    CHECK(TelemetryTestAccess::start_automatic_handoff(telemetry));
+    CHECK(TelemetryTestAccess::gearbox_mode_toggle_pending(telemetry));
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+
+    TelemetryTestAccess::set_resync_request(telemetry, 1);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.11f));
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+    CHECK(!TelemetryTestAccess::gearbox_mode_toggle_pending(telemetry));
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Retrying the same token after stopping is deliberately a no-op.
+    CHECK(!TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+
+    // A newer token is also rejected while the game reports Neutral.
+    TelemetryTestAccess::set_resync_request(telemetry, 2);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 0, 0.0f));
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+
+    // Only a third, new token with a valid forward gear at standstill clears
+    // the lockout.
+    TelemetryTestAccess::set_resync_request(telemetry, 3);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    CHECK(!TelemetryTestAccess::resync_required(telemetry));
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(telemetry_gearbox_mode_resync_supports_manual_mode_correction_without_an_active_handoff)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+    CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
+
+    // The SDK cannot report an unrelated manual mode change. The driver's
+    // explicit acknowledgement resets assumptions without synthesizing input.
+    // The value persisted at plugin startup is a baseline, not a replay.
+    TelemetryTestAccess::set_resync_counter_baseline(telemetry, 3);
+    TelemetryTestAccess::set_resync_request(telemetry, 3);
+    CHECK(!TelemetryTestAccess::process_resync_request(telemetry, 2, 0.0f));
+    TelemetryTestAccess::set_resync_request(telemetry, 4);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 2, 0.0f));
+    CHECK(!TelemetryTestAccess::resync_required(telemetry));
+    CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
+    CHECK(!TelemetryTestAccess::process_resync_request(telemetry, 2, 0.0f));
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+TEST_CASE(telemetry_input_deactivation_during_automatic_handoff_locks_out_control_until_resync)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    CHECK(TelemetryTestAccess::start_automatic_handoff(fixture.telemetry));
+    CHECK(TelemetryTestAccess::gearbox_mode_toggle_pending(fixture.telemetry));
+
+    // The SCS device drops while the game-side mode is uncertain. A
+    // counter edited while inactive is consumed as a rejected request.
+    fixture.input_host.set_active(false);
+    TelemetryTestAccess::set_resync_request(fixture.telemetry, 1);
+    CHECK(fixture.host.emit_frame_end());
+    CHECK(TelemetryTestAccess::resync_required(fixture.telemetry));
+    CHECK(!TelemetryTestAccess::process_resync_request(
+        fixture.telemetry, 1, 0.0f));
+
+    fixture.input_host.set_active(true);
+    fixture.emit_required_samples(
+        1800.0f, 15.0f, 0.65f, 0.65f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    // Even after the input device returns, the lockout blocks the high-RPM
+    // upshift that would otherwise be eligible.
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK(TelemetryTestAccess::resync_required(fixture.telemetry));
+
+    // The driver confirms Sequential and a forward gear while stopped, then
+    // advances the counter. This frame clears the lockout without input.
+    TelemetryTestAccess::set_resync_request(fixture.telemetry, 2);
+    fixture.emit_required_samples(
+        900.0f, 0.0f, 0.0f, 0.0f, 0.5f, 1, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK(!TelemetryTestAccess::resync_required(fixture.telemetry));
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK_EQ(fixture.input.gearbox_mode_toggle_press_count(), 0u);
+}
+
+TEST_CASE(telemetry_input_shutdown_during_automatic_handoff_requires_new_resync_after_reactivation)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+    CHECK(TelemetryTestAccess::start_automatic_handoff(telemetry));
+    CHECK(TelemetryTestAccess::gearbox_mode_toggle_pending(telemetry));
+
+    telemetry.on_input_device_shutdown();
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+    CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
+    input.shutdown();
+
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    // Re-registration alone and an unchanged counter cannot clear the lockout.
+    CHECK(!TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    TelemetryTestAccess::set_resync_request(telemetry, 1);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    CHECK(!TelemetryTestAccess::resync_required(telemetry));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+
+TEST_CASE(telemetry_gearbox_mode_resync_requires_an_explicit_scs_active_callback)
+{
+    InputDevice input;
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+    TelemetryTestAccess::set_resync_request(telemetry, 1);
+
+    // Unknown is not treated as active. The token is consumed and the lockout
+    // remains until the SCS device has explicitly reported active.
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    TelemetryTestAccess::set_resync_request(telemetry, 2);
+    CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    CHECK(!TelemetryTestAccess::resync_required(telemetry));
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+    CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
+
+
+TEST_CASE(telemetry_input_shutdown_during_post_neutral_recovery_still_requires_mode_resynchronization)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+    TelemetryTestAccess::enter_post_neutral_recovery(telemetry);
+    CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
+
+    // The post-neutral phase remains part of the unfinished recovery
+    // window even though the primary Automatic handoff predicate is false.
+    telemetry.on_input_device_shutdown();
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+    CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
 }
