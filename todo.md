@@ -583,15 +583,13 @@ The following backlog items are transcribed and grouped from the additional stat
 
 ### P0 — prevent unsafe or permanent Automatic-handoff states
 
-- [ ] **P0 — Gate cruise sailing when the required transmission ratios are unavailable.** Confirmed in current `main`: `Telemetry::update_shift_control()` calls `should_start_cruise_sailing()` and `start_cruise_sailing()` directly without a ratio-availability gate. The controller's Automatic handoff can then wait indefinitely, while `accept_automatic_gear_selection()` rejects every selected gear without a usable ratio. A modded truck with missing ratio telemetry can therefore enter Neutral, switch to Automatic and wait indefinitely for a gear EcoDrive will never accept.
-  - Before entering cruise sailing, require the ratio coverage needed to validate a safe game-selected cruise gear (use complete/contiguous checks where the calculation needs them; do not treat “at least one usable ratio” as a complete set).
-  - Handle ratio data becoming unavailable during the handoff with a conservative, explicit fallback/diagnostic path so the controller cannot become permanently stuck in Automatic. Do not add a timeout that blindly switches back to Sequential while the truck is still in Neutral.
-  - **Automated proof:** missing all ratios, partial/non-contiguous ratios, ratios disappearing mid-handoff, a valid exact target, and a safe-but-wrong game-selected gear. **In-game proof:** test a modded transmission with incomplete SCS ratio metadata.
+- [ ] **P0 — Gate cruise sailing when the required transmission ratios are unavailable.** The entry gate is implemented: `Telemetry::update_shift_control()` now requires a complete contiguous ratio set from gear 1 through the truck's effective maximum before requesting Neutral, and emits a one-time diagnostic when the candidate is withheld. This prevents the known missing/partial-ratio-at-entry deadlock. **Still open:** preserve a verified ratio snapshot or another safe validation fallback if ratios disappear after the handoff has already started; do not add a timeout that blindly switches back to Sequential while the truck is still in Neutral.
+  - **Automated proof added:** empty, partial, non-contiguous and complete ratio coverage. Existing safe-target and safe-but-wrong gear selection tests remain.
+  - **Still required:** deterministic mid-handoff ratio-loss coverage and an in-game test with a modded transmission whose SCS ratio metadata is incomplete.
 
-- [ ] **P0 — Accept safe crawl/takeoff gears during Automatic handoff.** Audit finding: `accept_automatic_gear_selection()` treats only speeds at or below 0.05 m/s as standstill, then applies the 500 RPM minimum landing check. This can reject a legitimate first/second gear while the truck is creeping to a stop, even though the shared standstill threshold elsewhere is 0.50 m/s.
-  - Align the crawl/standstill handling with `STANDSTILL_SPEED_THRESHOLD` (0.50 m/s), or explicitly permit the validated safe takeoff gear below that speed without applying the normal re-engagement RPM floor.
-  - Retain predicted-RPM and gear-validity protections outside the crawl/takeoff case.
-  - **Automated proof:** safe takeoff selection at zero speed and throughout the crawl band; rejection of unsafe gears and invalid selections above the band. **In-game proof:** slow roll-to-stop during the Automatic handoff.
+- [x] **P0 — Accept safe crawl/takeoff gears during Automatic handoff.** Automatic selection now uses the shared 0.50 m/s standstill threshold. At or below it, a ratio-verified gear at or below the active takeoff minimum is accepted without the moving-gear 500 RPM floor; gears above the active takeoff ceiling remain rejected. Above 0.50 m/s, the ordinary predicted-RPM floor remains in force.
+  - **Automated proof:** added coverage at 0.00, 0.25 and 0.50 m/s, plus rejection above the takeoff ceiling and confirmation that 0.51 m/s does not use the bypass.
+  - **In-game proof still required:** slow roll-to-stop during the Automatic handoff.
 
 ### P1 — controller state, learning and configuration correctness
 
@@ -720,3 +718,5 @@ The earlier concern that `Telemetry::reset_runtime_state()` resetting its clutch
 - **PR #TBD:** preserve the observed-cruise-active flag across a state-preserving reset so an explicit cruise cancellation cannot be mistaken for the game's expected Neutral-entry disable.
 - **Automated regression coverage:** safe-current-gear and top-gear recovery; missing-current-ratio retention (existing test); lower and dynamically bounded standstill takeovers; cancellation persistence and the no-active-observation case.
 - **Manual validation still required:** loaded cruise-sailing recovery when already in the final safe gear; top-gear recovery; slow standstill takeover with configured takeoff gear 2 and a valid first-gear selection; and a telemetry pause/reset after cruise cancellation.
+
+- **Additional P0 implementation in this branch:** the cruise-sailing entry gate now requires complete forward ratios and logs once when withheld; mid-handoff ratio loss remains open pending a safe cached-ratio fallback.
