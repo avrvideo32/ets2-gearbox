@@ -1679,10 +1679,9 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             : 0.0f;
         if (context.shift_quality_cruise_rpm_qualified)
         {
-            // Once the exact-card quality summary qualifies, it owns this
-            // gear-pair recommendation even when the answer is neutral. This
-            // prevents the same evidence being reinterpreted by a second
-            // learner in parallel; the live throttle/speed baseline remains.
+            // Once enough exact-card evidence matches this gear-pair context,
+            // quality owns the recommendation even when mixed scores make it
+            // neutral. The live throttle/speed baseline remains.
             adaptive_floor = learner.calculate_cruise_rpm_floor(
                 g, speed_delta, t, configured_economy_floor, false) + quality_nudge;
 
