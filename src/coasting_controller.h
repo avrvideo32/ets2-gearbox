@@ -83,6 +83,15 @@ public:
         InputDevice& input, int current_gear, float current_speed,
         float current_rpm, float cruise_target_speed, const Config& config,
         const std::function<void(const char*)>& logger);
+    // Production entry overload captures the verified transmission ratios
+    // used to authorize Neutral for this specific Automatic handoff.
+    bool start_cruise_sailing(
+        InputDevice& input, int current_gear, float current_speed,
+        float current_rpm, float cruise_target_speed, const Config& config,
+        const std::function<void(const char*)>& logger,
+        const PowertrainContext& context, int effective_max_gear);
+    // Drop a cached set if telemetry confirms that the vehicle identity changed.
+    void invalidate_cruise_sailing_ratio_snapshot();
     bool should_restore_from_cruise_sailing(
         int current_gear, float current_speed, float driver_throttle,
         float sim_throttle, bool driver_wants_drive, bool cruise_active,
@@ -290,6 +299,8 @@ public:
     void reset(bool preserve_automatic_gearbox_handoff = true);
 
 private:
+    void clear_cruise_sailing_ratio_snapshot();
+
     enum class AutomaticGearRejectionReason : std::uint8_t
     {
         none = 0,
@@ -306,6 +317,10 @@ private:
     bool cruise_active_seen_during_sailing_ = false;
     bool resume_cruise_after_restore_ = false;
     bool cruise_resume_wait_logged_ = false;
+    PowertrainContext cruise_sailing_ratio_snapshot_{};
+    int cruise_sailing_ratio_snapshot_max_gear_ = 0;
+    bool cruise_sailing_ratio_snapshot_valid_ = false;
+    bool cruise_sailing_ratio_fallback_logged_ = false;
     bool restore_in_progress_ = false;
     bool automatic_gearbox_handoff_ = false;
     bool automatic_gearbox_wait_logged_ = false;

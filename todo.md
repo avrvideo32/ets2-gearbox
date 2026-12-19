@@ -536,13 +536,12 @@ The following useful features are already tracked in **Future improvements — s
 
 ### Current execution order
 
-1. Merge PR #61 after Windows Debug/Release builds and both CTest configurations pass.
-2. Implement and test a safe cached-ratio snapshot or equivalent validation fallback for ratio loss during an active Automatic neutral-sailing handoff. Do not add a timer-based return to Sequential while the truck is Neutral.
+1. Merge PR #62 after Windows Debug/Release builds and both CTest configurations pass.
+2. Complete the remaining in-game validation for neutral-sailing recovery, including ratio-metadata loss during an active Automatic handoff and confirmed truck changes.
 3. Complete the remaining PR #59 in-game recovery checks, especially top-gear/loaded recovery, standstill manual takeover, and telemetry pause/reset after cruise cancellation.
-4. Keep neutral sailing unchanged unless new reproduction evidence requires a separate fix; predictive map shifting remains deferred.
-5. Implement the reopened Option B burst-based multishift design as an isolated task, after the design and landing-RPM feasibility rules are settled.
-6. Complete the deterministic trace reader/replay driver and preserve requested commands, emitted input edges and game gear acknowledgements as distinct outputs.
-7. Continue per-gear quality/outlier handling and documentation reconciliation; only extend fuel comparisons after the existing fuel accounting is validated.
+4. Implement the reopened Option B burst-based multishift design as an isolated task; keep it separate from neutral sailing and learned single-step shifting.
+5. Complete the deterministic trace reader/replay driver and preserve requested commands, emitted input edges and game gear acknowledgements as distinct outputs.
+6. Continue per-gear quality/outlier handling and documentation reconciliation; predictive map shifting remains deferred, and do not add telemetry recording as a user-facing feature.
 
 ### Latest log follow-up: `ecodrive13.log` — high RPM during gears 9–11 cruise acceleration
 
@@ -578,9 +577,9 @@ The following backlog items are transcribed and grouped from the additional stat
 
 ### P0 — prevent unsafe or permanent Automatic-handoff states
 
-- [ ] **P0 — Gate cruise sailing when the required transmission ratios are unavailable.** The entry gate is implemented: `Telemetry::update_shift_control()` now requires a complete contiguous ratio set from gear 1 through the truck's effective maximum before requesting Neutral, and emits a one-time diagnostic when the candidate is withheld. This prevents the known missing/partial-ratio-at-entry deadlock. **Still open:** preserve a verified ratio snapshot or another safe validation fallback if ratios disappear after the handoff has already started; do not add a timeout that blindly switches back to Sequential while the truck is still in Neutral.
-  - **Automated proof added:** empty, partial, non-contiguous and complete ratio coverage. Existing safe-target and safe-but-wrong gear selection tests remain.
-  - **Still required:** deterministic mid-handoff ratio-loss coverage and an in-game test with a modded transmission whose SCS ratio metadata is incomplete.
+- [x] **P0 — Gate cruise sailing when the required transmission ratios are unavailable.** Neutral entry still requires a complete contiguous ratio set from gear 1 through the effective maximum. PR #62 snapshots the verified transmission ratios, differential ratio, wheel radius, RPM limit and effective maximum at Neutral entry. Automatic recovery validates against that immutable transaction snapshot if live ratio metadata is cleared during a configuration refresh; it does not guess missing ratios or switch back to Sequential on a timer. The snapshot survives a preserving telemetry reset and is discarded after a safe gear is accepted, a manual override, a failed Neutral request, a confirmed truck-identity change (including after intermediate incomplete configuration callbacks), or a non-preserving reset.
+  - **Automated proof added in PR #62:** live ratios disappearing after Automatic mode is emitted still permits the safe gear to be validated; the entry maximum remains authoritative if a later live limit increases; snapshot survives a preserving reset; missing live ratios without an entry snapshot or after explicit invalidation still fail closed.
+  - **In-game proof still required:** modded transmission configuration refresh / slow roll-to-stop during the active Automatic handoff.
 
 - [x] **P0 — Accept safe crawl/takeoff gears during Automatic handoff.** Automatic selection now uses the shared 0.50 m/s standstill threshold. At or below it, a ratio-verified gear at or below the active takeoff minimum is accepted without the moving-gear 500 RPM floor; gears above the active takeoff ceiling remain rejected. Above 0.50 m/s, the ordinary predicted-RPM floor remains in force.
   - **Automated proof:** added coverage at 0.00, 0.25 and 0.50 m/s, plus rejection above the takeoff ceiling and confirmation that 0.51 m/s does not use the bypass.
@@ -712,7 +711,7 @@ The earlier concern that `Telemetry::reset_runtime_state()` resetting its clutch
 - **Additional P0 in PR #59:** ratio completeness is checked before starting cruise sailing; Automatic handoff accepts validated lower takeoff gears through 0.50 m/s and resumes the normal RPM floor above it.
 - **Manual validation still required:** loaded cruise-sailing recovery when already in the final safe gear; top-gear recovery; slow standstill takeover with configured takeoff gear 2 and a valid first-gear selection; and a telemetry pause/reset after cruise cancellation.
 
-- **Additional P0 implementation in this branch:** the cruise-sailing entry gate now requires complete forward ratios and logs once when withheld; mid-handoff ratio loss remains open pending a safe cached-ratio fallback.
+- **Additional P0 implementation in PR #62:** in addition to the complete-ratio entry gate, active handoffs use the complete ratio snapshot captured before Neutral if live values are cleared; a confirmed truck-identity change invalidates that snapshot.
 
 
 ## Reopened multishift work — Option B burst-based upshifts — 2026-12-19

@@ -212,6 +212,11 @@ private:
     std::string truck_brand_;
     std::string truck_name_;
     std::string truck_id_;
+    // Retain the last complete identity across partial SCS configuration
+    // callbacks so a delayed truck-swap notification cannot reuse old ratios.
+    std::string last_complete_truck_id_;
+    std::string last_complete_truck_brand_;
+    std::string last_complete_truck_name_;
     std::string learning_truck_id_;
     std::string learning_file_path_;
     PendingLearningSaves pending_learning_saves_;

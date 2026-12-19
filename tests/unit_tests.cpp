@@ -11602,3 +11602,186 @@ TEST_CASE(coasting_cruise_resume_wait_message_is_logged_only_once_after_input_sh
             }),
         1);
 }
+
+
+TEST_CASE(automatic_handoff_uses_neutral_entry_ratio_snapshot_when_live_ratios_disappear)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext entry_context = standard_powertrain();
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, logger,
+        entry_context, 6));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, logger);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    // Automatic was emitted, but a truck-configuration refresh clears the
+    // live ratio metadata before the game reports its selected forward gear.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, PowertrainContext{}, config, logger));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(std::any_of(
+        messages.begin(), messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("validating the selected gear against the complete ratio snapshot") !=
+                   std::string::npos;
+        }));
+
+    // A validated gear still waits for the return-to-Sequential keypress to
+    // be emitted; the snapshot is no longer needed after this point.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    coasting.update_automatic_gearbox_mode(input, config, logger);
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+}
+
+TEST_CASE(automatic_handoff_ratio_snapshot_survives_preserving_telemetry_reset)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext entry_context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log,
+        entry_context, 6));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+
+    coasting.reset(true);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, PowertrainContext{}, config, quiet_log));
+}
+
+TEST_CASE(automatic_handoff_ratio_snapshot_rejects_gears_above_entry_maximum)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    PowertrainContext entry_context = standard_powertrain();
+    entry_context.forward_ratios.push_back(0.80f);
+    const PowertrainContext live_context = entry_context;
+    scs_input_event_t event{};
+
+    // The full ratio table contains seven gears, but the effective maximum at
+    // Neutral entry was six. A later larger live limit must not extend it.
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log,
+        entry_context, 6));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 7, 7, 18.14f, live_context, config, quiet_log));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+}
+
+TEST_CASE(automatic_handoff_fails_closed_after_snapshot_invalidation)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext entry_context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log,
+        entry_context, 6));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+
+    // A known truck identity change invalidates the old ratio table. With no
+    // fresh ratio metadata for the replacement truck, the handoff must wait.
+    coasting.invalidate_cruise_sailing_ratio_snapshot();
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, PowertrainContext{}, config, quiet_log));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+}
+
+TEST_CASE(automatic_handoff_ratio_aware_entry_refuses_incomplete_snapshot)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    PowertrainContext incomplete = standard_powertrain();
+    incomplete.forward_ratios[2] = 0.0f;
+
+    CHECK(!coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, quiet_log,
+        incomplete, 6));
+    CHECK(!coasting.is_cruise_sailing_pending());
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
