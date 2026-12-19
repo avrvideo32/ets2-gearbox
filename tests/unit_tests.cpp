@@ -2618,6 +2618,11 @@ TEST_CASE(config_reload_waits_for_file_size_and_timestamp_to_stabilize)
 TEST_CASE(config_defaults_match_the_documented_baseline)
 {
     Config config;
+    CHECK(!config.high_throttle_upshift_enabled);
+    CHECK_NEAR(config.high_throttle_upshift_throttle, 0.70f, 0.001f);
+    CHECK_NEAR(config.high_throttle_upshift_rpm, 1550.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_rpm, 0.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_max_cargo_kg, 50000.0f, 0.001f);
     CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
     CHECK_NEAR(config.downshift_rpm, 900.0f, 0.001f);
     CHECK_NEAR(config.min_upshift_throttle, 0.10f, 0.001f);
@@ -2684,6 +2689,11 @@ TEST_CASE(config_parser_rejects_malformed_and_non_finite_values)
         "upshift_rpm=nan\n"
         "downshift_rpm=900rpm\n"
         "min_upshift_throttle=inf\n"
+        "high_throttle_upshift_enabled=perhaps\n"
+        "high_throttle_upshift_throttle=nan\n"
+        "high_throttle_upshift_rpm=1550rpm\n"
+        "skip_upshift_rpm=inf\n"
+        "skip_upshift_max_cargo_kg=heavy\n"
         "automatic_shift_cooldown_ms=250ms\n"
         "multi_upshift_enabled=maybe\n"
         "restore_wait_updates=3xyz\n");
@@ -2722,6 +2732,11 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
         "upshift_rpm=10000\n"
         "downshift_rpm=3000\n"
         "min_upshift_throttle=2\n"
+        "high_throttle_upshift_enabled=true\n"
+        "high_throttle_upshift_throttle=5\n"
+        "high_throttle_upshift_rpm=3000\n"
+        "skip_upshift_rpm=3000\n"
+        "skip_upshift_max_cargo_kg=200000\n"
         "restore_throttle=-1\n"
         "max_forward_gear=99\n"
         "takeoff_gear=0\n"
@@ -2741,6 +2756,11 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
     CHECK_NEAR(config.upshift_rpm, 2500.0f, 0.001f);
     CHECK_NEAR(config.downshift_rpm, 2000.0f, 0.001f);
     CHECK_NEAR(config.min_upshift_throttle, 1.0f, 0.001f);
+    CHECK(config.high_throttle_upshift_enabled);
+    CHECK_NEAR(config.high_throttle_upshift_throttle, 1.0f, 0.001f);
+    CHECK_NEAR(config.high_throttle_upshift_rpm, 2000.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_rpm, 2200.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_max_cargo_kg, 100000.0f, 0.001f);
     CHECK_NEAR(config.restore_throttle, 0.01f, 0.001f);
     CHECK_EQ(config.max_forward_gear, 32);
     CHECK_EQ(config.takeoff_gear, 1);
