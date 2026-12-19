@@ -87,11 +87,21 @@ inline void check(
     }
 }
 
-inline int run_all()
+inline int run_all(
+    const std::string& filter = {},
+    const std::string& exclude = {})
 {
     int passed = 0;
+    int executed = 0;
     for (const TestCase& test_case : registry())
     {
+        const std::string name = test_case.name;
+        if (!filter.empty() && name.find(filter) == std::string::npos)
+            continue;
+        if (!exclude.empty() && name.find(exclude) != std::string::npos)
+            continue;
+
+        ++executed;
         const int before = failure_count();
         try
         {
@@ -101,29 +111,34 @@ inline int run_all()
         {
             ++failure_count();
             std::cerr << "[EXCEPTION] " << test_case.name
-                      << ": " << error.what() << '\n';
+                      << ": " << error.what() << '\\n';
         }
         catch (...)
         {
             ++failure_count();
             std::cerr << "[EXCEPTION] " << test_case.name
-                      << ": unknown exception\n";
+                      << ": unknown exception\\n";
         }
 
         if (failure_count() == before)
         {
             ++passed;
-            std::cout << "[PASS] " << test_case.name << '\n';
+            std::cout << "[PASS] " << test_case.name << '\\n';
         }
         else
         {
-            std::cout << "[FAIL] " << test_case.name << '\n';
+            std::cout << "[FAIL] " << test_case.name << '\\n';
         }
     }
 
-    std::cout << "\n" << passed << "/" << registry().size()
-              << " test cases passed; " << failure_count()
-              << " assertion(s) failed.\n";
+    if (executed == 0)
+    {
+        std::cerr << "No test cases matched the requested filter.\\n";
+        return 2;
+    }
+    std::cout << "\\n" << passed << "/" << executed
+              << " selected test cases passed; " << failure_count()
+              << " assertion(s) failed.\\n";
     return failure_count() == 0 ? 0 : 1;
 }
 }
@@ -12743,9 +12758,29 @@ TEST_CASE(truck_knowledge_running_means_and_variance_use_double_precision)
                expected_job_mean, 1.0e-12);
 }
 
-int main()
+int main(int argc, char** argv)
 {
-    return test::run_all();
+    std::string filter;
+    std::string exclude;
+    for (int index = 1; index < argc; ++index)
+    {
+        const std::string argument = argv[index] ? argv[index] : "";
+        if ((argument == "--filter" || argument == "--exclude") &&
+            index + 1 < argc)
+        {
+            const std::string value = argv[++index] ? argv[index] : "";
+            if (argument == "--filter")
+                filter = value;
+            else
+                exclude = value;
+        }
+        else
+        {
+            std::cerr << "Usage: ecodrive_unit_tests [--filter name] [--exclude name]\\n";
+            return 2;
+        }
+    }
+    return test::run_all(filter, exclude);
 }
 
 
@@ -15560,6 +15595,7 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     other.name = "Other Test Truck";
 
     TelemetryTestAccess::prepare_active_profile(telemetry, active, other);
+    std::cerr << "[PROFILE ADMIN] seeded active and unrelated truck cards\\n";
     const std::string catalogue_path =
         TelemetryTestAccess::truck_knowledge_path(telemetry);
     const std::string adaptive_path =
@@ -15652,6 +15688,7 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     TelemetryTestAccess::set_profile_admin_requests(
         telemetry, request, request);
     TelemetryTestAccess::process_profile_export(telemetry);
+    std::cerr << "[PROFILE ADMIN] export handler returned\\n";
 
     const std::string adaptive_filename =
         native_path_from_utf8(adaptive_path).filename().u8string();
@@ -15685,10 +15722,12 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     CHECK_EQ(exported_catalogue.cards().size(), 1u);
     CHECK_EQ(exported_catalogue.cards()[0].descriptor.identity, active.identity);
     CHECK_EQ(exported_catalogue.cards()[0].wheel_radius_samples, 20u);
+    std::cerr << "[PROFILE ADMIN] export files reloaded successfully\\n";
 
     // Both counters changed in this config transaction: export is processed
     // before reset, so the archive retains the learned card and profile.
     TelemetryTestAccess::process_profile_reset(telemetry);
+    std::cerr << "[PROFILE ADMIN] reset handler returned\\n";
     CHECK_EQ(TelemetryTestAccess::active_card_index(telemetry), 0u);
     const TruckKnowledgeCard reset_card =
         TelemetryTestAccess::active_truck_card(telemetry);
@@ -15728,6 +15767,7 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     std::istringstream reloaded_adaptive_input(saved_adaptive);
     CHECK(reloaded_adaptive.load_from_stream(reloaded_adaptive_input));
     CHECK(!reloaded_adaptive.has_data());
+    std::cerr << "[PROFILE ADMIN] persisted reset snapshots reloaded successfully\\n";
 
     if (!legacy_path.empty())
         CHECK_EQ(TelemetryTestAccess::read_persistence_file(
@@ -15741,4 +15781,5 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     journal_backup.restore();
     legacy_backup.restore();
     input.shutdown();
+    std::cerr << "[PROFILE ADMIN] test cleanup complete\\n";
 }
