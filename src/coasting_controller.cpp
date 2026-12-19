@@ -415,6 +415,48 @@ bool CoastingController::should_start_cruise_sailing(
     return true;
 }
 
+void CoastingController::clear_cruise_sailing_ratio_snapshot()
+{
+    cruise_sailing_ratio_snapshot_ = {};
+    cruise_sailing_ratio_snapshot_max_gear_ = 0;
+    cruise_sailing_ratio_snapshot_valid_ = false;
+    cruise_sailing_ratio_fallback_logged_ = false;
+}
+
+void CoastingController::invalidate_cruise_sailing_ratio_snapshot()
+{
+    clear_cruise_sailing_ratio_snapshot();
+}
+
+bool CoastingController::start_cruise_sailing(
+    InputDevice& input, int current_gear, float current_speed,
+    float current_rpm, float cruise_target_speed, const Config& config,
+    const std::function<void(const char*)>& logger,
+    const PowertrainContext& context, int effective_max_gear)
+{
+    if (!context.has_complete_forward_ratios(effective_max_gear))
+        return false;
+
+    if (!start_cruise_sailing(
+            input, current_gear, current_speed, current_rpm,
+            cruise_target_speed, config, logger))
+        return false;
+
+    // Keep only the fields used for landing-RPM validation. This is a
+    // transaction snapshot, not a second live telemetry context.
+    cruise_sailing_ratio_snapshot_ = {};
+    cruise_sailing_ratio_snapshot_.differential_ratio =
+        context.differential_ratio;
+    cruise_sailing_ratio_snapshot_.forward_ratios =
+        context.forward_ratios;
+    cruise_sailing_ratio_snapshot_.wheel_radius = context.wheel_radius;
+    cruise_sailing_ratio_snapshot_.rpm_limit = context.rpm_limit;
+    cruise_sailing_ratio_snapshot_max_gear_ = effective_max_gear;
+    cruise_sailing_ratio_snapshot_valid_ = true;
+    cruise_sailing_ratio_fallback_logged_ = false;
+    return true;
+}
+
 bool CoastingController::start_cruise_sailing(
     InputDevice& input, int current_gear, float current_speed,
     float current_rpm, float cruise_target_speed, const Config& config,
@@ -435,6 +477,9 @@ bool CoastingController::start_cruise_sailing(
     if (!input.request_command(InputDevice::Command::neutral))
         return false;
 
+    // Starting any new sailing transaction drops an older snapshot. The
+    // ratio-aware overload captures the new one immediately after this call.
+    clear_cruise_sailing_ratio_snapshot();
     remembered_gear_ = current_gear;
     remembered_cruise_speed_ = cruise_target_speed;
     neutral_entry_speed_ = std::fabs(current_speed);
@@ -527,6 +572,7 @@ void CoastingController::on_neutralize_failed(InputDevice& input)
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
+    clear_cruise_sailing_ratio_snapshot();
     remembered_cruise_speed_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
@@ -1184,6 +1230,17 @@ bool CoastingController::accept_automatic_gear_selection(
     if (!automatic_gearbox_handoff_ || automatic_gearbox_return_pending_)
         return false;
 
+    // A cached set is tied to the truck and effective gear limit at Neutral
+    // entry. Never accept a newly exposed higher gear than that verified set.
+    const bool has_entry_snapshot =
+        cruise_sailing_ratio_snapshot_valid_;
+    const int validation_maximum_gear = has_entry_snapshot
+        ? std::min(effective_max_gear, cruise_sailing_ratio_snapshot_max_gear_)
+        : effective_max_gear;
+    const PowertrainContext& validation_context = has_entry_snapshot
+        ? cruise_sailing_ratio_snapshot_
+        : context;
+
     // Do not mistake a gear selected before the mode key was actually sent
     // for an Automatic gearbox response. on_gear_update retries this check
     // while the handoff remains active.
@@ -1192,9 +1249,9 @@ bool CoastingController::accept_automatic_gear_selection(
         return false;
 
     if (confirmed_gear < 1 ||
-        confirmed_gear > effective_max_gear ||
+        confirmed_gear > validation_maximum_gear ||
         !std::isfinite(current_speed) ||
-        !context.has_ratio_for_gear(confirmed_gear))
+        !validation_context.has_ratio_for_gear(confirmed_gear))
     {
         const auto rejection_reason =
             AutomaticGearRejectionReason::invalid_gear_or_ratio;
@@ -1230,8 +1287,18 @@ bool CoastingController::accept_automatic_gear_selection(
         return false;
     }
 
+    if (has_entry_snapshot &&
+        !context.has_complete_forward_ratios(effective_max_gear) &&
+        !cruise_sailing_ratio_fallback_logged_ &&
+        config.shift_logging && logger)
+    {
+        logger("EcoDrive: live transmission ratios disappeared during the Automatic handoff; validating the selected gear against the complete ratio snapshot captured before Neutral.");
+        cruise_sailing_ratio_fallback_logged_ = true;
+    }
+
     const float speed = std::fabs(current_speed);
-    const int safe_maximum_gear = std::clamp(effective_max_gear, 1, 32);
+    const int safe_maximum_gear =
+        std::clamp(validation_maximum_gear, 1, 32);
     const int safe_takeoff_gear =
         std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
     const int rolling_minimum =
@@ -1284,15 +1351,16 @@ bool CoastingController::accept_automatic_gear_selection(
     }
 
     const float rpm_limit =
-        std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
-            ? context.rpm_limit
+        std::isfinite(validation_context.rpm_limit) &&
+        validation_context.rpm_limit > 500.0f
+            ? validation_context.rpm_limit
             : 2300.0f;
     constexpr float MIN_REENGAGE_RPM = 500.0f;
     constexpr float MAX_REENGAGE_RPM = 1700.0f;
     const float safe_rpm_limit =
         std::max(0.0f, std::min(MAX_REENGAGE_RPM, rpm_limit - 150.0f));
     const float landing_rpm =
-        context.calculate_engine_rpm(confirmed_gear, speed);
+        validation_context.calculate_engine_rpm(confirmed_gear, speed);
     const bool safe_takeoff_selection =
         at_standstill && confirmed_gear <= required_minimum;
     const bool safe_landing =
@@ -1336,6 +1404,7 @@ bool CoastingController::accept_automatic_gear_selection(
     input.cancel_gear_command();
     input.cancel_gear_drive_command();
     input.set_clutch_hold(false);
+    clear_cruise_sailing_ratio_snapshot();
     remembered_gear_ = confirmed_gear;
     restore_in_progress_ = false;
     restore_target_gear_ = 0;
@@ -1637,6 +1706,7 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
     input.set_clutch_hold(false);
     automatic_gear_drive_requested_ = false;
     automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
+    clear_cruise_sailing_ratio_snapshot();
 
     if (confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
     {
@@ -1666,6 +1736,14 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const bool saved_cruise_active_seen = cruise_active_seen_during_sailing_;
     const bool saved_resume_cruise = resume_cruise_after_restore_;
     const bool saved_cruise_resume_wait_logged = cruise_resume_wait_logged_;
+    const PowertrainContext saved_ratio_snapshot =
+        cruise_sailing_ratio_snapshot_;
+    const int saved_ratio_snapshot_max_gear =
+        cruise_sailing_ratio_snapshot_max_gear_;
+    const bool saved_ratio_snapshot_valid =
+        cruise_sailing_ratio_snapshot_valid_;
+    const bool saved_ratio_fallback_logged =
+        cruise_sailing_ratio_fallback_logged_;
     const bool saved_post_neutral_recovery = post_neutral_recovery_;
     const bool saved_return_pending = automatic_gearbox_return_pending_;
     const bool saved_drive_requested = automatic_gear_drive_requested_;
@@ -1693,6 +1771,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
+    clear_cruise_sailing_ratio_snapshot();
     stop_gear_coasting();
     restore_in_progress_ = false;
     restore_target_gear_ = 0;
@@ -1747,6 +1826,13 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         cruise_active_seen_during_sailing_ = saved_cruise_active_seen;
         resume_cruise_after_restore_ = saved_resume_cruise;
         cruise_resume_wait_logged_ = saved_cruise_resume_wait_logged;
+        cruise_sailing_ratio_snapshot_ = saved_ratio_snapshot;
+        cruise_sailing_ratio_snapshot_max_gear_ =
+            saved_ratio_snapshot_max_gear;
+        cruise_sailing_ratio_snapshot_valid_ =
+            saved_ratio_snapshot_valid;
+        cruise_sailing_ratio_fallback_logged_ =
+            saved_ratio_fallback_logged;
         post_neutral_recovery_ = saved_post_neutral_recovery;
         restore_in_progress_ = preserve_restore;
         restore_target_gear_ = preserve_restore ? saved_restore_target : 0;
