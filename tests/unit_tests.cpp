@@ -2927,6 +2927,23 @@ TEST_CASE(learning_profile_key_separates_truck_and_transmission_configuration)
     CHECK(learning_profile_key("", 4, 3.2f, ratios).empty());
 }
 
+TEST_CASE(file_path_utils_resolves_the_module_containing_code_and_executable)
+{
+    const std::string module_path = current_module_path_utf8();
+    const std::string executable_path = executable_module_path_utf8();
+
+    CHECK(!module_path.empty());
+    CHECK(!executable_path.empty());
+
+    const std::filesystem::path native_module =
+        native_path_from_utf8(module_path);
+    const std::filesystem::path native_executable =
+        native_path_from_utf8(executable_path);
+    CHECK(std::filesystem::exists(native_module));
+    CHECK(std::filesystem::exists(native_executable));
+    CHECK(std::filesystem::equivalent(native_module, native_executable));
+}
+
 TEST_CASE(persistence_store_resolves_module_relative_paths_and_keeps_file_identities_separate)
 {
     const std::filesystem::path root =
