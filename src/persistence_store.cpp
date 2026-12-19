@@ -7,9 +7,10 @@
 
 #include <atomic>
 #include <filesystem>
-#include <fstream>
-#include <limits>
+#include <cctype>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -202,18 +203,46 @@ bool PersistenceStore::is_managed_snapshot_path(const std::string& path) const
     if (path.empty())
         return false;
 
-    const std::string directory =
-        learning_directory_from_module_path(module_path_);
-    if (directory.empty())
+    if (module_path_.empty())
         return false;
 
     const std::filesystem::path destination =
         native_path_from_utf8(path).lexically_normal();
     const std::filesystem::path managed_directory =
-        native_path_from_utf8(directory).lexically_normal();
-    return destination.is_absolute() &&
-        managed_directory.is_absolute() &&
-        destination.parent_path() == managed_directory;
+        native_path_from_utf8(module_path_).parent_path().lexically_normal();
+    if (!destination.is_absolute() || !managed_directory.is_absolute() ||
+        destination.parent_path() != managed_directory)
+        return false;
+
+    // A corrupted or hand-edited journal may only target files owned by this
+    // persistence layer, never the DLL, config, log, or unrelated plugin data.
+    const std::string filename = destination.filename().u8string();
+    if (filename == "ecodrive-trucks.dat")
+        return true;
+
+    constexpr char learning_prefix[] = "ecodrive-learning-";
+    constexpr std::size_t learning_hash_digits = 16;
+    constexpr char learning_suffix[] = ".dat";
+    const std::size_t expected_size =
+        sizeof(learning_prefix) - 1 + learning_hash_digits +
+        sizeof(learning_suffix) - 1;
+    if (filename.size() != expected_size ||
+        filename.compare(
+            0, sizeof(learning_prefix) - 1, learning_prefix) != 0 ||
+        filename.compare(
+            filename.size() - (sizeof(learning_suffix) - 1),
+            sizeof(learning_suffix) - 1, learning_suffix) != 0)
+        return false;
+
+    const std::size_t hash_offset = sizeof(learning_prefix) - 1;
+    for (std::size_t i = 0; i < learning_hash_digits; ++i)
+    {
+        const unsigned char character =
+            static_cast<unsigned char>(filename[hash_offset + i]);
+        if (!std::isxdigit(character))
+            return false;
+    }
+    return true;
 }
 
 bool PersistenceStore::serialize_pending_journal_locked(
@@ -410,8 +439,12 @@ void PersistenceStore::remember_pending_snapshot(
 {
     if (path.empty())
         return;
+    std::lock_guard<std::mutex> transaction_lock(snapshot_write_mutex_);
     std::lock_guard<std::mutex> lock(pending_mutex_);
     pending_snapshots_[path] = contents;
+    // This compatibility/test seam has no return value. Production saves use
+    // save_snapshot(); retries still require successful journal persistence.
+    (void)persist_pending_journal_locked();
 }
 
 bool PersistenceStore::read_pending_snapshot(
@@ -428,8 +461,16 @@ bool PersistenceStore::read_pending_snapshot(
 
 void PersistenceStore::discard_pending_snapshot(const std::string& path)
 {
+    std::lock_guard<std::mutex> transaction_lock(snapshot_write_mutex_);
     std::lock_guard<std::mutex> lock(pending_mutex_);
-    pending_snapshots_.erase(path);
+    const auto found = pending_snapshots_.find(path);
+    if (found == pending_snapshots_.end())
+        return;
+
+    const std::string previous = found->second;
+    pending_snapshots_.erase(found);
+    if (!persist_pending_journal_locked())
+        pending_snapshots_[path] = previous;
 }
 
 bool PersistenceStore::has_pending_snapshots() const
