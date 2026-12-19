@@ -50,7 +50,7 @@ int main()
         ecodrive::TelemetryTraceSession session;
         std::string error;
 
-        std::cout << "[trace-reader] parse schema 2 fixture" << std::endl;
+        std::cout << "[trace-reader] parse schema 3 fixture" << std::endl;
         std::istringstream input(make_trace());
         require(reader.read_stream(input, options, session, error), error.c_str());
         require(session.schema_version == 3, "wrong schema version");
