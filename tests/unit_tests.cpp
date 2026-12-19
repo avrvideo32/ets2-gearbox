@@ -13189,6 +13189,7 @@ TEST_CASE(cruise_sailing_phase_machine_distinguishes_abort_from_preserved_handof
     ecodrive::Config config;
     ecodrive::InputDevice input;
     ecodrive::CoastingController coasting;
+    scs_input_event_t event{};
 
     CHECK(coasting.start_cruise_sailing(
         input, 6, 23.5f, 1300.0f, 22.0f, config, quiet_log));
