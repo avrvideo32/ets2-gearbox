@@ -1698,7 +1698,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 char message[320];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: shift-quality cruise guidance changed for gear %d -> %d | floor %+d RPM | grade %.1f%% | cargo %.0f kg | exact truck card; ratio and safety gates unchanged",
+                    "EcoDrive: shift-quality cruise guidance changed for gear %d -> %d | RPM-floor adjustment %+d RPM | grade %.1f%% | cargo %.0f kg | exact truck card; ratio and safety gates unchanged",
                     g, g + 1, nudge_rpm,
                     context.grade_percent, context.cargo_mass_kg);
                 logger(message);
