@@ -135,6 +135,23 @@ bool PersistenceStore::write_atomically(
     return true;
 }
 
+bool PersistenceStore::save_snapshot(
+    const std::string& path,
+    const std::string& contents)
+{
+    if (path.empty())
+        return false;
+
+    if (!write_atomically(path, contents))
+    {
+        remember_pending_snapshot(path, contents);
+        return false;
+    }
+
+    discard_pending_snapshot(path);
+    return true;
+}
+
 void PersistenceStore::remember_pending_snapshot(
     const std::string& path,
     const std::string& contents)
