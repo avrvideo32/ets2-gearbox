@@ -1157,7 +1157,14 @@ void Telemetry::record_trace_frame(
     const PowertrainContext* frame_context)
 {
     if (!config_.telemetry_trace_enabled || trace_suppressed_until_disabled_)
+    {
+        // Keep the event cursors current while capture is disabled so enabling
+        // tracing does not replay stale decisions from earlier gameplay.
+        trace_last_shift_decision_sequence_ = shifter_.trace_decision_sequence();
+        trace_last_skip_rejection_sequence_ = shifter_.trace_skip_rejection_sequence();
+        trace_last_sailing_transition_sequence_ = coasting_.sailing_transition_sequence();
         return;
+    }
 
     // The writer can detect a file-size or I/O failure asynchronously. Do
     // not rotate the partial capture and silently restart on the next frame;
@@ -1235,9 +1242,6 @@ void Telemetry::record_trace_frame(
         }
 
         trace_frame_index_ = 0;
-        trace_last_shift_decision_sequence_ = shifter_.trace_decision_sequence();
-        trace_last_skip_rejection_sequence_ = shifter_.trace_skip_rejection_sequence();
-        trace_last_sailing_transition_sequence_ = coasting_.sailing_transition_sequence();
         trace_restart_authorized_ = false;
         trace_stop_warning_logged_ = false;
 
