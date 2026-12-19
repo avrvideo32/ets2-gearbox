@@ -72,11 +72,11 @@ The separate physical-pedal throttle channel (`truck.input.throttle`) is optiona
 | `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots, frame-end orchestration, configuration events, and logs. |
 | `input_device.h/.cpp` | Semantic inputs, normal and recovery-priority command queues, clutch-held gear-up burst sequencing, cancellation, and press/release events. |
 | `shifter.h/.cpp` | RPM/load/cruise shift decisions, ratio-backed burst upshifts, acknowledged sequential fallback/downshifts, confirmation, and timeout handling. |
-| `coasting_controller.h/.cpp` | In-gear coasting eligibility and RPM-safe targets, neutral recovery, and manual override handling. |
+| `coasting_controller.h/.cpp` | In-gear coasting eligibility and RPM-safe targets, authoritative `SailingPhase` lifecycle, neutral recovery, and manual override handling. |
 | `adaptive_learner.h/.cpp` | Gear-pair/load/speed-trend buckets, automatic shift-context capture, post-shift RPM/speed summaries, cruise RPM-floor adjustment, and backward-compatible versioned persistence. |
 | `trip_tracker.h/.cpp` | Runtime efficiency metrics and periodic report formatting. |
 | `config.h/.cpp` | Defaults, parser, value clamping, and live reload. |
-| `shift_types.h` | `ShiftPurpose` and `PowertrainContext`. |
+| `shift_types.h` | `SailingPhase`, `ShiftPurpose`, and `PowertrainContext`. |
 | `tests/unit_tests.cpp` | Component-level tests for parsing, calculations, state machines, input scheduling, and trip metrics. |
 
 ## Powertrain model
@@ -88,6 +88,42 @@ When ratios and differential ratio are available, estimated engine RPM is calcul
 Neutral recovery holds the clutch while it advances through one gear at a time. Each step waits for the engine-gear telemetry to confirm the previous step; the clutch is released only after the selected safe target gear is confirmed. A timeout or external gear change aborts recovery and releases the clutch.
 
 Cruise sailing starts while cruise is engaged, speed is at least 8 m/s and 0.25–2.0 m/s above the saved set speed, both physical and effective throttle are released, service brake is inactive, and no shift or in-gear coast transition is active. The entry decision occurs on the first eligible frame; the ordinary in-gear coast debounce does not delay it. Automatic retarder and motor-brake activity do not block entry. EcoDrive records the target and measured entry gear/RPM/speed before requesting Neutral, then switches to Automatic. Crossing the saved set speed or overspeeding while already sailing does not itself request Drive. The game remains in Neutral until physical pedal input above 2%, manual drive intent, effective cruise torque demand above 5%, an observed cruise cancellation, or the low-speed safety threshold (2.5 m/s) requests restoration. Service brake, retarder and motor-brake activity alone do not end Neutral sailing. The game's Automatic mode selects a forward gear; EcoDrive returns to Sequential only after that selection is confirmed as ratio- and RPM-safe. A physical-pedal or cruise-torque-demand recovery requests cruise resume after a safe gear is confirmed; explicit cancellation suppresses resume. The SDK does not expose a distinct player cruise-cancel event, so a cancellation simultaneous with the game's initial Neutral-entry disable cannot be distinguished from that expected side effect.
+
+### Neutral-sailing phase ownership
+
+`CoastingController` is the sole owner of the Neutral-sailing lifecycle. Its
+`SailingPhase` value is the authoritative workflow state; Shifter and
+Telemetry consume derived predicates and cannot independently advance the
+lifecycle with competing handoff booleans.
+
+The normal cruise-sailing path is
+`idle → neutral_entry_pending → neutral_sailing →
+automatic_selection_pending → sequential_return_pending`. Neutral entry is
+not considered complete until gear telemetry confirms gear 0. A failed
+Neutral command or a manual takeover aborts the transaction. Once the driver
+or a safety condition requests recovery, Automatic remains responsible for
+gear selection until a ratio- and RPM-safe forward gear is confirmed. The
+return-to-Sequential phase remains active until SCS actually emits the second
+`transemi` press; a queued command alone is not treated as a completed mode
+change.
+
+After the return keypress, a required cruise restart passes through
+`cruise_resume_pending` and only moves to `post_neutral_recovery` after the
+resume command is accepted by the input device. When cruise restart is not
+required, the flow moves directly to post-neutral recovery. A Sequential
+restore outside cruise sailing uses `gear_restore` before the same
+cruise-resume/post-neutral completion stages. `completed` and `aborted` are terminal outcomes for that transaction; a
+new sailing entry may also replace a recovered post-neutral phase once the
+post-recovery entry hold has expired. Input-device inactivity uses the non-preserving reset path and
+abandons any assumed mode handoff. A telemetry-only reset may preserve an
+active Automatic handoff and its associated ratio/input sequence snapshot.
+
+Facts that are not workflow phases remain separate: whether cruise was
+observed active after Neutral entry (so its later disappearance is a real
+cancellation), whether cruise should be resumed, whether a semantic keypress
+has actually been emitted, and which component currently owns the clutch.
+In particular, the game's expected cruise-disable side effect during Neutral
+entry does not by itself mark the cruise session as cancelled.
 
 ### Automatic handoff diagnostics and safe recovery
 

@@ -71,8 +71,16 @@ public:
         return coast_target_gear_;
     }
 
-    bool is_cruise_sailing() const { return cruise_sailing_active_; }
-    bool is_cruise_sailing_pending() const { return cruise_sailing_pending_; }
+    SailingPhase sailing_phase() const noexcept { return sailing_phase_; }
+    bool is_cruise_sailing() const noexcept
+    {
+        return sailing_phase_ == SailingPhase::neutral_sailing ||
+               sailing_phase_ == SailingPhase::automatic_selection_pending;
+    }
+    bool is_cruise_sailing_pending() const noexcept
+    {
+        return sailing_phase_ == SailingPhase::neutral_entry_pending;
+    }
     bool cruise_was_active_during_sailing() const { return cruise_active_seen_during_sailing_; }
     bool should_start_cruise_sailing(
         bool shift_in_progress, float drive_grace_updates, bool brake_active,
@@ -210,14 +218,17 @@ public:
         const Config& config,
         const std::function<void(const char*)>& logger);
 
-    bool is_restore_in_progress() const
+    bool is_restore_in_progress() const noexcept
     {
-        return restore_in_progress_;
+        return sailing_phase_ == SailingPhase::gear_restore ||
+               sailing_phase_ == SailingPhase::automatic_selection_pending;
     }
 
-    bool is_automatic_gearbox_handoff() const
+    bool is_automatic_gearbox_handoff() const noexcept
     {
-        return automatic_gearbox_handoff_;
+        return sailing_phase_ == SailingPhase::neutral_sailing ||
+               sailing_phase_ == SailingPhase::automatic_selection_pending ||
+               sailing_phase_ == SailingPhase::sequential_return_pending;
     }
 
     // Completes a queued return-to-Sequential only after SCS has actually
@@ -247,20 +258,24 @@ public:
         const Config& config,
         const std::function<void(const char*)>& logger);
 
-    void set_restore_in_progress(bool v)
+    // Compatibility hooks used by focused controller tests. Production phase
+    // changes are made by transaction methods, never by multiple flags.
+    void set_restore_in_progress(bool v);
+
+    bool is_cruise_resume_pending() const noexcept
     {
-        restore_in_progress_ = v;
+        return sailing_phase_ == SailingPhase::cruise_resume_pending;
     }
 
-    bool is_post_neutral_recovery() const
+    bool is_post_neutral_recovery() const noexcept
     {
-        return post_neutral_recovery_;
+        // Preserve the post-neutral safety gate until a queued cruise-resume
+        // request has been accepted by SCS.
+        return sailing_phase_ == SailingPhase::cruise_resume_pending ||
+               sailing_phase_ == SailingPhase::post_neutral_recovery;
     }
 
-    void set_post_neutral_recovery(bool v)
-    {
-        post_neutral_recovery_ = v;
-    }
+    void set_post_neutral_recovery(bool v);
 
     int remembered_gear() const
     {
@@ -299,6 +314,8 @@ public:
     void reset(bool preserve_automatic_gearbox_handoff = true);
 
 private:
+    bool transition_sailing_phase(SailingPhase next);
+    bool can_start_sailing_from_current_phase() const noexcept;
     void clear_cruise_sailing_ratio_snapshot();
 
     enum class AutomaticGearRejectionReason : std::uint8_t
@@ -312,8 +329,7 @@ private:
     };
 
     bool in_gear_coasting_ = false;
-    bool cruise_sailing_pending_ = false;
-    bool cruise_sailing_active_ = false;
+    SailingPhase sailing_phase_ = SailingPhase::idle;
     bool cruise_active_seen_during_sailing_ = false;
     bool resume_cruise_after_restore_ = false;
     bool cruise_resume_wait_logged_ = false;
@@ -321,8 +337,6 @@ private:
     int cruise_sailing_ratio_snapshot_max_gear_ = 0;
     bool cruise_sailing_ratio_snapshot_valid_ = false;
     bool cruise_sailing_ratio_fallback_logged_ = false;
-    bool restore_in_progress_ = false;
-    bool automatic_gearbox_handoff_ = false;
     bool automatic_gearbox_wait_logged_ = false;
     int automatic_gearbox_rejected_gear_ = 0;
     AutomaticGearRejectionReason automatic_gearbox_rejection_reason_ =
@@ -330,11 +344,9 @@ private:
     float automatic_gearbox_wait_updates_ = 0.0f;
     float automatic_gearbox_diagnostic_updates_ = 0.0f;
     std::uint64_t automatic_gearbox_toggle_sequence_ = 0;
-    bool automatic_gearbox_return_pending_ = false;
     std::uint64_t automatic_gearbox_return_toggle_sequence_ = 0;
     bool automatic_gear_drive_requested_ = false;
     std::uint64_t automatic_gear_drive_press_sequence_ = 0;
-    bool post_neutral_recovery_ = false;
     bool restore_clutch_wait_logged_ = false;
     bool restore_retry_exhausted_ = false;
 

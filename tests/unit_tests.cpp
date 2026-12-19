@@ -4125,6 +4125,7 @@ TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
 
     CHECK(coasting.start_cruise_sailing(
         input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_entry_pending);
     CHECK(!coasting.is_cruise_sailing());
     CHECK_EQ(coasting.remembered_gear(), 12);
     CHECK_NEAR(coasting.remembered_cruise_speed(), 20.0f, 0.001f);
@@ -4135,6 +4136,7 @@ TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
     CHECK(event.value_bool.value != 0);
 
     coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     CHECK(coasting.is_cruise_sailing());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
@@ -4170,6 +4172,7 @@ TEST_CASE(cruise_sailing_waits_for_driver_input_and_honors_safety_exits)
     CHECK(coasting.start_cruise_sailing(
         input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
     coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
 
     // Crossing the saved set speed is not a request to re-engage.
     CHECK(!coasting.should_restore_from_cruise_sailing(
@@ -4242,6 +4245,7 @@ TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_inp
         input, 0, 22.0f, 0.0f, true, false, false,
         1, 16, config, quiet_log, context, true, false);
 
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::automatic_selection_pending);
     CHECK(coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
     const int target = coasting.restore_target_gear();
@@ -4553,9 +4557,11 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_report_blocked_toggle_and_retry
     host.set_active(false);
     coasting.on_shift_confirmed(
         input, ShiftPurpose::neutralize, 0, 6, config, logger);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_gearbox_mode_toggle_pending());
     coasting.update_automatic_gearbox_mode(input, config, logger);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
 
     for (int i = 0; i < 300; ++i)
         coasting.update_automatic_handoff_diagnostics(
@@ -12912,6 +12918,11 @@ TEST_CASE(coasting_cruise_resume_wait_message_is_logged_only_once_after_input_sh
     for (int i = 0; i < 300; ++i)
         coasting.update_automatic_gearbox_mode(input, config, logger);
 
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::cruise_resume_pending);
+    CHECK(coasting.is_cruise_resume_pending());
+    coasting.reset(false);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::idle);
+
     CHECK_EQ(
         std::count_if(
             messages.begin(), messages.end(),
@@ -13012,7 +13023,9 @@ TEST_CASE(automatic_handoff_ratio_snapshot_survives_preserving_telemetry_reset)
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
 
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     coasting.reset(true);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(coasting.accept_automatic_gear_selection(
         input, 6, 6, 18.14f, PowertrainContext{}, config, quiet_log));
@@ -13082,6 +13095,7 @@ TEST_CASE(automatic_handoff_fails_closed_after_snapshot_invalidation)
     // A known truck identity change invalidates the old ratio table. With no
     // fresh ratio metadata for the replacement truck, the handoff must wait.
     coasting.invalidate_cruise_sailing_ratio_snapshot();
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     CHECK(!coasting.accept_automatic_gear_selection(
         input, 6, 6, 18.14f, PowertrainContext{}, config, quiet_log));
     CHECK(coasting.is_automatic_gearbox_handoff());
@@ -13100,6 +13114,210 @@ TEST_CASE(automatic_handoff_ratio_aware_entry_refuses_incomplete_snapshot)
         incomplete, 6));
     CHECK(!coasting.is_cruise_sailing_pending());
     scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+
+TEST_CASE(cruise_sailing_phase_machine_has_one_authoritative_restore_path)
+{
+    ecodrive::Config config;
+    ecodrive::InputDevice input;
+    ecodrive::CoastingController coasting;
+    const ecodrive::PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK_EQ(coasting.sailing_phase(), ecodrive::SailingPhase::idle);
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 23.5f, 1300.0f, 22.0f, config, quiet_log));
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::neutral_entry_pending);
+    CHECK(coasting.is_cruise_sailing_pending());
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(!coasting.is_post_neutral_recovery());
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK(event.value_bool.value != 0);
+
+    coasting.on_shift_confirmed(
+        input, ecodrive::ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::neutral_sailing);
+    CHECK(coasting.is_cruise_sailing());
+    CHECK(!coasting.is_cruise_sailing_pending());
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_post_neutral_recovery());
+
+    // A pedal request enters Automatic-owned selection. The existing helper
+    // drives every emitted mode/Drive event and verifies the safe gear before
+    // allowing the return key and cruise-resume request.
+    coasting.start_restore_if_needed(
+        input, 0, 23.5f, 0.20f, false, true, false,
+        1, 6, config, quiet_log, context, true, true,
+        "phase-machine regression test");
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::automatic_selection_pending);
+    CHECK(coasting.is_cruise_sailing());
+    CHECK(coasting.is_restore_in_progress());
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(!coasting.is_post_neutral_recovery());
+    CHECK(!input.is_clutch_held());
+
+    const int safe_gear = coasting.restore_target_gear();
+    CHECK(safe_gear >= 1);
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, safe_gear, 6, 23.5f, context, config, quiet_log) == false);
+    // A protected restore requires the game's separate Drive press before a
+    // selected Automatic gear can be accepted.
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::automatic_selection_pending);
+
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, safe_gear, 6, 23.5f, config, quiet_log);
+
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::post_neutral_recovery);
+    CHECK(!coasting.is_cruise_sailing_pending());
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.is_post_neutral_recovery());
+    CHECK(!input.is_clutch_held());
+}
+
+TEST_CASE(cruise_sailing_phase_machine_distinguishes_abort_from_preserved_handoff)
+{
+    ecodrive::Config config;
+    ecodrive::InputDevice input;
+    ecodrive::CoastingController coasting;
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 23.5f, 1300.0f, 22.0f, config, quiet_log));
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::neutral_entry_pending);
+    coasting.on_neutralize_failed(input);
+    CHECK_EQ(coasting.sailing_phase(), ecodrive::SailingPhase::aborted);
+    CHECK(!coasting.is_cruise_sailing_pending());
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+
+    // An aborted transaction can be followed by a fresh entry.
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 23.5f, 1300.0f, 22.0f, config, quiet_log));
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::neutral_entry_pending);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK(event.value_bool.value != 0);
+
+    coasting.on_shift_confirmed(
+        input, ecodrive::ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::neutral_sailing);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // A telemetry-only reset preserves the real Automatic handoff contract.
+    coasting.reset();
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::neutral_sailing);
+    CHECK(coasting.is_cruise_sailing());
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    // Input-device inactivity is an explicit lifecycle boundary: abandon the
+    // handoff, rather than pretending the mode key was reversed or confirmed.
+    coasting.reset(false);
+    CHECK_EQ(coasting.sailing_phase(), ecodrive::SailingPhase::idle);
+    CHECK(!coasting.is_cruise_sailing_pending());
+    CHECK(!coasting.is_cruise_sailing());
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK(!coasting.is_post_neutral_recovery());
+}
+
+
+TEST_CASE(cruise_sailing_phase_machine_preserves_explicit_cruise_cancellation)
+{
+    ecodrive::Config config;
+    ecodrive::InputDevice input;
+    ecodrive::CoastingController coasting;
+    const ecodrive::PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 23.5f, 1300.0f, 22.0f, config, quiet_log));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    coasting.on_shift_confirmed(
+        input, ecodrive::ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+
+    // The game can re-enable cruise after Neutral has settled. A later
+    // disable is then an observed driver cancellation, unlike the expected
+    // disable that can accompany the Neutral entry itself.
+    coasting.observe_cruise_state(true);
+    coasting.observe_cruise_state(false);
+    CHECK(coasting.cruise_was_active_during_sailing());
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 23.5f, 0.0f, 0.0f, false, false, false, context));
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::neutral_sailing);
+
+    coasting.start_restore_if_needed(
+        input, 0, 23.5f, 0.20f, false, true, false,
+        1, 6, config, quiet_log, context);
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::automatic_selection_pending);
+    CHECK(coasting.is_restore_in_progress());
+
+    const int safe_gear = coasting.restore_target_gear();
+    CHECK(safe_gear >= 1);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, safe_gear, 6, 23.5f, config, quiet_log);
+
+    CHECK_EQ(
+        coasting.sailing_phase(),
+        ecodrive::SailingPhase::post_neutral_recovery);
+    CHECK(!coasting.is_cruise_resume_pending());
+    CHECK(!input.cruise_resume_pending());
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
