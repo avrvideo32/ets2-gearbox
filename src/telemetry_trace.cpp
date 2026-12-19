@@ -201,13 +201,13 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
     write_json_float(output, frame.speed_delta_mps);
     output << ",\"effective_throttle\":";
     write_json_float(output, frame.effective_throttle);
-    output << ",\"driver_throttle\":";
+    output << ",\"driver_throttle_available\":";
     write_json_float(output, frame.driver_throttle);
     output << ",\"brake\":";
     write_json_float(output, frame.brake);
     output << ",\"effective_clutch\":";
     write_json_float(output, frame.effective_clutch);
-    output << ",\"driver_clutch\":";
+    output << ",\"driver_clutch_available\":";
     write_json_float(output, frame.driver_clutch);
     output << ",\"cruise_target_mps\":";
     write_json_float(output, frame.cruise_target_mps);
@@ -229,13 +229,13 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
     output << ",\"availability\":{"
         << "\"driver_throttle\":" << (frame.driver_throttle_available ? "true" : "false")
         << ",\"driver_clutch\":" << (frame.driver_clutch_available ? "true" : "false")
-        << ",\"fuel\":" << (frame.fuel_available ? "true" : "false")
-        << ",\"acceleration\":" << (frame.acceleration_available ? "true" : "false")
-        << ",\"cruise\":" << (frame.cruise_available ? "true" : "false")
-        << ",\"speed_limit\":" << (frame.speed_limit_available ? "true" : "false")
-        << ",\"grade\":" << (frame.grade_available ? "true" : "false")
-        << ",\"retarder\":" << (frame.retarder_available ? "true" : "false")
-        << ",\"motor_brake\":" << (frame.motor_brake_available ? "true" : "false")
+        << ",\"fuel_available\":" << (frame.fuel_available ? "true" : "false")
+        << ",\"acceleration_available\":" << (frame.acceleration_available ? "true" : "false")
+        << ",\"cruise_available\":" << (frame.cruise_available ? "true" : "false")
+        << ",\"speed_limit_available\":" << (frame.speed_limit_available ? "true" : "false")
+        << ",\"grade_available\":" << (frame.grade_available ? "true" : "false")
+        << ",\"retarder_available\":" << (frame.retarder_available ? "true" : "false")
+        << ",\"motor_brake_available\":" << (frame.motor_brake_available ? "true" : "false")
         << ",\"truck_configuration_complete\":" << (frame.truck_configuration_complete ? "true" : "false")
         << ",\"input_device_active\":" << (frame.input_device_active ? "true" : "false")
         << '}';
