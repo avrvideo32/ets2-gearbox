@@ -147,12 +147,13 @@ public:
         for (std::size_t i = 0; i < intent_count; ++i)
             output.intents.push_back(intents[i].command);
 
+        std::vector<std::string> frame_edges;
         scs_input_event_t event{};
         scs_result_t result = input.handle_event(
             &event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame);
         while (result == SCS_RESULT_ok)
         {
-            output.edges.push_back(
+            frame_edges.push_back(
                 std::to_string(event.input_index) +
                 (event.value_bool.value ? "+" : "-"));
             result = input.handle_event(&event, 0);
@@ -163,13 +164,14 @@ public:
         const std::size_t event_count =
             input.drain_emitted_events(events, 16, dropped_events);
         require(dropped_events == 0, "emitted-event ring overflowed");
-        require(event_count == output.edges.size(), "fake host and emitted-event journal diverged");
+        require(event_count == frame_edges.size(), "fake host and emitted-event journal diverged");
         for (std::size_t i = 0; i < event_count; ++i)
         {
             const std::string expected = std::to_string(events[i].input_index) +
                 (events[i].pressed ? "+" : "-");
-            require(expected == output.edges[i], "emitted-event edge order changed");
+            require(expected == frame_edges[i], "emitted-event edge order changed");
         }
+        output.edges.insert(output.edges.end(), frame_edges.begin(), frame_edges.end());
     }
 
     ReplayOutput output;
@@ -214,6 +216,50 @@ ReplayOutput run_in_gear_coast()
     require(replay.output.intents.front() ==
         static_cast<int>(InputDevice::Command::gear_down),
         "in-gear coast golden intent changed");
+    return replay.output;
+}
+
+ReplayOutput run_multi_upshift_burst()
+{
+    ReplayHarness replay;
+    auto frame = make_frame(3, 1900.0f, 15.0f, 0.80f, 0.0f, 0.0f);
+    frame.config.multi_upshift_enabled = true;
+    frame.config.multi_upshift_max_gear = 5;
+    frame.config.skip_upshift_max_cargo_kg = 50000.0f;
+
+    // The two-step burst must be driven through the production frame
+    // processor and the fake SCS poll callback. Game gear readback is fed
+    // back only after each corresponding gear-up pulse.
+    replay.run(frame); // clutch PRESS
+    replay.run(frame); // clutch settle
+    replay.run(frame); // first gear-up PRESS
+
+    auto intermediate = make_frame(4, 1425.0f, 15.0f, 0.80f, 0.0f, 0.0f);
+    intermediate.previous_gear = 3;
+    intermediate.config.multi_upshift_enabled = true;
+    intermediate.config.multi_upshift_max_gear = 5;
+    intermediate.config.skip_upshift_max_cargo_kg = 50000.0f;
+    replay.run(intermediate); // first gear-up RELEASE; gear 4 acknowledged
+    replay.run(intermediate); // inter-pulse gap
+    replay.run(intermediate); // second gear-up PRESS
+
+    auto target = make_frame(5, 1108.0f, 15.0f, 0.80f, 0.0f, 0.0f);
+    target.previous_gear = 4;
+    target.config.multi_upshift_enabled = true;
+    target.config.multi_upshift_max_gear = 5;
+    target.config.skip_upshift_max_cargo_kg = 50000.0f;
+    replay.run(target); // second gear-up RELEASE; final gear readback
+    replay.run(target); // confirm completion and release burst clutch
+
+    require(replay.output.intents.size() == 1,
+        "multi-upshift did not produce exactly one burst intent");
+    require(replay.output.intents.front() ==
+        static_cast<int>(InputDevice::Command::gear_up),
+        "multi-upshift burst intent changed");
+    const std::vector<std::string> expected{
+        "4+", "0+", "0-", "0+", "0-", "4-"};
+    require(replay.output.edges == expected,
+        "multi-upshift clutch/gear pulse sequence changed");
     return replay.output;
 }
 
@@ -263,14 +309,19 @@ int main()
         require(coast_a.serialize() == coast_b.serialize(),
             "coasting replay was not deterministic");
 
+        const auto burst_a = run_multi_upshift_burst();
+        const auto burst_b = run_multi_upshift_burst();
+        require(burst_a.serialize() == burst_b.serialize(),
+            "multi-upshift burst replay was not deterministic");
+
         const auto sailing_a = run_cruise_sailing();
         const auto sailing_b = run_cruise_sailing();
         require(sailing_a.serialize() == sailing_b.serialize(),
             "cruise-sailing replay was not deterministic");
 
         verify_lifecycle_rejections();
-        std::cout << "[replay-golden] normal shift, in-gear coast, cruise sailing, "
-                     "stale telemetry and input inactivity passed\n";
+        std::cout << "[replay-golden] normal shift, multi-upshift burst, in-gear coast, "
+                     "cruise sailing, stale telemetry and input inactivity passed\n";
         return 0;
     }
     catch (const std::exception& error)
