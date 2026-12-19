@@ -152,7 +152,7 @@ void Telemetry::require_gearbox_mode_resync_after_input_interruption()
     gearbox_mode_resync_required_ = true;
     gearbox_mode_resync_block_logged_ = true;
     log(
-        "EcoDrive: SCS input stopped during an Automatic gearbox handoff; the actual ETS2 mode is unknown. Automatic shifting is locked out. Stop, confirm Sequential and a forward gear in-game, then increment gearbox_mode_resync_request.",
+        "EcoDrive: SCS input stopped during an unfinished Neutral/gearbox recovery; the actual ETS2 mode may be uncertain. Automatic shifting is locked out. Stop, confirm Sequential and a forward gear in-game, then increment gearbox_mode_resync_request.",
         FileLogSeverity::warning);
 }
 
