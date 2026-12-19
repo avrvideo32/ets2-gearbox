@@ -13882,6 +13882,58 @@ TEST_CASE(truck_knowledge_persists_passive_shift_quality_by_purpose_and_gear_pai
 }
 
 
+
+TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_guidance)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "quality-guidance";
+    descriptor.forward_gears = 4;
+    descriptor.differential_ratio = 3.10f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {4.0f, 2.8f, 1.8f, 1.2f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+
+    ShiftQualityEvaluator::CompletedScore good;
+    good.purpose = ShiftPurpose::cruise_economy;
+    good.from_gear = 2;
+    good.to_gear = 3;
+    good.score = 96.0f;
+    good.minimum_rpm = 1050.0f;
+    good.peak_rpm = 1500.0f;
+    good.net_speed_change_mps = 0.20f;
+    good.rpm_limit = 2300.0f;
+    good.grade_percent = 1.0f;
+    good.cargo_mass_kg = 18000.0f;
+    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, good));
+
+    bool qualified = false;
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -15.0f, 0.001f);
+    CHECK(qualified);
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 5.0f, 18000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(!qualified);
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 45000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(!qualified);
+
+    ShiftQualityEvaluator::CompletedScore poor = good;
+    poor.from_gear = 3; poor.to_gear = 4; poor.score = 45.0f;
+    poor.minimum_rpm = 700.0f; poor.peak_rpm = 2200.0f;
+    poor.net_speed_change_mps = -0.40f;
+    poor.low_rpm = true; poor.speed_loss = true; poor.weak_acceleration = true;
+    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 25.0f, 0.001f);
+    CHECK(qualified);
+
+    // Load-downshift evidence must never tune a cruise upshift.
+    poor.purpose = ShiftPurpose::load_downshift;
+    poor.from_gear = 2; poor.to_gear = 3;
+    for (int i = 0; i < 12; ++i) CHECK(catalog.record_shift_quality(card, poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -15.0f, 0.001f);
+    CHECK(qualified);
+}
+
+
 TEST_CASE(truck_knowledge_v2_gear_profiles_migrate_without_untrusted_quality_data)
 {
     std::istringstream legacy(
@@ -16287,55 +16339,4 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     legacy_backup.restore();
     input.shutdown();
     std::cerr << "[PROFILE ADMIN] test cleanup complete\n";
-}
-
-
-TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_guidance)
-{
-    TruckKnowledgeCatalog catalog;
-    TruckKnowledgeDescriptor descriptor;
-    descriptor.identity = "quality-guidance";
-    descriptor.forward_gears = 4;
-    descriptor.differential_ratio = 3.10f;
-    descriptor.rpm_limit = 2300.0f;
-    descriptor.forward_ratios = {4.0f, 2.8f, 1.8f, 1.2f};
-    const std::size_t card = catalog.upsert(descriptor);
-    CHECK(card != TruckKnowledgeCatalog::invalid_index());
-
-    ShiftQualityEvaluator::CompletedScore good;
-    good.purpose = ShiftPurpose::cruise_economy;
-    good.from_gear = 2;
-    good.to_gear = 3;
-    good.score = 96.0f;
-    good.minimum_rpm = 1050.0f;
-    good.peak_rpm = 1500.0f;
-    good.net_speed_change_mps = 0.20f;
-    good.rpm_limit = 2300.0f;
-    good.grade_percent = 1.0f;
-    good.cargo_mass_kg = 18000.0f;
-    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, good));
-
-    bool qualified = false;
-    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -15.0f, 0.001f);
-    CHECK(qualified);
-    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 5.0f, 18000.0f, &qualified), 0.0f, 0.001f);
-    CHECK(!qualified);
-    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 45000.0f, &qualified), 0.0f, 0.001f);
-    CHECK(!qualified);
-
-    ShiftQualityEvaluator::CompletedScore poor = good;
-    poor.from_gear = 3; poor.to_gear = 4; poor.score = 45.0f;
-    poor.minimum_rpm = 700.0f; poor.peak_rpm = 2200.0f;
-    poor.net_speed_change_mps = -0.40f;
-    poor.low_rpm = true; poor.speed_loss = true; poor.weak_acceleration = true;
-    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, poor));
-    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 25.0f, 0.001f);
-    CHECK(qualified);
-
-    // Load-downshift evidence must never tune a cruise upshift.
-    poor.purpose = ShiftPurpose::load_downshift;
-    poor.from_gear = 2; poor.to_gear = 3;
-    for (int i = 0; i < 12; ++i) CHECK(catalog.record_shift_quality(card, poor));
-    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -15.0f, 0.001f);
-    CHECK(qualified);
 }
