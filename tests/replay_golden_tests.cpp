@@ -147,12 +147,13 @@ public:
         for (std::size_t i = 0; i < intent_count; ++i)
             output.intents.push_back(intents[i].command);
 
+        std::vector<std::string> frame_edges;
         scs_input_event_t event{};
         scs_result_t result = input.handle_event(
             &event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame);
         while (result == SCS_RESULT_ok)
         {
-            output.edges.push_back(
+            frame_edges.push_back(
                 std::to_string(event.input_index) +
                 (event.value_bool.value ? "+" : "-"));
             result = input.handle_event(&event, 0);
@@ -163,13 +164,14 @@ public:
         const std::size_t event_count =
             input.drain_emitted_events(events, 16, dropped_events);
         require(dropped_events == 0, "emitted-event ring overflowed");
-        require(event_count == output.edges.size(), "fake host and emitted-event journal diverged");
+        require(event_count == frame_edges.size(), "fake host and emitted-event journal diverged");
         for (std::size_t i = 0; i < event_count; ++i)
         {
             const std::string expected = std::to_string(events[i].input_index) +
                 (events[i].pressed ? "+" : "-");
-            require(expected == output.edges[i], "emitted-event edge order changed");
+            require(expected == frame_edges[i], "emitted-event edge order changed");
         }
+        output.edges.insert(output.edges.end(), frame_edges.begin(), frame_edges.end());
     }
 
     ReplayOutput output;
