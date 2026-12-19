@@ -5774,6 +5774,29 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
+
+    // A telemetry pause preserves the Neutral handoff but must restart the
+    // speed-limit debounce so stale elapsed time cannot accumulate.
+    InputDevice paused_input;
+    CoastingController paused_coasting;
+    CHECK(paused_coasting.start_cruise_sailing(
+        paused_input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    paused_coasting.on_shift_confirmed(
+        paused_input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK(!paused_coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 3.0f, true, false, false, &reason, &safety_exit,
+        true, 0.10f));
+    paused_coasting.reset(true);
+    CHECK(paused_coasting.is_cruise_sailing());
+    CHECK(!paused_coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 3.0f, true, false, false, &reason, &safety_exit,
+        true, 0.10f));
+    CHECK(paused_coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 1.0f, true, false, false, &reason, &safety_exit,
+        true, 0.10f));
 }
 
 TEST_CASE(cruise_sailing_speed_limit_exit_ignores_disabled_or_stale_limit_data)
