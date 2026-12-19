@@ -19,6 +19,7 @@ Testing/
 /ecodrive-learning-*.dat
 /ecodrive-trucks.dat
 ecodrive-pending-saves.dat
+ecodrive-exports/
 
 # Runtime logs, trace generations and temporary files (including nested paths)
 *.log
