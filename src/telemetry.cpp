@@ -2336,7 +2336,11 @@ void Telemetry::on_frame_end()
         char trip_fuel_text[40];
         char acceleration_text[48];
         char pitch_grade_text[48];
-        if (grade_fresh)
+        if (!config_.grade_detection_enabled)
+            std::snprintf(pitch_grade_text, sizeof(pitch_grade_text),
+                grade_fresh ? "%.1f%% (disabled; unvalidated)" : "N/A (disabled; unvalidated)",
+                pitch_grade_percent);
+        else if (grade_fresh)
             std::snprintf(pitch_grade_text, sizeof(pitch_grade_text),
                 "%.1f%% (unvalidated)", pitch_grade_percent);
         else
