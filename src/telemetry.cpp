@@ -1,3 +1,4 @@
+#include "core_build_contract.h"
 #include "telemetry.h"
 #include "input_device.h"
 #include "common/scssdk_telemetry_common_configs.h"

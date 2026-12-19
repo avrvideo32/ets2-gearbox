@@ -189,6 +189,12 @@ The SCS input callback writes each emitted press/release to a fixed 64-event rin
 
 The trace currently provides the input record needed for diagnostics and later deterministic replay. It is not itself a replay engine: the stateful sampling, acknowledgement and decision portions of `Telemetry::on_frame_end` still need to be extracted behind a reusable frame-processing interface so replay can call the exact runtime decision code without assigning gear values directly.
 
+## Build targets and plugin boundary
+
+The project builds the controller and supporting implementation once as the `ecodrive_core` static library. The `ecodrive` Windows DLL contains only the SCS Input/Telemetry lifecycle entry points from `src/plugin.cpp` and links the core library. The unit-test executable links the same core library and compiles the small plugin wrapper into its test host so the SCS lifecycle callbacks can be exercised against the fake host.
+
+DLL-only compile definitions (`_USRDLL` and `SCS_PLUGIN_EXPORTS`) and the `ecodrive.def` export list are applied only to the DLL target. Compile-time guards reject leakage of those definitions into the core or test host. CTest also inspects the built DLL export table and requires the four SCS entry points. This keeps the core reusable without turning the test executable into a plugin DLL or requiring the game runtime.
+
 ## Persistence recovery
 
 Persistence recovery is record-based after a supported schema header has been accepted. Adaptive profiles are loaded into a temporary bucket table; malformed, out-of-range, duplicate or truncated bucket rows are skipped, while the first occurrence of a bucket index owns that ID. A profile containing rows but no valid bucket is rejected and leaves the current learner unchanged. The truck catalogue similarly maps each original CARD-row ordinal to its compacted in-memory index: malformed or duplicate cards are skipped, and JOB/GEAR rows referencing a rejected, missing or duplicate card are discarded rather than attached to a different truck. Unknown row types are skipped and counted. Invalid headers, stream I/O errors, and files with no usable records fail closed without mutating the current catalogue/profile. Empty header-only snapshots remain valid. Adaptive shift files use schemas v1–v3; the truck-knowledge catalogue uses schemas v1–v4, with schema v4 adding a separate PRIOR provenance row.
