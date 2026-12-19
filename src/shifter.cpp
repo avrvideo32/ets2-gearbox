@@ -1674,15 +1674,39 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     float adaptive_floor = configured_economy_floor;
     if (config.adaptive_learning_enabled)
     {
-        const float quality_nudge = std::clamp(
-            context.shift_quality_cruise_rpm_nudge, -25.0f, 25.0f);
-        if (std::fabs(quality_nudge) > 0.1f)
+        const float quality_nudge = context.shift_quality_cruise_rpm_qualified
+            ? std::clamp(context.shift_quality_cruise_rpm_nudge, -25.0f, 25.0f)
+            : 0.0f;
+        if (context.shift_quality_cruise_rpm_qualified)
         {
-            // These observations overlap the adaptive learner's samples.
-            // Keep its live throttle/speed baseline, but suppress its same-shift
-            // learned adjustment so the quality evidence is not double-counted.
+            // Once the exact-card quality summary qualifies, it owns this
+            // gear-pair recommendation even when the answer is neutral. This
+            // prevents the same evidence being reinterpreted by a second
+            // learner in parallel; the live throttle/speed baseline remains.
             adaptive_floor = learner.calculate_cruise_rpm_floor(
                 g, speed_delta, t, configured_economy_floor, false) + quality_nudge;
+
+            const int nudge_rpm = static_cast<int>(std::lround(quality_nudge));
+            const bool same_pair =
+                last_quality_guidance_from_gear_ == g &&
+                last_quality_guidance_to_gear_ == g + 1;
+            const int previous_nudge = same_pair
+                ? last_quality_guidance_nudge_rpm_ : 0;
+            if ((nudge_rpm != previous_nudge) &&
+                (nudge_rpm != 0 || previous_nudge != 0) && logger)
+            {
+                char message[320];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: shift-quality cruise guidance changed for gear %d -> %d | floor %+d RPM | grade %.1f%% | cargo %.0f kg | exact truck card; ratio and safety gates unchanged",
+                    g, g + 1, nudge_rpm,
+                    context.grade_percent, context.cargo_mass_kg);
+                logger(message);
+            }
+            last_quality_guidance_from_gear_ = g;
+            last_quality_guidance_to_gear_ = g + 1;
+            last_quality_guidance_nudge_rpm_ = nudge_rpm;
+            last_quality_guidance_logged_ = true;
         }
         else
         {
