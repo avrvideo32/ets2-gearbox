@@ -15276,6 +15276,7 @@ TEST_CASE(shifter_applies_only_bounded_shift_quality_cruise_floor_guidance)
         AdaptiveLearner learner;
         PowertrainContext context = standard_powertrain();
         context.shift_quality_cruise_rpm_nudge = quality_nudge;
+        context.shift_quality_cruise_rpm_qualified = true;
         const float rpm = context.calculate_engine_rpm(5, speed);
         shifter.update_automatic_shifter(
             input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
