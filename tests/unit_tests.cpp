@@ -1,3 +1,7 @@
+#if defined(_USRDLL) || defined(SCS_PLUGIN_EXPORTS)
+#error "ecodrive_unit_tests must not inherit plugin DLL export definitions"
+#endif
+
 #include "adaptive_learner.h"
 #include "learning_storage.h"
 #include "truck_knowledge.h"
