@@ -816,6 +816,11 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                     truck_identity_changed =
                         previous_truck_brand != truck_brand_ ||
                         previous_truck_name != truck_name_;
+                else
+                    // If the refreshed callback does not provide enough
+                    // comparable identity fields, fail closed: do not reuse
+                    // a ratio set whose vehicle ownership is now ambiguous.
+                    truck_identity_changed = true;
             }
             const bool was_incomplete =
                 truck_configuration_incomplete_.exchange(
