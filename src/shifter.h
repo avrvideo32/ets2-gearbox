@@ -6,6 +6,7 @@
 #include "shift_quality.h"
 #include <chrono>
 #include <functional>
+#include <vector>
 
 namespace ecodrive
 {
@@ -87,6 +88,14 @@ public:
         const PowertrainContext& context = {});
 
     void set_multi_shift_active(bool active, int start_gear, bool priority = false);
+
+    std::vector<ShiftQualityEvaluator::CompletedScore>
+    take_completed_quality_scores()
+    {
+        std::vector<ShiftQualityEvaluator::CompletedScore> completed;
+        completed.swap(completed_quality_scores_);
+        return completed;
+    }
 
     const std::string& last_trace_decision_code() const noexcept
     {
@@ -251,6 +260,7 @@ private:
     float last_brake_sample_ = 0.0f;
     float last_effective_clutch_ = 0.0f;
     ShiftQualityEvaluator shift_quality_evaluator_{};
+    std::vector<ShiftQualityEvaluator::CompletedScore> completed_quality_scores_;
     std::shared_ptr<const TimeSource> time_source_ = default_time_source();
 };
 
