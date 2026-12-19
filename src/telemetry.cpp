@@ -702,6 +702,10 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
     TruckKnowledgeDescriptor configured_truck_descriptor;
     std::string truck_message;
     bool truck_metadata_ready = false;
+    bool truck_identity_changed = false;
+    std::string previous_truck_brand;
+    std::string previous_truck_name;
+    std::string previous_truck_id;
     std::string job_message;
     float configured_job_cargo_mass_kg = 0.0f;
 
@@ -709,6 +713,9 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (truck_configuration)
         {
+            previous_truck_brand = truck_brand_;
+            previous_truck_name = truck_name_;
+            previous_truck_id = truck_id_;
             truck_brand_.clear();
             truck_name_.clear();
             truck_id_.clear();
@@ -795,6 +802,21 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                 (!truck_brand_.empty() && !truck_name_.empty());
             truck_metadata_ready =
                 has_identity && detected_forward_gears_ > 0;
+            if (truck_metadata_ready &&
+                (!previous_truck_id.empty() ||
+                 (!previous_truck_brand.empty() &&
+                  !previous_truck_name.empty())))
+            {
+                if (!previous_truck_id.empty() && !truck_id_.empty())
+                    truck_identity_changed =
+                        previous_truck_id != truck_id_;
+                else if (!previous_truck_brand.empty() &&
+                         !previous_truck_name.empty() &&
+                         !truck_brand_.empty() && !truck_name_.empty())
+                    truck_identity_changed =
+                        previous_truck_brand != truck_brand_ ||
+                        previous_truck_name != truck_name_;
+            }
             const bool was_incomplete =
                 truck_configuration_incomplete_.exchange(
                     !truck_metadata_ready, std::memory_order_acq_rel);
@@ -887,6 +909,11 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
 
     if (truck_configuration)
     {
+        if (truck_identity_changed)
+        {
+            coasting_.invalidate_cruise_sailing_ratio_snapshot();
+            log("EcoDrive: truck identity changed during recovery; discarding the previous vehicle's cached cruise-sailing ratios.");
+        }
         bool restored_catalog_wheel_radius = false;
         // Fuel values belong to the selected vehicle. Wait for a fresh channel
         // sample instead of comparing the new tank against the previous truck.
@@ -1101,7 +1128,8 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
         {
             cruise_sailing_ratio_warning_active_ = false;
             if (coasting_.start_cruise_sailing(
-                    input_device_, current_gear, speed_abs, rpm, cruise, config_, logger))
+                    input_device_, current_gear, speed_abs, rpm, cruise,
+                    config_, logger, context, max_gear))
             {
                 shift_prog = true;
                 req_gear = 0;
