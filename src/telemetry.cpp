@@ -143,7 +143,7 @@ void Telemetry::require_gearbox_mode_resync_after_input_interruption()
     // An input interruption while Automatic owns a neutral handoff loses the
     // only transaction context EcoDrive had for the game-side mode. Do not
     // resume Sequential commands merely because the semantic device returned.
-    if (!coasting_.is_automatic_gearbox_handoff() ||
+    if (!coasting_.has_unresolved_gearbox_mode_handoff() ||
         gearbox_mode_resync_required_)
     {
         return;
