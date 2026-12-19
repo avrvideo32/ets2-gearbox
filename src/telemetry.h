@@ -242,6 +242,8 @@ private:
     std::atomic<int> gear_{0};
     std::atomic<float> cruise_control_{0.0f};
     std::atomic<float> fuel_{0.0f};
+    // Defaults to 1.0 for games/maps that do not publish local.scale.
+    std::atomic<float> map_scale_{1.0f};
     std::atomic<float> longitudinal_acceleration_{0.0f};
     std::atomic<bool> acceleration_channel_available_{false};
 
