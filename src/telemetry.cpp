@@ -9,6 +9,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <iomanip>
+#include <system_error>
 #include <ctime>
 #include <sstream>
 #include <vector>
@@ -349,6 +352,10 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     // startup or after the Telemetry API is reinitialized.
     last_processed_truck_knowledge_report_request_ =
         config_.truck_knowledge_report_request;
+    last_processed_truck_knowledge_export_request_ =
+        config_.truck_knowledge_export_request;
+    last_processed_truck_knowledge_reset_request_ =
+        config_.truck_knowledge_reset_request;
     open_file_log();
     input_device_.set_logger([this](const char* message) { this->log(message); });
 
@@ -1557,7 +1564,11 @@ void Telemetry::on_frame_end()
             close_file_log();
         else
             open_file_log();
+        // Export precedes reset, so one config save can archive a profile and
+        // then clear it deliberately.
         process_truck_knowledge_report_request();
+        process_truck_knowledge_export_request();
+        process_truck_knowledge_reset_request();
     }
 
     // Observe the disabled state even when the writer has already stopped
@@ -2726,6 +2737,234 @@ void Telemetry::process_truck_knowledge_report_request()
     while (std::getline(lines, line))
         log(line.c_str());
     file_logger_.flush();
+}
+
+
+void Telemetry::process_truck_knowledge_export_request()
+{
+    const unsigned request = config_.truck_knowledge_export_request;
+    if (request == last_processed_truck_knowledge_export_request_)
+        return;
+
+    if (request < last_processed_truck_knowledge_export_request_)
+    {
+        last_processed_truck_knowledge_export_request_ = request;
+        log("EcoDrive: truck_knowledge_export_request decreased; its value is now the counter baseline. Increase it to request the next export.", FileLogSeverity::warning);
+        return;
+    }
+    last_processed_truck_knowledge_export_request_ = request;
+
+    if (truck_configuration_incomplete_.load(std::memory_order_acquire) ||
+        active_truck_card_index_ >= truck_knowledge_catalog_.cards().size() ||
+        learning_file_path_.empty())
+    {
+        log("EcoDrive: active truck profile export unavailable; wait for complete truck/transmission metadata and a saved profile path, then increase truck_knowledge_export_request again.", FileLogSeverity::warning);
+        return;
+    }
+
+    const std::string export_root =
+        persistence_store_.export_directory_path();
+    if (export_root.empty())
+    {
+        log("EcoDrive: could not determine the module-relative export directory.", FileLogSeverity::warning);
+        return;
+    }
+
+    const std::filesystem::path profile_path =
+        native_path_from_utf8(learning_file_path_);
+    const std::string profile_filename =
+        profile_path.filename().u8string();
+    const std::string profile_prefix = "ecodrive-learning-";
+    constexpr std::size_t PROFILE_HASH_HEX_DIGITS = 16;
+    constexpr std::string::size_type PROFILE_SUFFIX_SIZE = 4;
+    if (profile_filename.size() !=
+            profile_prefix.size() + PROFILE_HASH_HEX_DIGITS + PROFILE_SUFFIX_SIZE ||
+        profile_filename.compare(0, profile_prefix.size(), profile_prefix) != 0 ||
+        profile_filename.compare(
+            profile_filename.size() - PROFILE_SUFFIX_SIZE,
+            PROFILE_SUFFIX_SIZE, ".dat") != 0)
+    {
+        log("EcoDrive: active profile export refused because its canonical learning filename is invalid.", FileLogSeverity::warning);
+        return;
+    }
+    const std::string hash_text = profile_filename.substr(
+        profile_prefix.size(), PROFILE_HASH_HEX_DIGITS);
+    const bool valid_hash = std::all_of(
+        hash_text.begin(), hash_text.end(),
+        [](unsigned char character) { return std::isxdigit(character) != 0; });
+    if (!valid_hash)
+    {
+        log("EcoDrive: active profile export refused because its profile hash is invalid.", FileLogSeverity::warning);
+        return;
+    }
+
+    const std::string export_folder_name =
+        "request-" + std::to_string(request) + "-" +
+        profile_filename.substr(0, profile_filename.size() - PROFILE_SUFFIX_SIZE);
+    const std::string export_directory =
+        export_root + export_folder_name + "\\\\";
+    const std::filesystem::path native_export_directory =
+        native_path_from_utf8(export_directory);
+    std::error_code directory_error;
+    if (std::filesystem::exists(native_export_directory, directory_error) ||
+        directory_error)
+    {
+        log("EcoDrive: export folder already exists or could not be inspected; refusing to overwrite an earlier profile archive.", FileLogSeverity::warning);
+        return;
+    }
+    if (!std::filesystem::create_directories(
+            native_export_directory, directory_error) || directory_error)
+    {
+        log("EcoDrive: could not create the active profile export directory.", FileLogSeverity::warning);
+        return;
+    }
+
+    std::ostringstream adaptive_snapshot;
+    if (!adaptive_learner_.save_to_stream(adaptive_snapshot))
+    {
+        log("EcoDrive: could not serialize the active adaptive profile for export.", FileLogSeverity::warning);
+        return;
+    }
+
+    std::ostringstream card_snapshot;
+    if (!truck_knowledge_catalog_.save_card_to_stream(
+            active_truck_card_index_, card_snapshot))
+    {
+        log("EcoDrive: could not serialize the active truck card for export.", FileLogSeverity::warning);
+        return;
+    }
+
+    std::ostringstream report;
+    if (!truck_knowledge_catalog_.write_card_diagnostics(
+            active_truck_card_index_, report))
+    {
+        log("EcoDrive: could not render the active truck report for export.", FileLogSeverity::warning);
+        return;
+    }
+
+    const TruckKnowledgeCard& card =
+        truck_knowledge_catalog_.cards()[active_truck_card_index_];
+    std::ostringstream manifest;
+    manifest
+        << "EcoDrive active truck profile export\n"
+        << "Export request: " << request << '\n'
+        << "Truck identity: " << std::quoted(card.descriptor.identity) << '\n'
+        << "Brand/model: " << std::quoted(card.descriptor.brand) << " / "
+        << std::quoted(card.descriptor.name) << '\n'
+        << "Adaptive file: " << profile_filename
+        << " (ECODRIVE_LEARNING 3)\n"
+        << "Truck card file: ecodrive-truck-card.dat "
+        << "(ECODRIVE_TRUCK_KNOWLEDGE "
+        << TruckKnowledgeCatalog::SCHEMA_VERSION << ", one card only)\n"
+        << "The one-card file is an archive, not a replacement for the live "
+        << "multi-truck ecodrive-trucks.dat catalogue.\n"
+        << "Raw frame telemetry is not exported.\n";
+
+    // The manifest is committed last and is the marker that every export
+    // component was written successfully. The directory is unique per request.
+    const std::string adaptive_path =
+        export_directory + profile_filename;
+    const std::string card_path =
+        export_directory + "ecodrive-truck-card.dat";
+    const std::string report_path =
+        export_directory + "truck-knowledge-report.txt";
+    const std::string manifest_path =
+        export_directory + "README.txt";
+
+    const bool adaptive_saved = persistence_store_.write_atomically(
+        adaptive_path, adaptive_snapshot.str());
+    const bool card_saved = adaptive_saved &&
+        persistence_store_.write_atomically(card_path, card_snapshot.str());
+    const bool report_saved = card_saved &&
+        persistence_store_.write_atomically(report_path, report.str());
+    const bool manifest_saved = report_saved &&
+        persistence_store_.write_atomically(manifest_path, manifest.str());
+    if (!manifest_saved)
+    {
+        log("EcoDrive: active truck export was incomplete; no complete-export manifest was written.", FileLogSeverity::warning);
+        return;
+    }
+
+    const std::string message =
+        "EcoDrive: exported the active adaptive profile and one-card truck snapshot to " +
+        export_directory;
+    log(message.c_str());
+    file_logger_.flush();
+}
+
+void Telemetry::process_truck_knowledge_reset_request()
+{
+    const unsigned request = config_.truck_knowledge_reset_request;
+    if (request == last_processed_truck_knowledge_reset_request_)
+        return;
+
+    if (request < last_processed_truck_knowledge_reset_request_)
+    {
+        last_processed_truck_knowledge_reset_request_ = request;
+        log("EcoDrive: truck_knowledge_reset_request decreased; its value is now the counter baseline. Increase it to request the next reset.", FileLogSeverity::warning);
+        return;
+    }
+    last_processed_truck_knowledge_reset_request_ = request;
+
+    if (truck_configuration_incomplete_.load(std::memory_order_acquire) ||
+        active_truck_card_index_ >= truck_knowledge_catalog_.cards().size() ||
+        learning_file_path_.empty() ||
+        truck_knowledge_file_path_.empty())
+    {
+        log("EcoDrive: active truck profile reset refused because complete truck/transmission metadata or canonical persistence paths are unavailable.", FileLogSeverity::warning);
+        return;
+    }
+
+    // Discard any result completed before the operator's reset so it cannot be
+    // attributed to the freshly cleared card later in the same frame.
+    (void)shifter_.take_completed_quality_scores();
+    shifter_.reset_shift_quality_learning();
+    (void)adaptive_learner_.take_completed_observations();
+
+    if (!truck_knowledge_catalog_.reset_card(active_truck_card_index_))
+    {
+        log("EcoDrive: active truck card could not be reset.", FileLogSeverity::warning);
+        return;
+    }
+
+    adaptive_learner_.reset();
+    adaptive_learner_.set_recommendations_enabled(false);
+    borrowed_adaptive_prior_.reset();
+    borrowed_prior_card_index_ = TruckKnowledgeCatalog::invalid_index();
+
+    last_catalog_observation_count_ = 0;
+    pending_catalog_observations_ = 0;
+    catalog_driving_seconds_remainder_ = 0.0;
+    last_catalog_wheel_radius_ = 0.0f;
+    last_gear_observation_time_ = {};
+    last_learning_save_time_ = time_source_->monotonic_now();
+
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        const PowertrainContext defaults{};
+        powertrain_context_.wheel_radius = defaults.wheel_radius;
+        powertrain_context_.wheel_radius_calibrated = false;
+        powertrain_context_.learned_upshift_rpm_bias = 0.0f;
+        powertrain_context_.borrowed_cruise_rpm_floor_nudge = 0.0f;
+        powertrain_context_.learned_load_downshift_rpm_bias = 0.0f;
+        powertrain_context_.learned_upshift_confidence = 0.0f;
+        powertrain_context_.learned_downshift_confidence = 0.0f;
+        powertrain_context_.learned_upshift_samples = 0;
+        powertrain_context_.learned_downshift_samples = 0;
+    }
+
+    // Explicitly write a valid empty profile snapshot. save_learning_for_current_truck()
+    // skips empty learners, which would allow the old file to return next launch.
+    std::ostringstream empty_adaptive_snapshot;
+    if (!adaptive_learner_.save_to_stream(empty_adaptive_snapshot) ||
+        !persistence_store_.save_snapshot(
+            learning_file_path_, empty_adaptive_snapshot.str()))
+    {
+        log("EcoDrive: reset adaptive profile queued for durable retry.", FileLogSeverity::warning);
+    }
+
+    save_truck_knowledge_catalog();
+    log("EcoDrive: reset learned data for the active truck/transmission profile only. Its identity and ratios, other truck cards, and legacy profile files were preserved.");
 }
 
 void Telemetry::record_completed_shift_quality()
