@@ -2539,7 +2539,7 @@ TEST_CASE(config_load_from_utf8_path_supports_non_ascii_directory)
     {
         std::ofstream output(native_path_from_utf8(path.u8string()));
         CHECK(output.is_open());
-        output << "upshift_rpm=1650\\n";
+        output << "upshift_rpm=1650\n";
     }
 
     Config config;
