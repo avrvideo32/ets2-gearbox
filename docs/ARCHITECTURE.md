@@ -119,7 +119,7 @@ directories.
 | File | Responsibility |
 | --- | --- |
 | `plugin.cpp` | SCS plugin lifecycle and exported entry points. |
-| `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots, frame-end orchestration, configuration events, and service coordination. |
+| `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots and freshness gates, configuration events, lifecycle coordination, persistence, and trace capture. |
 | `frame_processor.h/.cpp` | SCS-independent per-frame controller sequencing, shift arbitration, and gear/input acknowledgement processing over an explicit telemetry snapshot. |
 | `file_logger.h/.cpp` | Bounded `ecodrive.log` output, severity-aware flush policy, one-file rotation, and lifecycle flushing. |
 | `persistence_store.h/.cpp` | UTF-8 module-relative paths, binary reads, atomic snapshot writes, and deferred-write retries. |
