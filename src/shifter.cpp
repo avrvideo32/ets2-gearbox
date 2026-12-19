@@ -6,11 +6,37 @@
 #include <cstdio>
 #include <algorithm>
 #include <limits>
+#include <cstring>
 
 namespace ecodrive
 {
 namespace
 {
+const char* multi_upshift_rejection_code(const char* reason)
+{
+    if (!reason) return "skip_shift.rejected.no_safe_candidate";
+    if (std::strcmp(reason, "multi-upshift feature disabled") == 0)
+        return "skip_shift.rejected.disabled";
+    if (std::strcmp(reason, "destination ceiling leaves no skip gear") == 0 ||
+        std::strcmp(reason, "three-step burst ceiling leaves no candidate") == 0)
+        return "skip_shift.rejected.destination_limit";
+    if (std::strcmp(reason, "current gear ratio unavailable") == 0 ||
+        std::strcmp(reason, "current gear ratio invalid") == 0 ||
+        std::strcmp(reason, "one or more intermediate ratios are missing") == 0)
+        return "skip_shift.rejected.ratio_unavailable";
+    if (std::strcmp(reason, "strong-throttle gate not met") == 0)
+        return "skip_shift.rejected.throttle_gate";
+    if (std::strcmp(reason, "cargo mass exceeds skip-upshift limit") == 0)
+        return "skip_shift.rejected.cargo_limit";
+    if (std::strcmp(reason, "positive-speed-trend gate not met") == 0)
+        return "skip_shift.rejected.speed_trend";
+    if (std::strcmp(reason, "engine RPM limit leaves no safe landing window") == 0)
+        return "skip_shift.rejected.rpm_window";
+    if (std::strcmp(reason, "ratio-derived landing window is infeasible") == 0)
+        return "skip_shift.rejected.landing_window";
+    return "skip_shift.rejected.no_safe_candidate";
+}
+
 // Allow ordinary gear changes up to two seconds to reach telemetry. Multi-step
 // shifts still send only one command per acknowledgement, so this longer
 // window cannot queue or overshoot additional gear changes.
@@ -429,6 +455,19 @@ void Shifter::set_multi_shift_active(bool active, int start_gear, bool priority)
     }
 }
 
+
+void Shifter::record_trace_decision(const char* code)
+{
+    last_trace_decision_code_ = code && *code ? code : "shift.decision.unspecified";
+    ++trace_decision_sequence_;
+}
+
+void Shifter::record_trace_skip_rejection(const char* code)
+{
+    last_trace_skip_rejection_code_ =
+        code && *code ? code : "skip_shift.rejected.unspecified";
+    ++trace_skip_rejection_sequence_;
+}
 
 void Shifter::reset_multi_upshift_burst_state()
 {
@@ -937,6 +976,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     {
         if (input.request_command(InputDevice::Command::gear_up))
         {
+            record_trace_decision("shift.accepted.minimum_gear_correction");
             shift_in_progress_ = true;
             requested_gear_ = g + 1;
             shift_purpose_ = ShiftPurpose::automatic;
@@ -1064,6 +1104,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (!input.request_command(InputDevice::Command::gear_down))
             return false;
 
+        record_trace_decision("shift.accepted.downshift");
         shift_in_progress_ = true;
         requested_gear_ = target_gear;
         shift_purpose_ = purpose;
@@ -1406,6 +1447,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 if (input.request_gear_burst(
                         InputDevice::Command::gear_up, steps))
                 {
+                    record_trace_decision("shift.accepted.multi_upshift");
                     shift_in_progress_ = true;
                     requested_gear_ = plan.target_gear;
                     shift_purpose_ = ShiftPurpose::automatic;
@@ -1464,6 +1506,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                  config.shift_logging && logger &&
                  multi_upshift_log_cooldown_updates_ <= 0.0f)
         {
+            record_trace_skip_rejection(multi_upshift_rejection_code(rejection_reason));
             char message[192];
             std::snprintf(
                 message, sizeof(message),
@@ -1478,6 +1521,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (input_slots_idle &&
             input.request_command(InputDevice::Command::gear_up))
         {
+            record_trace_decision("shift.accepted.upshift");
             last_automatic_shift_time_ = now;
             shift_in_progress_ = true;
             requested_gear_ = g + 1;
@@ -1557,6 +1601,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         !failed_gear_blocked;
     if (economy_allowed && input.request_command(InputDevice::Command::gear_up))
     {
+        record_trace_decision("shift.accepted.cruise_economy_upshift");
         last_automatic_shift_time_ = now;
         shift_in_progress_ = true;
         requested_gear_ = g + 1;
