@@ -818,6 +818,55 @@ public:
         return true;
     }
 
+    // Turn repeated, completed cruise-economy shift outcomes into a small
+    // exact-card RPM-floor recommendation. Other shift purposes never affect
+    // this recommendation. Grade and cargo must remain close to the evidence
+    // that produced it; sparse or mixed evidence returns zero.
+    float cruise_quality_rpm_nudge(
+        std::size_t index, int from_gear, int to_gear,
+        float grade_percent, float cargo_mass_kg,
+        bool* qualified = nullptr) const
+    {
+        if (qualified) *qualified = false;
+        if (index >= cards_.size() || from_gear < 1 || to_gear != from_gear + 1 ||
+            !std::isfinite(grade_percent) || std::fabs(grade_percent) > 25.0f ||
+            !std::isfinite(cargo_mass_kg) || cargo_mass_kg < 0.0f ||
+            cargo_mass_kg > 1000000.0f)
+            return 0.0f;
+        const auto& summaries = cards_[index].shift_quality;
+        const auto found = std::find_if(
+            summaries.begin(), summaries.end(),
+            [from_gear, to_gear](const TruckShiftQuality& value)
+            {
+                return value.purpose == ShiftPurpose::cruise_economy &&
+                       value.from_gear == from_gear && value.to_gear == to_gear;
+            });
+        constexpr std::uint64_t MIN_QUALITY_SAMPLES = 8;
+        if (found == summaries.end() || found->completed < MIN_QUALITY_SAMPLES ||
+            !std::isfinite(found->average_score) ||
+            !std::isfinite(found->average_grade_percent) ||
+            !std::isfinite(found->average_cargo_mass_kg) ||
+            std::fabs(found->average_grade_percent - grade_percent) > 2.0f)
+            return 0.0f;
+        const double cargo_tolerance = std::max(5000.0, cargo_mass_kg * 0.35);
+        if (std::fabs(found->average_cargo_mass_kg - cargo_mass_kg) > cargo_tolerance)
+            return 0.0f;
+        if (qualified) *qualified = true;
+        const double count = static_cast<double>(found->completed);
+        const double poor_rate = static_cast<double>(found->poor) / count;
+        const double speed_loss_rate = static_cast<double>(found->speed_loss) / count;
+        const double weak_acceleration_rate =
+            static_cast<double>(found->weak_acceleration) / count;
+        if (found->average_score < 65.0 || poor_rate >= 0.35 ||
+            speed_loss_rate >= 0.40 || weak_acceleration_rate >= 0.40)
+            return 25.0f;
+        if (found->average_score >= 90.0 && poor_rate <= 0.10 &&
+            speed_loss_rate <= 0.10 && weak_acceleration_rate <= 0.10 &&
+            found->quick_reversals == 0)
+            return -15.0f;
+        return 0.0f;
+    }
+
     // Compare adjacent gears only within the active truck card, cargo band,
     // grade band, throttle range and expected RPM range. The returned biases
     // are deliberately small: live safety and anti-hunting gates stay in charge.
