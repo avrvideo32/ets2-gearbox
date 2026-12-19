@@ -281,9 +281,9 @@ int main()
         }
     }
 
-    if (docs.find("\`truck_knowledge_report_request\`") == std::string::npos ||
-        docs.find("\`truck_knowledge_export_request\`") == std::string::npos ||
-        docs.find("\`truck_knowledge_reset_request\`") == std::string::npos)
+    if (docs.find("`truck_knowledge_report_request`") == std::string::npos ||
+        docs.find("`truck_knowledge_export_request`") == std::string::npos ||
+        docs.find("`truck_knowledge_reset_request`") == std::string::npos)
     {
         std::cerr << "Missing truck knowledge report/export/reset counter documentation\n";
         ++failures;
