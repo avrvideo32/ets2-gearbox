@@ -945,6 +945,182 @@ public:
         return total;
     }
 
+    // Render an explicit, read-only snapshot of one truck card. This is
+    // intended for operator diagnostics and deliberately has no controller
+    // consumers. It reports aggregates only; raw frame telemetry is not kept.
+    bool write_card_diagnostics(std::size_t index, std::ostream& stream) const
+    {
+        if (index >= cards_.size())
+            return false;
+
+        const TruckKnowledgeCard& card = cards_[index];
+        const TruckKnowledgeDescriptor& descriptor = card.descriptor;
+        stream.imbue(std::locale::classic());
+        stream << std::fixed << std::setprecision(2);
+        stream << "Truck knowledge report | schema v" << SCHEMA_VERSION << '\n';
+        stream << "Identity: " << std::quoted(descriptor.identity)
+               << " | brand: " << std::quoted(descriptor.brand)
+               << " | model: " << std::quoted(descriptor.name) << '\n';
+        stream << "Transmission: " << descriptor.forward_gears
+               << " forward gears | differential "
+               << descriptor.differential_ratio << " | RPM limit "
+               << descriptor.rpm_limit << " | ratios";
+        for (std::size_t gear = 0; gear <
+             static_cast<std::size_t>(descriptor.forward_gears); ++gear)
+        {
+            stream << ' ' << (gear + 1) << '=';
+            if (gear < descriptor.forward_ratios.size() &&
+                std::isfinite(descriptor.forward_ratios[gear]) &&
+                descriptor.forward_ratios[gear] > 0.001f)
+                stream << descriptor.forward_ratios[gear];
+            else
+                stream << "unknown";
+        }
+        stream << '\n';
+
+        stream << "Learning: " << card.valid_driving_seconds
+               << '/' << NEW_TRUCK_TRAINING_SECONDS << " valid driving seconds | "
+               << card.accepted_observations << '/'
+               << NEW_TRUCK_MIN_OBSERVATIONS << " accepted observations | warm-up "
+               << (training_complete(index) ? "complete" : "in progress") << '\n';
+        stream << "Wheel calibration: ";
+        if (card.wheel_radius_samples > 0)
+            stream << card.calibrated_wheel_radius << " m from "
+                   << card.wheel_radius_samples << " samples\n";
+        else
+            stream << "not calibrated\n";
+
+        if (!card.borrowed_source_identity.empty())
+        {
+            stream << "Borrowed-prior provenance: "
+                   << std::quoted(card.borrowed_source_identity)
+                   << " | confidence " << card.borrowed_confidence
+                   << " | similarity " << card.borrowed_similarity_score
+                   << " | evidence age " << card.borrowed_evidence_age_seconds
+                   << " seconds\n";
+        }
+
+        stream << "Cargo/job history (band: jobs, observations, average speed loss m/s):\n";
+        for (std::size_t band = 0; band < card.load_history.size(); ++band)
+        {
+            const TruckJobKnowledge& job = card.load_history[band];
+            if (job.jobs == 0 && job.observations == 0)
+                continue;
+            stream << "  load " << band << ": " << job.jobs << ", "
+                   << job.observations << ", " << job.average_speed_loss << '\n';
+        }
+
+        stream << "Per-gear observations (gear: samples, avg RPM, avg acceleration m/s^2, quality samples):\n";
+        for (std::size_t gear = 0; gear <
+             static_cast<std::size_t>(descriptor.forward_gears); ++gear)
+        {
+            std::uint64_t samples = 0;
+            std::uint64_t quality_samples = 0;
+            long double rpm_sum = 0.0L;
+            long double acceleration_sum = 0.0L;
+            long double quality_acceleration_sum = 0.0L;
+            for (const auto& load : card.gear_performance[gear])
+            {
+                for (const TruckGearPerformance& performance : load)
+                {
+                    samples = saturating_add(samples, performance.samples);
+                    quality_samples = saturating_add(
+                        quality_samples, performance.quality_samples);
+                    rpm_sum += static_cast<long double>(
+                        performance.average_rpm) * performance.samples;
+                    acceleration_sum += static_cast<long double>(
+                        performance.average_acceleration_mps2) *
+                        performance.samples;
+                    quality_acceleration_sum += static_cast<long double>(
+                        performance.quality_mean_acceleration_mps2) *
+                        performance.quality_samples;
+                }
+            }
+            if (samples == 0 && quality_samples == 0)
+                continue;
+            stream << "  gear " << (gear + 1) << ": " << samples << ", ";
+            if (samples > 0)
+                stream << static_cast<double>(rpm_sum / samples) << ", "
+                       << static_cast<double>(acceleration_sum / samples);
+            else
+                stream << "n/a, n/a";
+            stream << ", " << quality_samples;
+            if (quality_samples > 0)
+                stream << " (avg acceleration "
+                       << static_cast<double>(
+                              quality_acceleration_sum / quality_samples)
+                       << ')';
+            stream << '\n';
+        }
+
+        std::uint64_t completed = 0;
+        std::uint64_t poor = 0;
+        std::uint64_t low_rpm = 0;
+        std::uint64_t high_rpm = 0;
+        std::uint64_t speed_loss = 0;
+        std::uint64_t weak_acceleration = 0;
+        std::uint64_t quick_reversals = 0;
+        long double score_sum = 0.0L;
+        for (const TruckShiftQuality& quality : card.shift_quality)
+        {
+            completed = saturating_add(completed, quality.completed);
+            poor = saturating_add(poor, quality.poor);
+            low_rpm = saturating_add(low_rpm, quality.low_rpm);
+            high_rpm = saturating_add(high_rpm, quality.high_rpm);
+            speed_loss = saturating_add(speed_loss, quality.speed_loss);
+            weak_acceleration = saturating_add(
+                weak_acceleration, quality.weak_acceleration);
+            quick_reversals = saturating_add(
+                quick_reversals, quality.quick_reversals);
+            score_sum += static_cast<long double>(quality.average_score) *
+                         quality.completed;
+        }
+
+        stream << "Shift quality: " << completed << " completed across "
+               << card.shift_quality.size() << " purpose/gear buckets"
+               << " | poor " << poor << " | avg score ";
+        if (completed > 0)
+            stream << static_cast<double>(score_sum / completed);
+        else
+            stream << "n/a";
+        stream << " | low RPM " << low_rpm << " | high RPM " << high_rpm
+               << " | speed loss " << speed_loss
+               << " | weak acceleration " << weak_acceleration
+               << " | quick reversals " << quick_reversals << '\n';
+
+        const auto purpose_name = [](ShiftPurpose purpose) -> const char*
+        {
+            switch (purpose)
+            {
+            case ShiftPurpose::automatic: return "automatic";
+            case ShiftPurpose::brake_downshift: return "brake";
+            case ShiftPurpose::load_downshift: return "load";
+            case ShiftPurpose::retarder_downshift: return "retarder";
+            case ShiftPurpose::cruise_economy: return "cruise";
+            case ShiftPurpose::coast_downshift: return "coast";
+            default: return "unsupported";
+            }
+        };
+        constexpr std::size_t MAX_REPORTED_QUALITY_BUCKETS = 32;
+        const std::size_t reported = std::min(
+            card.shift_quality.size(), MAX_REPORTED_QUALITY_BUCKETS);
+        stream << "Shift-quality detail (purpose, gear pair, completed, poor, avg score, avg speed change m/s):\n";
+        for (std::size_t i = 0; i < reported; ++i)
+        {
+            const TruckShiftQuality& quality = card.shift_quality[i];
+            stream << "  " << purpose_name(quality.purpose) << ' '
+                   << quality.from_gear << "->" << quality.to_gear
+                   << ": " << quality.completed << ", " << quality.poor
+                   << ", " << quality.average_score << ", "
+                   << quality.average_speed_change_mps << '\n';
+        }
+        if (card.shift_quality.size() > reported)
+            stream << "  ... " << (card.shift_quality.size() - reported)
+                   << " additional buckets omitted from this report\n";
+
+        return stream.good();
+    }
+
     const PersistenceLoadReport& last_load_report() const
     {
         return last_load_report_;
