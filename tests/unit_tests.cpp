@@ -15263,6 +15263,42 @@ TEST_CASE(shifter_cruise_economy_floor_is_bounded_with_learning_enabled_and_disa
     }
 }
 
+TEST_CASE(shifter_applies_only_bounded_shift_quality_cruise_floor_guidance)
+{
+    const auto requests_upshift = [](bool learning_enabled, float quality_nudge, float speed)
+    {
+        Config config;
+        config.adaptive_learning_enabled = learning_enabled;
+        config.multi_upshift_enabled = false;
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        PowertrainContext context = standard_powertrain();
+        context.shift_quality_cruise_rpm_nudge = quality_nudge;
+        const float rpm = context.calculate_engine_rpm(5, speed);
+        shifter.update_automatic_shifter(
+            input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+            true, speed, true, 1, false, 6,
+            config, coasting, learner, quiet_log, context);
+        return shifter.is_shift_in_progress() && shifter.requested_gear() == 6;
+    };
+
+    // At 15.1 m/s, sixth-gear landing RPM is just above the normal 1,000 RPM
+    // floor. Poor shift evidence adds 25 RPM and must hold this upshift.
+    CHECK(requests_upshift(true, 0.0f, 15.1f));
+    CHECK(!requests_upshift(true, 25.0f, 15.1f));
+
+    // At 14.8 m/s, the landing is just below 1,000 RPM. Repeated clean evidence
+    // can lower the floor by 15 RPM, but no more than the quality gate allows.
+    CHECK(!requests_upshift(true, 0.0f, 14.8f));
+    CHECK(requests_upshift(true, -15.0f, 14.8f));
+
+    // Disabling adaptive learning disables learned quality influence too.
+    CHECK(requests_upshift(false, 0.0f, 15.1f));
+    CHECK(requests_upshift(false, 25.0f, 15.1f));
+}
+
 TEST_CASE(coasting_cruise_resume_wait_message_is_logged_only_once_after_input_shutdown)
 {
     Config config;
