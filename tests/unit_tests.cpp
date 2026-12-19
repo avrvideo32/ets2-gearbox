@@ -595,6 +595,21 @@ struct TelemetryTestAccess
         return telemetry.persistence_store_.pending_snapshot_count();
     }
 
+    static std::string truck_knowledge_path(const Telemetry& telemetry)
+    {
+        return telemetry.persistence_store_.truck_knowledge_path();
+    }
+
+    static void load_truck_knowledge_catalog(Telemetry& telemetry)
+    {
+        telemetry.load_truck_knowledge_catalog();
+    }
+
+    static void retry_pending_persistence_saves(Telemetry& telemetry, bool force)
+    {
+        telemetry.retry_pending_persistence_saves(force);
+    }
+
     static std::string module_path()
     {
         char path[32768]{};
@@ -935,6 +950,106 @@ TEST_CASE(telemetry_shutdown_warns_when_deferred_persistence_snapshots_remain_un
     CHECK(warning != fixture.host.log_messages.end());
 
     std::filesystem::remove_all(root);
+}
+
+
+TEST_CASE(telemetry_keeps_restored_deferred_truck_catalogue_queued_until_retry_commits_it)
+{
+    InputDevice input;
+    Telemetry telemetry(
+        input, std::string{}, std::make_shared<ManualTimeSource>());
+
+    const std::string catalogue_path =
+        TelemetryTestAccess::truck_knowledge_path(telemetry);
+    CHECK(!catalogue_path.empty());
+    if (catalogue_path.empty())
+        return;
+
+    const std::filesystem::path native_catalogue_path =
+        native_path_from_utf8(catalogue_path);
+    struct FileBackup
+    {
+        std::filesystem::path path;
+        bool existed = false;
+        std::string contents;
+
+        explicit FileBackup(std::filesystem::path value)
+            : path(std::move(value))
+        {
+            std::ifstream input(path, std::ios::in | std::ios::binary);
+            if (input.is_open())
+            {
+                existed = true;
+                contents.assign(
+                    std::istreambuf_iterator<char>(input),
+                    std::istreambuf_iterator<char>());
+            }
+        }
+
+        ~FileBackup()
+        {
+            if (existed)
+            {
+                std::ofstream output(
+                    path, std::ios::out | std::ios::trunc | std::ios::binary);
+                output.write(
+                    contents.data(),
+                    static_cast<std::streamsize>(contents.size()));
+            }
+            else
+            {
+                std::error_code error;
+                std::filesystem::remove(path, error);
+            }
+        }
+    } backup(native_catalogue_path);
+
+    std::error_code cleanup_error;
+    std::filesystem::remove(native_catalogue_path, cleanup_error);
+    CHECK(!std::filesystem::exists(native_catalogue_path));
+
+    TruckKnowledgeCatalog source_catalogue;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "deferred-catalogue-recovery";
+    descriptor.brand = "Recovery";
+    descriptor.name = "Deferred Snapshot";
+    descriptor.forward_gears = 3;
+    descriptor.differential_ratio = 3.10f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {3.0f, 1.8f, 1.0f};
+    const std::size_t card = source_catalogue.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+    CHECK(source_catalogue.record_valid_driving(card, 42.0, 7));
+
+    std::ostringstream deferred_snapshot;
+    CHECK(source_catalogue.save_to_stream(deferred_snapshot));
+    const std::string serialized = deferred_snapshot.str();
+    CHECK(!serialized.empty());
+
+    TelemetryTestAccess::queue_pending_snapshot(
+        telemetry, catalogue_path, serialized);
+    CHECK_EQ(TelemetryTestAccess::pending_snapshot_count(telemetry), 1u);
+
+    TelemetryTestAccess::load_truck_knowledge_catalog(telemetry);
+    CHECK_EQ(TelemetryTestAccess::pending_snapshot_count(telemetry), 1u);
+
+    const std::vector<TruckKnowledgeCard> restored_cards =
+        TelemetryTestAccess::truck_cards(telemetry);
+    CHECK_EQ(restored_cards.size(), 1u);
+    if (!restored_cards.empty())
+        CHECK_EQ(
+            restored_cards.front().descriptor.identity,
+            descriptor.identity);
+
+    // The pending snapshot is cleared only after the atomic retry commits it.
+    TelemetryTestAccess::retry_pending_persistence_saves(telemetry, true);
+    CHECK_EQ(TelemetryTestAccess::pending_snapshot_count(telemetry), 0u);
+    CHECK(std::filesystem::exists(native_catalogue_path));
+
+    PersistenceStore reader;
+    std::string on_disk;
+    CHECK(reader.read_file(catalogue_path, on_disk));
+    CHECK_EQ(on_disk, serialized);
 }
 
 
