@@ -1505,7 +1505,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 multi_upshift_log_cooldown_updates_ = 120.0f;
             }
         }
-        else if (config.multi_upshift_enabled)
+        else
         {
             // Trace decisions are independent of human-readable shift logging.
             record_trace_skip_rejection(
