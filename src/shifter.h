@@ -88,6 +88,23 @@ public:
 
     void set_multi_shift_active(bool active, int start_gear, bool priority = false);
 
+    const std::string& last_trace_decision_code() const noexcept
+    {
+        return last_trace_decision_code_;
+    }
+    std::uint64_t trace_decision_sequence() const noexcept
+    {
+        return trace_decision_sequence_;
+    }
+    const std::string& last_trace_skip_rejection_code() const noexcept
+    {
+        return last_trace_skip_rejection_code_;
+    }
+    std::uint64_t trace_skip_rejection_sequence() const noexcept
+    {
+        return trace_skip_rejection_sequence_;
+    }
+
     bool is_shift_in_progress() const
     {
         return shift_in_progress_;
@@ -156,7 +173,13 @@ private:
     bool update_cruise_target_reference(float cruise_target);
     void clear_cruise_economy_rejection_state();
     void reset_multi_upshift_burst_state();
+    void record_trace_decision(const char* code);
+    void record_trace_skip_rejection(const char* code);
 
+    std::string last_trace_decision_code_;
+    std::uint64_t trace_decision_sequence_ = 0;
+    std::string last_trace_skip_rejection_code_;
+    std::uint64_t trace_skip_rejection_sequence_ = 0;
     bool shift_in_progress_ = false;
     bool multi_shift_active_ = false;
     int multi_shift_start_gear_ = 0;
