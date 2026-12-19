@@ -6345,7 +6345,7 @@ TEST_CASE(telemetry_trace_recorder_stops_at_its_byte_limit_without_exceeding_it)
         const std::string contents(
             (std::istreambuf_iterator<char>(capped)),
             std::istreambuf_iterator<char>());
-        CHECK(contents.find("\\"type\\":\\"end\\",\\"frames\\":0") != std::string::npos);
+        CHECK(contents.find("\"type\":\"end\",\"frames\":0") != std::string::npos);
     }
 
     // A user-triggered restart after disabling/re-enabling tracing clears the
