@@ -2996,7 +2996,24 @@ TEST_CASE(persistence_store_reads_and_atomically_writes_paths_longer_than_max_pa
     CHECK(store.read_file(path, loaded));
     CHECK_EQ(loaded, std::string("long-path-snapshot"));
 
-    std::filesystem::remove_all(native_path_from_utf8(root.u8string()));
+    // std::filesystem::remove_all does not reliably traverse the
+    // extended-length path on the Windows runner. Remove the leaf file and
+    // walk the created directories with the same wide-path API as the store.
+    const std::filesystem::path native_profile =
+        native_path_from_utf8(path);
+    CHECK(DeleteFileW(native_profile.c_str()) != 0);
+
+    std::filesystem::path directory_to_remove = long_directory;
+    while (directory_to_remove != root)
+    {
+        const std::filesystem::path native_directory =
+            native_path_from_utf8(directory_to_remove.u8string());
+        CHECK(RemoveDirectoryW(native_directory.c_str()) != 0);
+        directory_to_remove = directory_to_remove.parent_path();
+    }
+    const std::filesystem::path native_root =
+        native_path_from_utf8(root.u8string());
+    CHECK(RemoveDirectoryW(native_root.c_str()) != 0);
 }
 
 TEST_CASE(persistence_store_atomic_failure_preserves_previous_file_and_retries_snapshot)
@@ -3116,6 +3133,7 @@ TEST_CASE(file_logger_buffers_info_flushes_warnings_rotates_and_flushes_on_close
         std::istreambuf_iterator<char>());
     CHECK(current.find("Telemetry Log Closed") != std::string::npos);
     CHECK(std::filesystem::file_size(path) <= maximum_bytes);
+    current_file.close();
 
     std::filesystem::remove_all(root);
 }
