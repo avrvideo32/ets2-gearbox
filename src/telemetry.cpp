@@ -381,7 +381,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_u32, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
-        { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
     };
 
     const TelemetryEventRegistration events[] =
