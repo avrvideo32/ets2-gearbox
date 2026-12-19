@@ -42,7 +42,7 @@ struct TelemetryTraceReplayFrame
 class TelemetryTraceReader
 {
 public:
-    static constexpr std::uint32_t CURRENT_SCHEMA_VERSION = 4;
+    static constexpr std::uint32_t CURRENT_SCHEMA_VERSION = 5;
 
     bool read_file(
         const std::string& path,
