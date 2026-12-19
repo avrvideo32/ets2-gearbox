@@ -13716,9 +13716,20 @@ TEST_CASE(telemetry_gearbox_mode_resync_consumes_rejected_tokens_and_requires_a_
     Telemetry telemetry(input);
     TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
 
+    CHECK(TelemetryTestAccess::start_automatic_handoff(telemetry));
+    CHECK(TelemetryTestAccess::gearbox_mode_toggle_pending(telemetry));
+    CHECK(input.request_command(InputDevice::Command::gear_up));
+
     TelemetryTestAccess::set_resync_request(telemetry, 1);
     CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.11f));
     CHECK(TelemetryTestAccess::resync_required(telemetry));
+    CHECK(!TelemetryTestAccess::gearbox_mode_toggle_pending(telemetry));
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 
     // Retrying the same token after stopping is deliberately a no-op.
     CHECK(!TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
