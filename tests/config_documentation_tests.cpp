@@ -173,6 +173,7 @@ int main()
         {"skip_upshift_max_cargo_kg", [](const auto& c) { return c.skip_upshift_max_cargo_kg; }},
         {"cruise_sailing_enabled", [](const auto& c) { return c.cruise_sailing_enabled ? 1.0 : 0.0; }, true},
         {"cruise_sailing_max_overspeed_mps", [](const auto& c) { return c.cruise_sailing_max_overspeed_mps; }},
+        {"cruise_sailing_speed_limit_margin_mps", [](const auto& c) { return c.cruise_sailing_speed_limit_margin_mps; }},
         {"cruise_sailing_exit_on_brake", [](const auto& c) { return c.cruise_sailing_exit_on_brake ? 1.0 : 0.0; }, true},
         {"cruise_sailing_exit_on_retarder", [](const auto& c) { return c.cruise_sailing_exit_on_retarder ? 1.0 : 0.0; }, true},
         {"cruise_sailing_exit_debounce_updates", [](const auto& c) { return c.cruise_sailing_exit_debounce_updates; }, false, true},
