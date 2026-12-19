@@ -179,7 +179,7 @@ bool Telemetry::process_gearbox_mode_resync_request(
     input_device_.cancel_pending_commands(false, false);
 
     const int maximum_gear = effective_max_gear();
-    if (input_device_.is_inactive() ||
+    if (!input_device_.is_active() ||
         !std::isfinite(current_speed) ||
         current_speed > GEARBOX_MODE_RESYNC_STANDSTILL_SPEED_MPS ||
         current_gear < 1 ||
@@ -190,7 +190,7 @@ bool Telemetry::process_gearbox_mode_resync_request(
             message, sizeof(message),
             "EcoDrive: gearbox mode resync request %u consumed but not accepted | gear %d / valid 1-%d | speed %.2f m/s | input %s. Stop, confirm Sequential and a forward gear in-game, then increase gearbox_mode_resync_request again. No gear or mode input was sent.",
             request, current_gear, maximum_gear, current_speed,
-            input_device_.is_inactive() ? "inactive" : "active");
+            input_device_.is_active() ? "active" : "inactive or unconfirmed");
         log(message, FileLogSeverity::warning);
         gearbox_mode_resync_block_logged_ = true;
         return true;
@@ -230,6 +230,8 @@ void Telemetry::reset_runtime_state()
         inactivity_generation != handled_input_inactivity_generation_;
     const bool preserve_handoff =
         !input_device_.is_inactive() && !inactivity_since_last_reset;
+    if (!preserve_handoff)
+        require_gearbox_mode_resync_after_input_interruption();
     handled_input_inactivity_generation_ = inactivity_generation;
     input_device_.cancel_pending_commands(
         preserve_handoff, preserve_handoff);
