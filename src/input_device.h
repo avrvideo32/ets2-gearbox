@@ -41,7 +41,28 @@ namespace ecodrive
 
         bool request_command(Command command);
         bool request_priority_gear_step(Command command);
+        bool request_gear_burst(Command command, unsigned steps);
+        bool gear_commands_idle() const;
+        void complete_gear_burst();
+        void cancel_gear_burst();
         void cancel_gear_command();
+        static constexpr unsigned MAX_GEAR_BURST_STEPS = 4;
+        bool gear_burst_active() const
+        {
+            return gear_burst_active_.load(std::memory_order_acquire);
+        }
+        bool gear_burst_pulses_complete() const
+        {
+            return gear_burst_pulses_complete_.load(std::memory_order_acquire);
+        }
+        unsigned gear_burst_steps_remaining() const
+        {
+            return gear_burst_steps_remaining_.load(std::memory_order_acquire);
+        }
+        std::uint64_t gear_burst_emitted_press_count() const
+        {
+            return gear_burst_emitted_press_count_.load(std::memory_order_acquire);
+        }
         void cancel_gear_drive_command();
         void cancel_pending_commands(
             bool preserve_gearbox_mode_toggle = true,
@@ -105,6 +126,7 @@ namespace ecodrive
         void log_input_event(unsigned input_index, bool pressed);
         void record_emitted_event(unsigned input_index, bool pressed);
         void on_active(scs_u8_t active);
+        void reset_gear_burst_locked();
 
         static SCSAPI_VOID input_active_callback(
             const scs_u8_t active,
@@ -144,6 +166,24 @@ namespace ecodrive
 
         std::atomic<bool> clutch_hold_{false};
         bool clutch_applied_ = false;
+
+        enum class GearBurstStage
+        {
+            idle,
+            waiting_for_clutch,
+            waiting_for_settle,
+            waiting_for_gap,
+            waiting_for_pulse_release,
+            pulses_complete
+        };
+        GearBurstStage gear_burst_stage_ = GearBurstStage::idle;
+        std::atomic<bool> gear_burst_active_{false};
+        std::atomic<bool> gear_burst_pulses_complete_{false};
+        std::atomic<unsigned> gear_burst_steps_remaining_{0};
+        std::atomic<std::uint64_t> gear_burst_emitted_press_count_{0};
+        std::int64_t gear_burst_next_action_ns_ = 0;
+        static constexpr std::int64_t GEAR_BURST_CLUTCH_SETTLE_NS = 25000000LL;
+        static constexpr std::int64_t GEAR_BURST_INTER_PULSE_GAP_NS = 25000000LL;
 
         std::atomic<bool> active_state_known_{false};
         std::atomic<bool> active_{false};

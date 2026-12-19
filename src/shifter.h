@@ -152,11 +152,22 @@ public:
 private:
     bool update_cruise_target_reference(float cruise_target);
     void clear_cruise_economy_rejection_state();
+    void reset_multi_upshift_burst_state();
 
     bool shift_in_progress_ = false;
     bool multi_shift_active_ = false;
     int multi_shift_start_gear_ = 0;
     bool multi_shift_priority_ = false;
+    bool multi_upshift_burst_ = false;
+    bool multi_upshift_burst_clutch_owned_ = false;
+    bool multi_upshift_fallback_ = false;
+    bool multi_upshift_fallback_step_queued_ = false;
+    int multi_upshift_last_confirmed_gear_ = 0;
+    unsigned multi_upshift_expected_pulses_ = 0;
+    std::uint64_t multi_upshift_emitted_press_count_at_start_ = 0;
+    int multi_upshift_waiting_target_ = 0;
+    float multi_upshift_burst_drain_updates_ = 0.0f;
+    float multi_upshift_log_cooldown_updates_ = 0.0f;
     int requested_gear_ = 0;
     ShiftPurpose shift_purpose_ = ShiftPurpose::none;
     float shift_wait_updates_ = 0.0f;

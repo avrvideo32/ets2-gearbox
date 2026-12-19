@@ -536,10 +536,10 @@ The following useful features are already tracked in **Future improvements — s
 
 ### Current execution order
 
-1. Merge PR #62 after Windows Debug/Release builds and both CTest configurations pass.
+1. [x] Merge PR #62 after Windows Debug/Release builds and both CTest configurations pass (merged commit `d18c4dd0df171d66bd724a726bd50e340f161cc0`).
 2. Complete the remaining in-game validation for neutral-sailing recovery, including ratio-metadata loss during an active Automatic handoff and confirmed truck changes.
 3. Complete the remaining PR #59 in-game recovery checks, especially top-gear/loaded recovery, standstill manual takeover, and telemetry pause/reset after cruise cancellation.
-4. Implement the reopened Option B burst-based multishift design as an isolated task; keep it separate from neutral sailing and learned single-step shifting.
+4. Complete the Option B burst-based multishift implementation and automated CI proof, then retain in-game validation as a separate user-driving gate; keep it isolated from neutral sailing and learned single-step shifting.
 5. Complete the deterministic trace reader/replay driver and preserve requested commands, emitted input edges and game gear acknowledgements as distinct outputs.
 6. Continue per-gear quality/outlier handling and documentation reconciliation; predictive map shifting remains deferred, and do not add telemetry recording as a user-facing feature.
 
@@ -719,6 +719,8 @@ The earlier concern that `Telemetry::reset_runtime_state()` resetting its clutch
 The earlier 2026-12-17 deferral is superseded by the user's explicit request on 2026-12-19 to revisit multi-upshifts. This is a new implementation task; the existing paced multi-step code is not proof that true burst shifting works. Do not change neutral sailing, coasting downshifts, or the learned single-step controller as part of this task.
 
 ### P1 — Implement clutch-held gear-up bursts with safe sequential fallback
+
+**Implementation checkpoint:** the first complete implementation is now on branch `feat/option-b-gear-up-burst`, with Debug/Release CI and in-game proof still pending. It adds atomic clutch/burst ownership, ratio-derived two-/three-step planning, a 25 ms clutch-settle and inter-pulse schedule, progress validation against emitted pulses, and telemetry-grace plus sequential fallback. The README, architecture guide, configuration guide and release notes are updated to match. Do not mark the task complete until the Windows build/tests pass; do not mark in-game behavior complete until verified in ETS2.
 
 - [ ] **P1 — Replace the ineffective paced multi-upshift with an input-layer dclutch burst and a telemetry-confirmed Shifter state machine.** The current find_multi_upshift_target() landing window can be empty at the RPM where ordinary upshifts are allowed, and normal upshifts fire before the engine reaches a useful skip RPM. Even when a multi-step target is selected, on_gear_update() currently waits for each intermediate gear readback before sending the next gear_up command, so the input is still paced rather than burst-based.
   - **Planner — candidate-specific RPM feasibility:** replace the existing fixed-window planner with a result that includes target gear, trigger RPM, predicted landing RPM, allowed landing bounds, and a rejection reason. Require multi-upshift enabled, a destination below both the effective maximum and configured destination ceiling, a valid current ratio and every intermediate ratio, strong throttle (initially at least 0.45), and positive speed trend (initially at least 0.01 m/s per update-equivalent). Keep the existing brake, retarder, speed-limit, coasting, cruise, load and hill protections in force.
