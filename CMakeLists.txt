@@ -13,6 +13,7 @@ set(ECODRIVE_BUILD_ID "unknown" CACHE STRING "Build identifier embedded in trace
 set(ECODRIVE_CORE_SOURCES
     src/input_device.cpp
     src/telemetry.cpp
+    src/frame_processor.cpp
     src/file_path_utils.cpp
     src/file_logger.cpp
     src/persistence_store.cpp

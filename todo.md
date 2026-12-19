@@ -479,7 +479,10 @@ This section supersedes the older suggested work order above. It was initially b
   - **CI validation complete:** Windows Debug/Release builds, both CTest suites, and Release DLL artifact upload passed in workflow [#623](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50060883849) on PR head `ec6636a6`.
   - This is a prerequisite only; no trace has been parsed or replayed yet.
 
-- [ ] Extract the stateful frame-sampling and decision/acknowledgement pipeline from `Telemetry::on_frame_end()` behind a reusable frame-processing interface.
+- [x] Extract per-frame controller orchestration and shift-decision/acknowledgement dispatch from `Telemetry::on_frame_end()` behind a reusable frame-processing interface.
+  - **Implemented in the telemetry-frame-processor follow-up:** `TelemetryFrameProcessor` receives a validated SCS-independent `TelemetryFrameInput` snapshot and runs the existing shifter, coasting, cruise-sailing, input acknowledgement, trip sampling and gearbox-handoff sequence in its original order. The plugin callback remains responsible for SCS channel sampling, freshness gates, persistence, diagnostics and trace capture.
+  - **Boundary:** the processor has no direct SCS API dependency; it shares the production `InputDevice`, `Shifter`, `CoastingController`, `AdaptiveLearner` and `TripTracker` instances. The injectable `TimeSource` remains owned by those services.
+  - **Automated proof:** the existing telemetry, cruise-sailing, neutral-recovery, coasting, shift and input-lifecycle integration tests exercise the same live processor after extraction. Deterministic trace reading/replay and golden fixtures remain separate open subtasks.
 - [ ] Add a trace reader that validates schema/build metadata and feeds recorded telemetry/configuration frames through that exact runtime decision code.
 - [ ] Use a fake input sink to compare emitted command intents and actual input-event/gear-ack sequences. Never assign a requested gear as if it were a game acknowledgement.
 - [ ] Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity. Replays must be deterministic and must not invoke SCS APIs.
