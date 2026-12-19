@@ -32,6 +32,7 @@ public:
     std::string learning_path_for_id(const std::string& id) const;
     std::string truck_knowledge_path() const;
     std::string pending_journal_path() const;
+    std::string export_directory_path() const;
     std::vector<std::string> legacy_learning_paths_for_id(
         const std::string& id) const;
 
