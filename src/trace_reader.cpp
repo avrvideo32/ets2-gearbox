@@ -391,6 +391,27 @@ bool read_bool(
     return true;
 }
 
+bool read_bool_alias(
+    const JsonValue& object, const char* key, const char* legacy_key,
+    bool& result, std::string& error)
+{
+    auto found = object.object.find(key);
+    if (found == object.object.end() && legacy_key)
+        found = object.object.find(legacy_key);
+    if (found == object.object.end())
+    {
+        error = std::string("missing field '") + key + "'";
+        return false;
+    }
+    if (found->second.kind != JsonValue::Kind::boolean)
+    {
+        error = std::string("field '") + key + "' must be a boolean";
+        return false;
+    }
+    result = found->second.boolean;
+    return true;
+}
+
 bool read_number(
     const JsonValue& object, const char* key,
     double& result, std::string& error)
@@ -697,18 +718,18 @@ bool parse_frame(
     const JsonValue* availability = nullptr;
     if (!read_object(root, "availability", availability, error))
         return false;
-#define READ_AVAIL(key) if (!read_bool(*availability, #key, frame.key, error)) return false
-    READ_AVAIL(driver_throttle_available);
-    READ_AVAIL(driver_clutch_available);
-    READ_AVAIL(fuel_available);
-    READ_AVAIL(acceleration_available);
-    READ_AVAIL(cruise_available);
-    READ_AVAIL(speed_limit_available);
-    READ_AVAIL(grade_available);
-    READ_AVAIL(retarder_available);
-    READ_AVAIL(motor_brake_available);
-    READ_AVAIL(truck_configuration_complete);
-    READ_AVAIL(input_device_active);
+#define READ_AVAIL(key, legacy) if (!read_bool_alias(*availability, #key, legacy, frame.key, error)) return false
+    READ_AVAIL(driver_throttle_available, "driver_throttle");
+    READ_AVAIL(driver_clutch_available, "driver_clutch");
+    READ_AVAIL(fuel_available, "fuel");
+    READ_AVAIL(acceleration_available, "acceleration");
+    READ_AVAIL(cruise_available, "cruise");
+    READ_AVAIL(speed_limit_available, "speed_limit");
+    READ_AVAIL(grade_available, "grade");
+    READ_AVAIL(retarder_available, "retarder");
+    READ_AVAIL(motor_brake_available, "motor_brake");
+    READ_AVAIL(truck_configuration_complete, nullptr);
+    READ_AVAIL(input_device_active, nullptr);
 #undef READ_AVAIL
 
     const JsonValue* freshness = nullptr;
