@@ -3345,6 +3345,90 @@ TEST_CASE(file_logger_rotation_failure_preserves_active_log_and_previous_backup)
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE(file_logger_rejects_oversized_entry_without_exceeding_cap)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_file_logger_oversized_entry";
+    std::filesystem::create_directories(root);
+    const std::filesystem::path path = root / "ecodrive.log";
+    constexpr std::uint64_t maximum_bytes = 128;
+
+    FileLogger logger;
+    CHECK(logger.open(path.u8string(), maximum_bytes));
+    const std::uint64_t before = logger.bytes_written();
+    const std::string oversized(maximum_bytes, 'x');
+    CHECK(!logger.write(oversized.c_str()));
+    CHECK_EQ(logger.bytes_written(), before);
+    CHECK(logger.bytes_written() <= maximum_bytes);
+    CHECK(!logger.last_error().empty());
+    logger.close();
+    CHECK(std::filesystem::file_size(path) <= maximum_bytes);
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE(file_logger_appends_existing_log_and_flushes_info_batch)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_file_logger_append";
+    std::filesystem::create_directories(root);
+    const std::filesystem::path path = root / "ecodrive.log";
+    {
+        std::ofstream existing(path, std::ios::binary);
+        existing << "existing session record\\n";
+    }
+
+    FileLogger logger;
+    CHECK(logger.open(path.u8string(), 4096));
+    CHECK_EQ(logger.buffered_message_count(), 0u);
+    for (int i = 0; i < 15; ++i)
+    {
+        CHECK(logger.write("buffered informational record"));
+        CHECK_EQ(logger.buffered_message_count(), static_cast<std::size_t>(i + 1));
+    }
+    CHECK(logger.write("sixteenth informational record"));
+    CHECK_EQ(logger.buffered_message_count(), 0u);
+    logger.close();
+
+    std::ifstream input(path, std::ios::binary);
+    const std::string contents(
+        (std::istreambuf_iterator<char>(input)),
+        std::istreambuf_iterator<char>());
+    CHECK(contents.find("existing session record") != std::string::npos);
+    CHECK(contents.find("Telemetry Log Initialized") != std::string::npos);
+    CHECK(contents.find("sixteenth informational record") != std::string::npos);
+    CHECK(contents.find("Telemetry Log Closed") != std::string::npos);
+    CHECK(!std::filesystem::exists(path.string() + ".previous"));
+    input.close();
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE(file_logger_rotates_to_fit_the_shutdown_marker_at_the_size_boundary)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_file_logger_shutdown_boundary";
+    std::filesystem::create_directories(root);
+    const std::filesystem::path path = root / "ecodrive.log";
+
+    FileLogger logger;
+    CHECK(logger.open(path.u8string(), 128));
+    CHECK(logger.write(std::string(70, 'x').c_str()));
+    logger.close();
+
+    CHECK(std::filesystem::exists(path.string() + ".previous"));
+    CHECK(std::filesystem::file_size(path) <= 128u);
+    CHECK(std::filesystem::file_size(path.string() + ".previous") <= 128u);
+    std::ifstream current(path, std::ios::binary);
+    const std::string current_contents(
+        (std::istreambuf_iterator<char>(current)),
+        std::istreambuf_iterator<char>());
+    CHECK(current_contents.find("Telemetry Log Closed") != std::string::npos);
+    current.close();
+
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
 {
     AdaptiveLearner learner;
