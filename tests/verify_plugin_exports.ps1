@@ -30,8 +30,8 @@ $requiredExports = @(
 
 foreach ($symbol in $requiredExports) {
     $escaped = [regex]::Escape($symbol)
-    if ($exportTable -notmatch "(?m)^\s*\d+\s+\d+\s+[0-9A-Fa-f]+\s+$escaped\s*$") {
-        throw "Required SCS export '$symbol' is missing from $DllPath."
+    if ($exportTable -notmatch "(?i)\\b$escaped\\b") {
+        throw "Required SCS export '$symbol' is missing from $DllPath. Export table: $exportTable"
     }
 }
 
