@@ -199,6 +199,7 @@ void complete_restore_with_fresh_clutch_readback(
     InputDevice& input,
     int confirmed_gear,
     int effective_max_gear,
+    float current_speed,
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
@@ -251,7 +252,7 @@ void complete_restore_with_fresh_clutch_readback(
         }
 
         CHECK(coasting.accept_automatic_gear_selection(
-            input, confirmed_gear, effective_max_gear, 0.0f,
+            input, confirmed_gear, effective_max_gear, current_speed,
             standard_powertrain(), config, logger));
         CHECK(coasting.is_automatic_gearbox_handoff());
         CHECK(!input.is_clutch_held());
@@ -3813,7 +3814,7 @@ TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_inp
     CHECK(context.calculate_engine_rpm(target, 20.0f) <= 1700.0f);
 
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 22.0f, config, quiet_log);
 
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -4649,7 +4650,7 @@ TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_on_pedal_without_resuming_cr
     CHECK(target != 1);
 
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 20.9f, config, quiet_log);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
 
@@ -4676,7 +4677,7 @@ TEST_CASE(cruise_sailing_does_not_resume_cruise_if_it_is_still_active)
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 20.9f, config, quiet_log);
 
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
@@ -4724,7 +4725,7 @@ TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, current_speed, config, quiet_log);
 
     // The restore is complete, but no cruise-resume command was queued.
     CHECK(input.request_command(InputDevice::Command::gear_up));
@@ -4757,7 +4758,7 @@ TEST_CASE(cruise_sailing_forced_safety_restore_resumes_cruise_only_when_authoriz
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 20.9f, config, quiet_log);
 
     // Cruise resume is queued only because the caller explicitly authorized it.
     CHECK(!input.request_command(InputDevice::Command::gear_up));
