@@ -126,6 +126,14 @@ if(BUILD_TESTING)
     add_test(NAME ecodrive_input_sink_tests COMMAND ecodrive_input_sink_tests)
     set_tests_properties(ecodrive_input_sink_tests PROPERTIES TIMEOUT 20)
 
+    add_executable(ecodrive_shift_quality_tests
+        tests/shift_quality_tests.cpp
+    )
+    target_link_libraries(ecodrive_shift_quality_tests PRIVATE ecodrive_core)
+    ecodrive_configure_compile_target(ecodrive_shift_quality_tests)
+    add_test(NAME ecodrive_shift_quality_tests COMMAND ecodrive_shift_quality_tests)
+    set_tests_properties(ecodrive_shift_quality_tests PROPERTIES TIMEOUT 20)
+
     add_executable(ecodrive_trace_reader_tests
         tests/trace_reader_tests.cpp
     )

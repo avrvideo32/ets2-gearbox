@@ -682,6 +682,32 @@ void Shifter::on_speed_sample(
         current_gear == requested_gear_)
         learner.mark_shift_acknowledged(shift_wait_updates_);
 
+    // Passive post-shift scoring is independent of adaptive threshold
+    // learning and never feeds a recommendation back into shift control.
+    ShiftQualityEvaluator::CompletedScore quality_score{};
+    if (shift_quality_evaluator_.on_sample(
+            std::fabs(new_speed), current_rpm, current_gear, throttle,
+            last_brake_sample_, last_effective_clutch_, context.retarder_level,
+            context.motor_brake_active, elapsed, &quality_score) &&
+        config.shift_logging && logger)
+    {
+        char message[320];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: SHIFT QUALITY purpose=%d gear=%d->%d score=%.0f rpm=%.0f..%.0f speed_delta=%.2f flags=%s%s%s%s%s grade=%.1f%% cargo=%.0fkg",
+            static_cast<int>(quality_score.purpose),
+            quality_score.from_gear, quality_score.to_gear,
+            quality_score.score, quality_score.minimum_rpm,
+            quality_score.peak_rpm, quality_score.net_speed_change_mps,
+            quality_score.low_rpm ? "LOW_RPM " : "",
+            quality_score.high_rpm ? "HIGH_RPM " : "",
+            quality_score.speed_loss ? "SPEED_LOSS " : "",
+            quality_score.weak_acceleration ? "WEAK_ACCEL " : "",
+            quality_score.quick_reversal ? "QUICK_REVERSAL " : "",
+            quality_score.grade_percent, quality_score.cargo_mass_kg);
+        logger(message);
+    }
+
     // Advance adaptive learning exactly once for each telemetry sample.
     if (config.adaptive_learning_enabled)
     {
@@ -694,6 +720,8 @@ void Shifter::on_speed_sample(
 
 void Shifter::on_brake_sample(float brake, const Config& config, float elapsed_updates)
 {
+    last_brake_sample_ = std::isfinite(brake)
+        ? std::clamp(brake, 0.0f, 1.0f) : 1.0f;
     if (brake >= config.brake_downshift_threshold)
         brake_active_updates_ = std::min(MANUAL_BRAKE_STABLE_UPDATES_REQUIRED,
                                          brake_active_updates_ + std::max(0.0f, elapsed_updates));
@@ -793,6 +821,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     float driver_throttle,
     bool driver_throttle_available)
 {
+    last_effective_clutch_ = std::isfinite(clutch)
+        ? std::clamp(clutch, 0.0f, 1.0f) : 1.0f;
     if (coasting.is_automatic_gearbox_handoff() ||
         coasting.is_cruise_resume_pending())
     {
@@ -2008,6 +2038,10 @@ void Shifter::on_gear_update(
 
         post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
         tracker.on_shift_confirmed(purpose, shift_origin, g);
+        shift_quality_evaluator_.begin_confirmed_shift(
+            purpose, shift_origin, g, std::fabs(current_speed),
+            context.grade_percent, context.cargo_mass_kg,
+            context.rpm_limit);
         if (purpose == ShiftPurpose::cruise_economy)
             learner.mark_shift_acknowledged(acknowledged_wait_updates);
 
