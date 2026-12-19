@@ -2,6 +2,7 @@
 #include "time_source.h"
 
 #include <array>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -174,6 +175,8 @@ public:
         output.edges.insert(output.edges.end(), frame_edges.begin(), frame_edges.end());
     }
 
+    SailingPhase phase() const { return coasting.sailing_phase(); }
+
     ReplayOutput output;
 
 private:
@@ -293,6 +296,95 @@ ReplayOutput run_cruise_sailing()
     return replay.output;
 }
 
+
+ReplayOutput run_neutral_automatic_recovery()
+{
+    ReplayHarness replay;
+    auto entry = make_frame(5, 1250.0f, 15.0f, 0.0f, 14.5f, 14.5f);
+    entry.config.cruise_sailing_enabled = true;
+    entry.forward_ratios[5] = 2.1f;
+    entry.clutch_sample_sequence = 1;
+    replay.run(entry); // request Neutral
+    require(replay.phase() == SailingPhase::neutral_entry_pending,
+        "cruise-sailing entry did not remain pending until Neutral readback");
+
+    auto neutral = make_frame(0, 0.0f, 15.0f, 0.0f, 0.0f, 14.5f);
+    neutral.previous_gear = 5;
+    neutral.forward_ratios[5] = 2.1f;
+    neutral.clutch_sample_sequence = 2;
+    replay.run(neutral); // Neutral acknowledgement; queue Automatic toggle
+    require(replay.phase() == SailingPhase::neutral_sailing,
+        "confirmed Neutral did not advance to neutral sailing");
+
+    auto idle = make_frame(0, 0.0f, 15.0f, 0.0f, 0.0f, 0.0f);
+    idle.forward_ratios[5] = 2.1f;
+    idle.clutch_sample_sequence = 3;
+    replay.run(idle); // Automatic toggle PRESS
+    replay.run(idle); // Automatic toggle RELEASE
+    require(replay.phase() == SailingPhase::neutral_sailing,
+        "Automatic selection phase changed before a recovery request");
+
+    auto pedal = make_frame(0, 0.0f, 15.0f, 0.10f, 0.0f, 0.0f);
+    pedal.forward_ratios[5] = 2.1f;
+    pedal.throttle_active = true;
+    pedal.clutch_sample_sequence = 4;
+    replay.run(pedal); // pedal requests recovery; queue Drive
+    require(replay.phase() == SailingPhase::automatic_selection_pending,
+        "pedal exit did not transfer ownership to Automatic recovery");
+
+    auto waiting = make_frame(0, 0.0f, 15.0f, 0.0f, 0.0f, 0.0f);
+    waiting.forward_ratios[5] = 2.1f;
+    waiting.clutch_sample_sequence = 5;
+    replay.run(waiting); // Drive RELEASE; no gear readback yet
+    replay.run(waiting); // delayed game acknowledgement
+    require(replay.phase() == SailingPhase::automatic_selection_pending,
+        "recovery left Automatic while ETS2 was still reporting Neutral");
+
+    auto selected = make_frame(6, 1675.0f, 15.0f, 0.0f, 0.0f, 0.0f);
+    selected.previous_gear = 0;
+    selected.forward_ratios[5] = 2.1f;
+    selected.clutch_sample_sequence = 6;
+    replay.run(selected); // game-selected safe gear; queue Sequential toggle
+    require(replay.phase() == SailingPhase::sequential_return_pending,
+        "safe game-selected gear did not queue the Sequential return");
+
+    auto cruising = make_frame(6, 1675.0f, 15.0f, 0.0f, 0.0f, 0.0f);
+    cruising.previous_gear = 6;
+    cruising.forward_ratios[5] = 2.1f;
+    cruising.clutch_sample_sequence = 7;
+    replay.run(cruising); // return toggle RELEASE; queue cruise resume
+    require(replay.phase() == SailingPhase::post_neutral_recovery,
+        "Sequential return did not advance after its emitted keypress");
+
+    replay.run(cruising); // cruise-resume PRESS
+    replay.run(cruising); // cruise-resume RELEASE
+
+    const std::vector<int> expected_intents{
+        static_cast<int>(InputDevice::Command::neutral),
+        static_cast<int>(InputDevice::Command::gearbox_mode_toggle),
+        static_cast<int>(InputDevice::Command::gear_drive),
+        static_cast<int>(InputDevice::Command::gearbox_mode_toggle),
+        static_cast<int>(InputDevice::Command::cruise_resume)};
+    require(replay.output.intents == expected_intents,
+        "Neutral/Automatic recovery command-intent order changed");
+
+    const std::vector<std::string> expected_edges{
+        "2+", "2-", "5+", "5-", "6+", "6-", "5+", "5-", "3+", "3-"};
+    if (replay.output.edges != expected_edges)
+    {
+        std::ostringstream actual;
+        for (std::size_t i = 0; i < replay.output.edges.size(); ++i)
+        {
+            if (i != 0) actual << ',';
+            actual << replay.output.edges[i];
+        }
+        throw std::runtime_error(
+            "Neutral/Automatic recovery input-edge order changed; actual=[" +
+            actual.str() + "]");
+    }
+    return replay.output;
+}
+
 void verify_lifecycle_rejections()
 {
     TelemetryTraceReader reader;
@@ -336,9 +428,15 @@ int main()
         require(sailing_a.serialize() == sailing_b.serialize(),
             "cruise-sailing replay was not deterministic");
 
+        const auto recovery_a = run_neutral_automatic_recovery();
+        const auto recovery_b = run_neutral_automatic_recovery();
+        require(recovery_a.serialize() == recovery_b.serialize(),
+            "Neutral/Automatic recovery replay was not deterministic");
+
         verify_lifecycle_rejections();
         std::cout << "[replay-golden] normal shift, multi-upshift burst, in-gear coast, "
-                     "cruise sailing, stale telemetry and input inactivity passed\n";
+                     "cruise sailing, Neutral/Automatic recovery, stale telemetry and "
+                     "input inactivity passed\\n";
         return 0;
     }
     catch (const std::exception& error)
