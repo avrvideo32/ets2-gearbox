@@ -1126,6 +1126,9 @@ void CoastingController::update_automatic_handoff_diagnostics(
     case AutomaticGearRejectionReason::below_configured_minimum:
         rejection_reason = "below configured minimum";
         break;
+    case AutomaticGearRejectionReason::above_safe_takeoff_gear:
+        rejection_reason = "above safe takeoff gear";
+        break;
     case AutomaticGearRejectionReason::predicted_rpm_out_of_range:
         rejection_reason = "predicted RPM out of range";
         break;
