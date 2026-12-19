@@ -110,6 +110,18 @@ if(BUILD_TESTING)
         endif()
     endforeach()
 
+    add_executable(ecodrive_trace_reader_tests
+        tests/trace_reader_tests.cpp
+    )
+    target_link_libraries(ecodrive_trace_reader_tests PRIVATE ecodrive_core)
+    ecodrive_configure_compile_target(ecodrive_trace_reader_tests)
+
+    add_test(
+        NAME ecodrive_trace_reader_tests
+        COMMAND ecodrive_trace_reader_tests
+    )
+    set_tests_properties(ecodrive_trace_reader_tests PROPERTIES TIMEOUT 20)
+
     add_test(
         NAME ecodrive_unit_tests
         COMMAND ecodrive_unit_tests
