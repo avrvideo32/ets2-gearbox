@@ -949,9 +949,17 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                         0,
                         std::chrono::duration_cast<std::chrono::seconds>(
                             now_wall).count()));
+            const std::string persisted_donor_fingerprint =
+                prior_card.match == TruckKnowledgeMatch::exact &&
+                prior_card.card_index <
+                    truck_knowledge_catalog_.cards().size()
+                    ? truck_knowledge_catalog_.cards()[prior_card.card_index]
+                          .borrowed_source_profile_fingerprint
+                    : std::string{};
             const TruckKnowledgeSelection compatible_prior =
                 truck_knowledge_catalog_.find_compatible_prior(
-                    configured_truck_descriptor, now_unix_seconds, false);
+                    configured_truck_descriptor, now_unix_seconds,
+                    persisted_donor_fingerprint);
             active_truck_card_index_ =
                 truck_knowledge_catalog_.upsert(configured_truck_descriptor);
             if (prior_card.match != TruckKnowledgeMatch::exact &&
@@ -1024,6 +1032,7 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                     TruckKnowledgeCard& destination =
                         truck_knowledge_catalog_.cards()[active_truck_card_index_];
                     destination.borrowed_source_identity.clear();
+                    destination.borrowed_source_profile_fingerprint.clear();
                     destination.borrowed_similarity_score = 0.0f;
                     destination.borrowed_confidence = 0.0f;
                     destination.borrowed_evidence_timestamp_unix_seconds = 0;
@@ -2711,6 +2720,8 @@ void Telemetry::load_borrowed_prior_for_card(
     }
 
     destination.borrowed_source_identity = descriptor.identity;
+    destination.borrowed_source_profile_fingerprint =
+        TruckKnowledgeCatalog::descriptor_fingerprint(descriptor);
     destination.borrowed_similarity_score = selection.similarity_score;
     destination.borrowed_confidence = selection.confidence;
     destination.borrowed_evidence_timestamp_unix_seconds =

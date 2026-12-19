@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <istream>
 #include <limits>
+#include <locale>
 #include <ostream>
 #include <sstream>
 #include <string>
@@ -83,6 +84,9 @@ struct TruckKnowledgeCard
     // Provenance for a temporary cross-profile prior. Donor data remains in
     // its original card/file; these fields never count as local observations.
     std::string borrowed_source_identity;
+    // Stable donor-card identity that also distinguishes two transmissions
+    // exposed under the same SCS truck identity.
+    std::string borrowed_source_profile_fingerprint;
     float borrowed_similarity_score = 0.0f;
     float borrowed_confidence = 0.0f;
     std::uint64_t borrowed_evidence_timestamp_unix_seconds = 0;
@@ -132,6 +136,20 @@ public:
 
     const std::vector<TruckKnowledgeCard>& cards() const { return cards_; }
     std::vector<TruckKnowledgeCard>& cards() { return cards_; }
+
+    static std::string descriptor_fingerprint(
+        const TruckKnowledgeDescriptor& value)
+    {
+        std::ostringstream stream;
+        stream.imbue(std::locale::classic());
+        stream << std::quoted(value.identity) << '|' << value.forward_gears
+               << '|' << std::setprecision(9) << value.differential_ratio
+               << '|' << value.rpm_limit << '|'
+               << value.forward_ratios.size();
+        for (float ratio : value.forward_ratios)
+            stream << '|' << ratio;
+        return stream.str();
+    }
 
     static bool valid_descriptor(const TruckKnowledgeDescriptor& value)
     {
@@ -249,14 +267,17 @@ public:
     TruckKnowledgeSelection find_compatible_prior(
         const TruckKnowledgeDescriptor& descriptor,
         std::uint64_t now_unix_seconds,
-        bool exact_match_precedence = true) const
+        const std::string& required_source_fingerprint = {}) const
     {
         if (!valid_descriptor(descriptor) || now_unix_seconds == 0)
             return {};
 
         const TruckKnowledgeSelection exact = find(descriptor);
-        if (exact_match_precedence &&
-            exact.match == TruckKnowledgeMatch::exact)
+        // Exact identity+gearbox cards always win. A persisted donor
+        // fingerprint is the only reason to revisit a similar card after an
+        // exact destination card already exists (restart of an active prior).
+        if (exact.match == TruckKnowledgeMatch::exact &&
+            required_source_fingerprint.empty())
             return exact;
 
         constexpr std::uint64_t MAX_EVIDENCE_AGE_SECONDS =
@@ -316,6 +337,9 @@ public:
         {
             const TruckKnowledgeCard& card = cards_[i];
             const TruckKnowledgeDescriptor& known = card.descriptor;
+            if (!required_source_fingerprint.empty() &&
+                descriptor_fingerprint(known) != required_source_fingerprint)
+                continue;
             if (known.identity.empty() ||
                 known.identity == descriptor.identity &&
                     compare(known, descriptor) == TruckKnowledgeMatch::exact ||
@@ -837,10 +861,12 @@ public:
             for (float ratio : d.forward_ratios)
                 stream << ' ' << ratio;
             stream << '\n';
-            if (!card.borrowed_source_identity.empty())
+            if (!card.borrowed_source_identity.empty() &&
+                !card.borrowed_source_profile_fingerprint.empty())
             {
                 stream << "PRIOR " << (&card - cards_.data()) << ' '
                        << std::quoted(card.borrowed_source_identity) << ' '
+                       << std::quoted(card.borrowed_source_profile_fingerprint) << ' '
                        << card.borrowed_similarity_score << ' '
                        << card.borrowed_confidence << ' '
                        << card.borrowed_evidence_timestamp_unix_seconds << ' '
@@ -1078,6 +1104,7 @@ public:
                 }
 
                 std::string source_identity;
+                std::string source_profile_fingerprint;
                 std::string trailing;
                 float similarity_score = 0.0f;
                 float confidence = 0.0f;
@@ -1086,9 +1113,12 @@ public:
                 const bool valid =
                     static_cast<bool>(
                         row >> std::quoted(source_identity) >>
+                        std::quoted(source_profile_fingerprint) >>
                         similarity_score >> confidence >> evidence_timestamp >>
                         evidence_age) &&
                     !source_identity.empty() &&
+                    !source_profile_fingerprint.empty() &&
+                    source_profile_fingerprint.size() <= 4096 &&
                     std::isfinite(similarity_score) &&
                     similarity_score >= 0.0f && similarity_score <= 1.0f &&
                     std::isfinite(confidence) &&
@@ -1111,6 +1141,8 @@ public:
                 }
 
                 card.borrowed_source_identity = std::move(source_identity);
+                card.borrowed_source_profile_fingerprint =
+                    std::move(source_profile_fingerprint);
                 card.borrowed_similarity_score = similarity_score;
                 card.borrowed_confidence = confidence;
                 card.borrowed_evidence_timestamp_unix_seconds =

@@ -11274,7 +11274,9 @@ TEST_CASE(truck_knowledge_compatible_prior_prefers_exact_identity_geometry)
     // When the exact card already exists, an explicit warm-up reload can still
     // resolve a similar transmission variant of the same truck identity.
     const TruckKnowledgeSelection same_identity_variant =
-        catalog.find_compatible_prior(current, NOW, false);
+        catalog.find_compatible_prior(
+            current, NOW,
+            TruckKnowledgeCatalog::descriptor_fingerprint(similar));
     CHECK_EQ(
         same_identity_variant.match, TruckKnowledgeMatch::similar);
     CHECK_EQ(same_identity_variant.card_index, donor);
@@ -11293,6 +11295,11 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
     CHECK(card != TruckKnowledgeCatalog::invalid_index());
     CHECK(catalog.record_valid_driving(card, 120.0, 12));
     catalog.cards()[card].borrowed_source_identity = "donor-truck";
+    TruckKnowledgeDescriptor donor_descriptor = descriptor;
+    donor_descriptor.identity = "donor-truck";
+    donor_descriptor.forward_ratios[0] *= 1.01f;
+    catalog.cards()[card].borrowed_source_profile_fingerprint =
+        TruckKnowledgeCatalog::descriptor_fingerprint(donor_descriptor);
     catalog.cards()[card].borrowed_similarity_score = 0.125f;
     catalog.cards()[card].borrowed_confidence = 0.625f;
     catalog.cards()[card].borrowed_evidence_timestamp_unix_seconds =
@@ -11309,6 +11316,9 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
     CHECK_EQ(restored.cards().size(), 1u);
     const auto& recovered = restored.cards()[0];
     CHECK_EQ(recovered.borrowed_source_identity, "donor-truck");
+    CHECK_EQ(
+        recovered.borrowed_source_profile_fingerprint,
+        TruckKnowledgeCatalog::descriptor_fingerprint(donor_descriptor));
     CHECK_NEAR(recovered.borrowed_similarity_score, 0.125f, 0.0001f);
     CHECK_NEAR(recovered.borrowed_confidence, 0.625f, 0.0001f);
     CHECK_EQ(
