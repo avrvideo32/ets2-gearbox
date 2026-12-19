@@ -4361,6 +4361,27 @@ TEST_CASE(trip_tracker_counts_forward_reverse_drive_and_neutral_coast)
     CHECK_EQ(session.rpm_sample_count, 2ull);
 }
 
+TEST_CASE(trip_tracker_applies_live_map_scale_only_to_distance)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.5f, 18.0f);
+
+    // 250 ms is the existing maximum integration interval: 10 m/s * 0.25 s
+    // * 18 map scale = 45 m. Drive time remains real elapsed time.
+    CHECK_NEAR(tracker.metrics().distance_meters, 45.0f, 0.001f);
+    CHECK_NEAR(tracker.metrics().drive_time_seconds, 0.25f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().distance_meters, 45.0f, 0.001f);
+}
+
+TEST_CASE(trip_tracker_falls_back_to_one_to_one_for_invalid_map_scale)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(
+        1000.0f, 10.0f, 3, 0.5f,
+        std::numeric_limits<float>::quiet_NaN());
+    CHECK_NEAR(tracker.metrics().distance_meters, 2.5f, 0.001f);
+}
+
 TEST_CASE(trip_tracker_ignores_invalid_sample_durations_and_non_finite_telemetry)
 {
     TripTracker tracker;
@@ -8811,6 +8832,39 @@ TEST_CASE(cruise_torque_demand_alone_does_not_trigger_load_downshift)
     shifter.update_automatic_shifter(
         input, 6, low_rpm, speed, 0.0f, 0.80f, 0.0f,
         true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(cruise_stable_low_throttle_does_not_trigger_generic_low_rpm_downshift)
+{
+    Config config;
+    config.multi_upshift_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float speed = 15.0f;
+    constexpr float low_rpm = 1000.0f;
+    constexpr float low_throttle = 0.09f;
+
+    // Reproduce ecodrive16: cruise is active, speed is steady, but the game
+    // reports a small effective throttle value that previously tripped LOW RPM.
+    for (int i = 0; i < 30; ++i)
+        shifter.on_speed_sample(
+            speed, 0.0f, low_throttle, speed, 6, low_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 6, low_rpm, speed, 0.0f, low_throttle, 0.0f,
+        true, speed, false, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
     CHECK(!shifter.is_shift_in_progress());
