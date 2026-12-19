@@ -54,8 +54,7 @@ void TelemetryFrameProcessor::process(
     }
 
     shifter_.on_brake_sample(
-        frame.sim_throttle >= 0.0f ? 0.0f : 0.0f, config,
-        frame.elapsed_updates);
+        frame.brake, config, frame.elapsed_updates);
     shifter_.on_speed_sample(
         frame.speed, frame.speed_delta, frame.sim_throttle,
         frame.cruise, frame.current_gear, frame.rpm,
@@ -69,8 +68,6 @@ void TelemetryFrameProcessor::process(
         frame.rpm, frame.speed, frame.current_gear, frame.dt_seconds);
     trip_tracker_.on_fuel_sample(frame.fuel_litres, frame.sample_time);
 
-    shifter_.on_brake_sample(
-        frame.brake, config, frame.elapsed_updates);
     coasting_.on_throttle_sample(
         frame.sim_throttle, frame.driver_throttle, frame.current_gear,
         shifter_.is_shift_in_progress(), config, frame.elapsed_updates);
