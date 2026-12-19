@@ -121,6 +121,7 @@ directories.
 | `plugin.cpp` | SCS plugin lifecycle and exported entry points. |
 | `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots and freshness gates, configuration events, lifecycle coordination, persistence, and trace capture. |
 | `frame_processor.h/.cpp` | SCS-independent per-frame controller sequencing, shift arbitration, and gear/input acknowledgement processing over an explicit telemetry snapshot. |
+| `trace_reader.h/.cpp` | Strict schema/build-aware JSONL parsing and mapping recorded game telemetry/configuration into production frame-processor inputs. |
 | `file_logger.h/.cpp` | Bounded `ecodrive.log` output, severity-aware flush policy, one-file rotation, and lifecycle flushing. |
 | `persistence_store.h/.cpp` | UTF-8 module-relative paths, binary reads, atomic snapshot writes, and deferred-write retries. |
 | `file_path_utils.h/.cpp` | Renamed-DLL-safe module discovery and UTF-8/extended-length Windows path conversion. |
@@ -202,7 +203,11 @@ When `telemetry_trace_enabled=true`, the frame-end callback snapshots each eligi
 
 The SCS input callback writes each emitted press/release to a fixed 64-event ring. The frame-end callback drains that ring into the current frame and records any overflow count. The trace writer uses a bounded 120-frame queue and a dedicated worker thread for JSON serialization and disk writes; it flushes every 60 frames. If the writer queue fills, capture stops rather than silently losing a frame. A configured file-size limit (1–64 MB) similarly stops capture before a record would exceed the cap. A new capture rotates the previous file to `ecodrive-trace.jsonl.previous`. The capture is disabled by default and is independent of `logging_level`.
 
-The production controller orchestration and shift-decision/acknowledgement sequence is now extracted into `TelemetryFrameProcessor`, which accepts explicit frame snapshots and uses the same stateful controller instances as the live plugin. The trace is still not itself a replay engine: the remaining work is a schema/build-validating reader, deterministic restoration of per-frame input/configuration state, and a fake input sink that compares requested command intents with emitted press/release events and game-reported gear acknowledgements. Replay must never treat a requested gear as a confirmed gear or invoke SCS APIs.
+The production controller orchestration and shift-decision/acknowledgement sequence is extracted into `TelemetryFrameProcessor`. The current trace writer emits schema 2, which adds the raw frame duration, pre-frame gear/cruise baselines, debounced throttle state, selected launch gear, clutch sample sequence, learned shift adjustments, and every current configuration field needed by the processor. The session header records schema, build ID, format, and byte limit.
+
+`TelemetryTraceReader` validates the JSONL records, requires contiguous frame indices and a matching end-marker count, checks schema/build compatibility, rejects malformed or truncated captures, and reconstructs the recorded `TelemetryFrameInput`, `PowertrainContext`, and `Config`. Schema 1 captures are intentionally not replayable because they omit some decision inputs; create a new capture with the current build. The reader can pass an active frame to the same `TelemetryFrameProcessor` used by the live plugin. It uses only the telemetry-reported gear; `requested_gear` and recorded input edges remain diagnostics, never simulated acknowledgements.
+
+Non-active status frames remain available for the replay driver to handle lifecycle resets. The remaining replay foundation is a deterministic fake input sink to compare emitted command intents and actual press/release/gear-ack sequences, followed by golden traces for normal shifting, skip-shifting, coasting, cruise recovery, stale telemetry, and input inactivity. The reader and processor do not invoke SCS APIs.
 
 ## Build targets and plugin boundary
 
