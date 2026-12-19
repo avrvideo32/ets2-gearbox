@@ -356,8 +356,9 @@ ReplayOutput run_neutral_automatic_recovery()
     require(replay.phase() == SailingPhase::post_neutral_recovery,
         "Sequential return did not advance after its emitted keypress");
 
+    replay.run(cruising); // cruise-resume scheduling / retry delay
     replay.run(cruising); // cruise-resume PRESS
-    replay.run(cruising); // cruise-resume RELEASE
+    replay.run(cruising); // cruise-resume RELEASE on the following SCS frame
 
     const std::vector<int> expected_intents{
         static_cast<int>(InputDevice::Command::neutral),
