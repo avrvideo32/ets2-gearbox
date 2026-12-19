@@ -509,6 +509,11 @@ struct TelemetryTestAccess
         return telemetry.coasting_.is_automatic_gearbox_handoff();
     }
 
+    static void enter_post_neutral_recovery(Telemetry& telemetry)
+    {
+        telemetry.coasting_.set_post_neutral_recovery(true);
+    }
+
     static bool gearbox_mode_toggle_pending(const Telemetry& telemetry)
     {
         return telemetry.input_device_.is_gearbox_mode_toggle_pending();
