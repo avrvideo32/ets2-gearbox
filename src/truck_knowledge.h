@@ -80,6 +80,12 @@ struct TruckKnowledgeCard
     std::uint64_t accepted_observations = 0;
     bool warmup_complete = false;
     std::uint64_t last_used_unix_seconds = 0;
+    // Provenance for a temporary cross-profile prior. Donor data remains in
+    // its original card/file; these fields never count as local observations.
+    std::string borrowed_source_identity;
+    float borrowed_similarity_score = 0.0f;
+    float borrowed_confidence = 0.0f;
+    std::uint64_t borrowed_evidence_timestamp_unix_seconds = 0;
     std::array<TruckJobKnowledge, 6> load_history{};
     // Per-gear empirical behavior, separated by cargo and road-grade bands.
     // Grade bands: 0 downhill (< -1%), 1 approximately level, 2 uphill (> 1%).
@@ -118,7 +124,7 @@ struct TruckKnowledgeSelection
 class TruckKnowledgeCatalog
 {
 public:
-    static constexpr unsigned SCHEMA_VERSION = 3;
+    static constexpr unsigned SCHEMA_VERSION = 4;
     // Five minutes of reliable in-gear driving, plus at least 30 steady-gear samples.
     static constexpr std::uint64_t NEW_TRUCK_TRAINING_SECONDS = 300;
     static constexpr std::uint64_t NEW_TRUCK_MIN_OBSERVATIONS = 30;
@@ -828,6 +834,15 @@ public:
             for (float ratio : d.forward_ratios)
                 stream << ' ' << ratio;
             stream << '\n';
+            if (!card.borrowed_source_identity.empty())
+            {
+                stream << "PRIOR " << (&card - cards_.data()) << ' '
+                       << std::quoted(card.borrowed_source_identity) << ' '
+                       << card.borrowed_similarity_score << ' '
+                       << card.borrowed_confidence << ' '
+                       << card.borrowed_evidence_timestamp_unix_seconds
+                       << '\\n';
+            }
             for (std::size_t band = 0; band < card.load_history.size(); ++band)
             {
                 const auto& job = card.load_history[band];
@@ -872,14 +887,18 @@ public:
         if (!std::getline(stream, header) ||
             (header != "ECODRIVE_TRUCK_KNOWLEDGE 1" &&
              header != "ECODRIVE_TRUCK_KNOWLEDGE 2" &&
-             header != "ECODRIVE_TRUCK_KNOWLEDGE 3"))
+             header != "ECODRIVE_TRUCK_KNOWLEDGE 3" &&
+             header != "ECODRIVE_TRUCK_KNOWLEDGE 4"))
             return false;
         last_load_report_.header_valid = true;
         const bool has_gear_performance =
             header == "ECODRIVE_TRUCK_KNOWLEDGE 2" ||
             header == "ECODRIVE_TRUCK_KNOWLEDGE 3";
         const bool has_quality_statistics =
-            header == "ECODRIVE_TRUCK_KNOWLEDGE 3";
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 3" ||
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 4";
+        const bool has_borrowed_prior_metadata =
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 4";
 
         constexpr std::size_t INVALID_CARD_INDEX =
             std::numeric_limits<std::size_t>::max();
@@ -1036,6 +1055,62 @@ public:
                 }
 
                 card.load_history[band] = job;
+                ++last_load_report_.retained_records;
+            }
+            else if (type == "PRIOR" && has_borrowed_prior_metadata)
+            {
+                std::size_t source_card_index = 0;
+                if (!(row >> source_card_index))
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+                if (source_card_index >= source_to_loaded.size() ||
+                    source_to_loaded[source_card_index] == INVALID_CARD_INDEX)
+                {
+                    ++last_load_report_.rejected_records;
+                    ++last_load_report_.skipped_dependent_records;
+                    continue;
+                }
+
+                std::string source_identity;
+                std::string trailing;
+                float similarity_score = 0.0f;
+                float confidence = 0.0f;
+                std::uint64_t evidence_timestamp = 0;
+                const bool valid =
+                    static_cast<bool>(
+                        row >> std::quoted(source_identity) >>
+                        similarity_score >> confidence >> evidence_timestamp) &&
+                    !source_identity.empty() &&
+                    source_identity != loaded[
+                        source_to_loaded[source_card_index]].descriptor.identity &&
+                    std::isfinite(similarity_score) &&
+                    similarity_score >= 0.0f && similarity_score <= 1.0f &&
+                    std::isfinite(confidence) &&
+                    confidence > 0.0f && confidence <= 1.0f &&
+                    evidence_timestamp > 0 &&
+                    !(row >> trailing);
+
+                if (!valid)
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
+                TruckKnowledgeCard& card =
+                    loaded[source_to_loaded[source_card_index]];
+                if (!card.borrowed_source_identity.empty())
+                {
+                    ++last_load_report_.rejected_records;
+                    continue;
+                }
+
+                card.borrowed_source_identity = std::move(source_identity);
+                card.borrowed_similarity_score = similarity_score;
+                card.borrowed_confidence = confidence;
+                card.borrowed_evidence_timestamp_unix_seconds =
+                    evidence_timestamp;
                 ++last_load_report_.retained_records;
             }
             else if (type == "GEAR" && has_gear_performance)

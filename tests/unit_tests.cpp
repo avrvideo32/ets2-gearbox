@@ -10996,6 +10996,60 @@ TEST_CASE(truck_knowledge_compatible_prior_prefers_exact_identity_geometry)
     CHECK_NEAR(selected.confidence, 1.0f, 0.0001f);
 }
 
+TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_local_observations)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "destination-truck";
+    descriptor.forward_gears = 2;
+    descriptor.differential_ratio = 3.1f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {3.0f, 1.0f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+    CHECK(catalog.record_valid_driving(card, 120.0, 12));
+    catalog.cards()[card].borrowed_source_identity = "donor-truck";
+    catalog.cards()[card].borrowed_similarity_score = 0.125f;
+    catalog.cards()[card].borrowed_confidence = 0.625f;
+    catalog.cards()[card].borrowed_evidence_timestamp_unix_seconds =
+        1900000000ULL;
+
+    std::stringstream saved;
+    CHECK(catalog.save_to_stream(saved));
+    CHECK(saved.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
+    CHECK(saved.str().find("PRIOR 0 \\"donor-truck\\"") != std::string::npos);
+
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(saved));
+    CHECK_EQ(restored.cards().size(), 1u);
+    const auto& recovered = restored.cards()[0];
+    CHECK_EQ(recovered.borrowed_source_identity, "donor-truck");
+    CHECK_NEAR(recovered.borrowed_similarity_score, 0.125f, 0.0001f);
+    CHECK_NEAR(recovered.borrowed_confidence, 0.625f, 0.0001f);
+    CHECK_EQ(
+        recovered.borrowed_evidence_timestamp_unix_seconds,
+        1900000000ULL);
+    CHECK_EQ(recovered.valid_driving_seconds, 120u);
+    CHECK_EQ(recovered.accepted_observations, 12u);
+    CHECK_EQ(catalog.total_gear_observations(card), 0u);
+    CHECK_EQ(restored.total_gear_observations(0), 0u);
+}
+
+TEST_CASE(truck_knowledge_v3_migrates_without_borrowed_prior_provenance)
+{
+    std::istringstream legacy(
+        "ECODRIVE_TRUCK_KNOWLEDGE 3\n"
+        "CARD \\"legacy-v3\\" \\"\\" \\"\\" 2 3.0 2300 0 0 300 30 1 1900000000 2 3.0 1.0\n");
+    TruckKnowledgeCatalog catalog;
+    CHECK(catalog.load_from_stream(legacy));
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK(catalog.cards()[0].borrowed_source_identity.empty());
+    CHECK_NEAR(catalog.cards()[0].borrowed_similarity_score, 0.0f, 0.001f);
+    std::stringstream migrated;
+    CHECK(catalog.save_to_stream(migrated));
+    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
+}
+
 TEST_CASE(truck_knowledge_training_requires_both_valid_time_and_observations)
 {
     TruckKnowledgeCatalog catalog;
