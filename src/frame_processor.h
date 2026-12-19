@@ -24,6 +24,7 @@ struct TelemetryFrameInput
     float speed = 0.0f;
     float speed_delta = 0.0f;
     float clutch = 0.0f;
+    std::uint64_t clutch_sample_sequence = 0;
     float brake = 0.0f;
     float driver_throttle = 0.0f;
     float sim_throttle = 0.0f;
