@@ -8846,6 +8846,7 @@ TEST_CASE(cruise_stable_low_throttle_does_not_trigger_generic_low_rpm_downshift)
 {
     Config config;
     config.multi_upshift_enabled = false;
+    config.cruise_economy_enabled = false;
     Shifter shifter;
     InputDevice input;
     CoastingController coasting;
