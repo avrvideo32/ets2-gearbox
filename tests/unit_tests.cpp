@@ -7196,6 +7196,7 @@ TEST_CASE(telemetry_trace_reader_validates_schema_build_and_reconstructs_process
         frame.brake_fresh = true;
         frame.effective_clutch_fresh = true;
         frame.gear_fresh = true;
+        frame.clutch_sample_sequence = 88;
         frame.required_telemetry_ready = true;
         frame.truck_configuration_complete = true;
         frame.input_device_active = true;
@@ -7238,6 +7239,7 @@ TEST_CASE(telemetry_trace_reader_validates_schema_build_and_reconstructs_process
     CHECK_EQ(replay.previous_gear, 5);
     CHECK_NEAR(replay.previous_cruise_target_mps, 22.0f, 0.001f);
     CHECK(replay.input.throttle_active);
+    CHECK_EQ(replay.input.clutch_sample_sequence, 88u);
     CHECK_NEAR(replay.context.forward_ratios[5], 7.0f, 0.001f);
     CHECK_NEAR(replay.context.learned_upshift_rpm_bias, -12.0f, 0.001f);
     CHECK_NEAR(replay.context.borrowed_cruise_rpm_floor_nudge, 4.0f, 0.001f);
@@ -7269,6 +7271,21 @@ TEST_CASE(telemetry_trace_reader_validates_schema_build_and_reconstructs_process
     std::istringstream truncated(contents.substr(0, end_position));
     CHECK(!reader.read_stream(truncated, options, session, error));
     CHECK(error.find("end marker is missing") != std::string::npos);
+
+    InputDevice replay_input;
+    Shifter replay_shifter;
+    CoastingController replay_coasting;
+    AdaptiveLearner replay_learner;
+    TripTracker replay_trip_tracker;
+    TelemetryFrameProcessor replay_processor(
+        replay_input, replay_shifter, replay_coasting,
+        replay_learner, replay_trip_tracker);
+    CHECK(reader.process_frame(
+        session.frames[0],
+        replay_processor,
+        std::chrono::steady_clock::time_point{},
+        [](const char*) {},
+        error));
 
     std::filesystem::remove_all(directory);
 }
