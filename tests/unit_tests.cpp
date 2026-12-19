@@ -11490,10 +11490,11 @@ TEST_CASE(shifter_cruise_upshift_observation_ignores_changed_set_speed)
     shifter.on_gear_update(
         input, 5, 4, 6, config, coasting, learner, tracker, logger);
 
-    // The driver lowered the set speed by 0.10 m/s during the observation.
-    // The speed loss is not evidence that the new ratio failed to hold speed.
+    // The driver lowered the set speed by 0.50 m/s during the observation,
+    // beyond CRUISE_TARGET_SPEED_TOLERANCE. The speed loss is not evidence
+    // that the new ratio failed to hold the revised target.
     shifter.on_speed_sample(
-        19.80f, -0.20f, 0.25f, 19.90f, 5,
+        19.80f, -0.20f, 0.25f, 19.50f, 5,
         context.calculate_engine_rpm(5, 19.80f),
         config, learner, logger, 1.0f, context.rpm_limit, context);
 
