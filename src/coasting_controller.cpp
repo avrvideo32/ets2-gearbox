@@ -205,7 +205,7 @@ void CoastingController::set_restore_in_progress(bool v)
     }
     else if (is_restore_in_progress())
     {
-        transition_sailing_phase(SailingPhase::aborted, "sailing.transaction.aborted");
+        transition_sailing_phase(SailingPhase::aborted, "sailing.restore.cancelled");
     }
 }
 
@@ -672,7 +672,7 @@ void CoastingController::on_neutralize_failed(InputDevice& input)
         return;
 
     input.cancel_gear_command();
-    transition_sailing_phase(SailingPhase::aborted, "sailing.transaction.aborted");
+    transition_sailing_phase(SailingPhase::aborted, "sailing.neutral_entry.failed");
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
@@ -1801,7 +1801,7 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
         sailing_phase_ != SailingPhase::completed &&
         sailing_phase_ != SailingPhase::aborted)
     {
-        transition_sailing_phase(SailingPhase::aborted, "sailing.transaction.aborted");
+        transition_sailing_phase(SailingPhase::aborted, "sailing.manual_override");
     }
 
     if (confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
