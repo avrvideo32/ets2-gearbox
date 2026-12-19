@@ -14,6 +14,7 @@
 #include "telemetry_registration.h"
 #include "telemetry.h"
 #include "telemetry_trace.h"
+#include "trace_reader.h"
 #include "time_source.h"
 #include "file_logger.h"
 #include "file_path_utils.h"
@@ -7127,6 +7128,147 @@ TEST_CASE(telemetry_trace_recorder_writes_jsonl_context_events_and_rotates_the_p
     CHECK(contents.find("\"name\":\"transemi\"") != std::string::npos);
     CHECK(contents.find("\"pressed\":false") != std::string::npos);
     CHECK(contents.find("\"type\":\"end\",\"frames\":1") != std::string::npos);
+
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE(telemetry_trace_reader_validates_schema_build_and_reconstructs_processor_inputs)
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ecodrive_trace_reader_test";
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path path = directory / "reader.jsonl";
+    std::filesystem::remove(path);
+
+    {
+        TelemetryTraceRecorder recorder;
+        CHECK(recorder.start(path.string(), "reader-build-72", 1024 * 1024, 1));
+        TelemetryTraceFrame frame;
+        frame.frame_index = 1;
+        frame.elapsed_updates = 1.0f;
+        frame.dt_seconds = 1.0f / 60.0f;
+        frame.status = "active";
+        frame.previous_cruise_target_mps = 22.0f;
+        frame.throttle_active = true;
+        frame.minimum_gear_locked = true;
+        frame.selected_start_gear = 2;
+        frame.truck_id = "reader-truck";
+        frame.truck_brand = "Volvo";
+        frame.truck_name = "FH";
+        frame.forward_gears = 12;
+        frame.forward_ratio_count = 12;
+        for (std::size_t i = 0; i < frame.forward_ratio_count; ++i)
+            frame.forward_ratios[i] = 12.0f - static_cast<float>(i);
+        frame.differential_ratio = 2.85f;
+        frame.rpm_limit = 2300.0f;
+        frame.wheel_radius = 0.51f;
+        frame.grade_percent = 1.5f;
+        frame.cargo_mass_kg = 18000.0f;
+        frame.has_job = true;
+        frame.learned_upshift_rpm_bias = -12.0f;
+        frame.borrowed_cruise_rpm_floor_nudge = 4.0f;
+        frame.learned_load_downshift_rpm_bias = 25.0f;
+        frame.learned_upshift_confidence = 0.8f;
+        frame.learned_downshift_confidence = 0.7f;
+        frame.learned_upshift_samples = 17;
+        frame.learned_downshift_samples = 23;
+        frame.rpm = 1250.0f;
+        frame.speed_mps = 22.0f;
+        frame.speed_delta_mps = 0.01f;
+        frame.effective_throttle = 0.2f;
+        frame.driver_throttle = 0.2f;
+        frame.brake = 0.0f;
+        frame.effective_clutch = 0.0f;
+        frame.driver_clutch = 0.0f;
+        frame.cruise_target_mps = 22.0f;
+        frame.fuel_litres = 650.0f;
+        frame.gear = 6;
+        frame.previous_gear = 5;
+        frame.minimum_gear = 1;
+        frame.maximum_gear = 12;
+        frame.driver_throttle_available = true;
+        frame.driver_throttle_fresh = true;
+        frame.driver_clutch_available = true;
+        frame.driver_clutch_fresh = true;
+        frame.rpm_fresh = true;
+        frame.speed_fresh = true;
+        frame.effective_throttle_fresh = true;
+        frame.brake_fresh = true;
+        frame.effective_clutch_fresh = true;
+        frame.gear_fresh = true;
+        frame.required_telemetry_ready = true;
+        frame.truck_configuration_complete = true;
+        frame.input_device_active = true;
+        // This requested destination must not replace the game-reported gear.
+        frame.requested_gear = 10;
+        frame.config.high_throttle_upshift_enabled = true;
+        frame.config.high_throttle_upshift_rpm = 1750.0f;
+        frame.config.skip_upshift_rpm = 1550.0f;
+        frame.config.gearbox_mode_resync_request = 3;
+        CHECK(recorder.write_frame(std::move(frame)));
+        recorder.stop();
+        CHECK(!recorder.failed());
+    }
+
+    TelemetryTraceReader reader;
+    TelemetryTraceReaderOptions options;
+    options.expected_build_id = "reader-build-72";
+    TelemetryTraceSession session;
+    std::string error;
+    CHECK(reader.read_file(path.string(), options, session, error));
+    CHECK_EQ(session.schema_version, 2u);
+    CHECK(session.build_id == "reader-build-72");
+    CHECK_EQ(session.frames.size(), 1u);
+    CHECK_EQ(session.frames[0].gear, 6);
+    CHECK_EQ(session.frames[0].requested_gear, 10);
+    CHECK(session.frames[0].throttle_active);
+    CHECK_EQ(session.frames[0].selected_start_gear, 2);
+    CHECK_NEAR(session.frames[0].previous_cruise_target_mps, 22.0f, 0.001f);
+    CHECK_NEAR(session.frames[0].config.high_throttle_upshift_rpm, 1750.0f, 0.001f);
+    CHECK_NEAR(session.frames[0].config.skip_upshift_rpm, 1550.0f, 0.001f);
+    CHECK_EQ(session.frames[0].config.gearbox_mode_resync_request, 3u);
+
+    TelemetryTraceReplayFrame replay;
+    CHECK(reader.make_processor_frame(
+        session.frames[0],
+        std::chrono::steady_clock::time_point{},
+        replay,
+        error));
+    CHECK_EQ(replay.input.current_gear, 6);
+    CHECK_EQ(replay.previous_gear, 5);
+    CHECK_NEAR(replay.previous_cruise_target_mps, 22.0f, 0.001f);
+    CHECK(replay.input.throttle_active);
+    CHECK_NEAR(replay.context.forward_ratios[5], 7.0f, 0.001f);
+    CHECK_NEAR(replay.context.learned_upshift_rpm_bias, -12.0f, 0.001f);
+    CHECK_NEAR(replay.context.borrowed_cruise_rpm_floor_nudge, 4.0f, 0.001f);
+
+    options.expected_build_id = "different-build";
+    CHECK(!reader.read_file(path.string(), options, session, error));
+    CHECK(error.find("does not match expected build") != std::string::npos);
+    options.allow_build_mismatch = true;
+    CHECK(reader.read_file(path.string(), options, session, error));
+
+    std::ifstream saved(path, std::ios::binary);
+    const std::string contents(
+        (std::istreambuf_iterator<char>(saved)),
+        std::istreambuf_iterator<char>());
+    saved.close();
+
+    std::string old_schema = contents;
+    const std::size_t schema_position = old_schema.find("\"schema\":2");
+    CHECK(schema_position != std::string::npos);
+    if (schema_position != std::string::npos)
+        old_schema.replace(schema_position, std::string("\"schema\":2").size(), "\"schema\":1");
+    std::istringstream old_schema_input(old_schema);
+    options = {};
+    CHECK(!reader.read_stream(old_schema_input, options, session, error));
+    CHECK(error.find("unsupported trace schema") != std::string::npos);
+
+    const std::size_t end_position = contents.find("{\"type\":\"end\"");
+    CHECK(end_position != std::string::npos);
+    std::istringstream truncated(contents.substr(0, end_position));
+    CHECK(!reader.read_stream(truncated, options, session, error));
+    CHECK(error.find("end marker is missing") != std::string::npos);
 
     std::filesystem::remove_all(directory);
 }
