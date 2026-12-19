@@ -1,0 +1,670 @@
+=== EcoDrive Telemetry Log Initialized ===
+EcoDrive: Telemetry subsystem successfully initialized.
+EcoDrive: truck configuration incomplete (identity or forward-gear count missing); automatic shifting paused until valid metadata arrives.
+EcoDrive: SCS semantic input device ACTIVE; input events will be polled.
+EcoDrive: Active job cargo mass: 20991 kg
+EcoDrive: loaded saved adaptive learning for this truck.
+EcoDrive: loaded persistent truck knowledge catalogue.
+EcoDrive: restored calibrated wheel radius from the exact truck card.
+EcoDrive: Truck detected: Mercedes-Benz New Actros (ID: vehicle.mercedes.actros2014, Forward Gears: 12, Diff: 2.73) | valid ratios 12/12, contiguous from gear 1: 12/12 | truck metadata complete; automatic control may resume.
+EcoDrive: required telemetry is missing or stale; automatic control paused.
+EcoDrive: telemetry is current again; automatic control resumed.
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode DRIVE | RPM 799 | Speed 0.84 m/s | dSpeed 0.033 | AccelForward 1.710 m/s2 | GearLearning 0 samples/0.000 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.51 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.78 | InputClutch 0.00 | Gear 1 | CruiseTarget 0.00 m/s | PitchGrade 0.7% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 402.10 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 1 -> 3 | RPM 1300 / 1572 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 1->2 | RPM 1379 | speed 2.26 m/s | accel 0.130 m/s2 | effective throttle 0.00 | pedal throttle 0.52 | cargo 20991 kg | grade 0.00% | ratios 14.9300->11.6380
+EcoDrive: shift confirmed -> gear 2
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 2->3 | RPM 1063 | speed 2.06 m/s | accel -0.388 m/s2 | effective throttle 0.00 | pedal throttle 0.52 | cargo 20991 kg | grade 0.00% | ratios 11.6380->9.0240
+EcoDrive: shift confirmed -> gear 3
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 3 -> 6 | RPM 1311 / 1897 | predicted landing 925
+EcoDrive: MULTI UPSHIFT BURST 3 -> 5 (2 steps) | RPM 1901 / trigger 1519 | landing 1171 [950..2000]
+EcoDrive: INPUT dclutch -> PRESS
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gear_up -> PRESS (1 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gear_up -> RELEASE
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gear_up -> PRESS (0 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gear_up -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1940 | Speed 4.16 m/s | dSpeed -0.000 | AccelForward 0.692 m/s2 | GearLearning 0 samples/0.000 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.80 | InputClutch 0.00 | Gear 3 | CruiseTarget 0.00 m/s | PitchGrade -2.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 402.03 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive shift observation: 3->5 | RPM 1634 | speed 4.11 m/s | accel 0.042 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 9.0240->5.6440
+EcoDrive: MULTI UPSHIFT BURST complete at gear 5 (2/2 pulses emitted).
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: INPUT dclutch -> RELEASE
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 5 -> 7 | RPM 1305 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1125 | speed 4.75 m/s | accel -0.305 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 5.6440->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive telemetry: Mode DRIVE | RPM 1085 | Speed 4.74 m/s | dSpeed 0.005 | AccelForward 0.358 m/s2 | GearLearning 65 samples/0.525 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.25 | PedalThrottle 0.23 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 6 | CruiseTarget 0.00 m/s | PitchGrade 0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.97 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive: LOW RPM downshift 6 -> 5 | RPM 1028 | speed 4.52 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 6->5 | RPM 1195 | speed 4.11 m/s | accel -0.711 m/s2 | effective throttle 0.19 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 4.4000->5.6440
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 5 -> 7 | RPM 1301 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1003 | speed 4.18 m/s | accel -0.279 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 5.6440->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive telemetry: Mode DRIVE | RPM 913 | Speed 4.04 m/s | dSpeed -0.006 | AccelForward -0.412 m/s2 | GearLearning 65 samples/0.525 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.05 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 6 | CruiseTarget 0.00 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.92 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 1299 | Speed 5.66 m/s | dSpeed 0.008 | AccelForward 0.456 m/s2 | GearLearning 67 samples/0.521 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.51 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 6 | CruiseTarget 0.00 m/s | PitchGrade 0.4% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.81 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1024 | speed 5.69 m/s | accel -0.148 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 4.4000->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 7 -> 9 | RPM 1300 / 1572 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1291 | Speed 7.47 m/s | dSpeed 0.005 | AccelForward 0.438 m/s2 | GearLearning 119 samples/0.264 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.50 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 7 | CruiseTarget 0.00 m/s | PitchGrade 0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.73 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive shift observation: 7->8 | RPM 1031 | speed 7.54 m/s | accel 0.022 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 3.3930->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive telemetry: Mode DRIVE | RPM 1254 | Speed 9.14 m/s | dSpeed 0.008 | AccelForward 0.437 m/s2 | GearLearning 124 samples/0.275 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade 0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.64 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1024 | speed 9.56 m/s | accel -0.003 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 2.6450->2.0510
+EcoDrive: shift confirmed -> gear 9
+EcoDrive telemetry: Mode DRIVE | RPM 1106 | Speed 10.41 m/s | dSpeed 0.006 | AccelForward 0.340 m/s2 | GearLearning 167 samples/0.310 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.56 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 1283 | Speed 12.08 m/s | dSpeed 0.006 | AccelForward 0.328 m/s2 | GearLearning 172 samples/0.311 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.44 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 9->10 | RPM 1023 | speed 12.31 m/s | accel -0.020 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 2.0510->1.5990
+EcoDrive: shift confirmed -> gear 10
+EcoDrive telemetry: Mode DRIVE | RPM 1075 | Speed 12.98 m/s | dSpeed 0.004 | AccelForward 0.245 m/s2 | GearLearning 215 samples/0.331 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.36 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 1175 | Speed 14.19 m/s | dSpeed 0.004 | AccelForward 0.235 m/s2 | GearLearning 220 samples/0.329 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 0.00 m/s | PitchGrade 0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.25 L | FuelMinuteDelta 0.0000 L | FuelMinuteSamples 1 | TripFuel 0.000 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode DRIVE | RPM 1272 | Speed 15.37 m/s | dSpeed 0.004 | AccelForward 0.221 m/s2 | GearLearning 225 samples/0.327 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.13 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: cruise control active; stale cruise-economy rejection state cleared.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 10->11 | RPM 1025 | speed 15.46 m/s | accel -0.043 m/s2 | effective throttle 0.07 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->1.2830
+EcoDrive: shift confirmed -> gear 11
+EcoDrive adaptive: 10 -> 11 | load 0.23 | dSpeed 0.002 | RPM 1276->1038 | loss 0.00 | grade 0.00% | cruise 15.44 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 44.0 updates | post dSpeed 0.0037 | RPM range 1021-1038 | GOOD | samples 1 | good 1
+EcoDrive: cruise economy holds cleared after cumulative cruise target movement.
+EcoDrive: cruise economy holds cleared after cumulative cruise target movement.
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1050 | Speed 15.77 m/s | dSpeed 0.007 | AccelForward 0.311 m/s2 | GearLearning 760 samples/0.139 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 18.06 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 401.06 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1169 | Speed 17.57 m/s | dSpeed 0.006 | AccelForward 0.363 m/s2 | GearLearning 764 samples/0.140 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.90 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 18.06 m/s | PitchGrade 0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 400.82 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1196 | Speed 18.05 m/s | dSpeed 0.000 | AccelForward 0.010 m/s2 | GearLearning 770 samples/0.140 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.24 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 18.06 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 400.28 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1196 | Speed 18.06 m/s | dSpeed 0.000 | AccelForward 0.014 m/s2 | GearLearning 775 samples/0.139 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.21 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 18.06 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 399.95 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: cruise control disengaged; cruise-economy rejection state cleared.
+EcoDrive: in-gear coast 11 -> 9 (target, up to 2 downshifts) | speed 17.88 m/s
+EcoDrive: COAST downshift sequence request 11 -> 9 (first step 10)
+EcoDrive: COAST multi-step downshift 11 -> 9 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 11->10 | RPM 1467 | speed 17.76 m/s | accel -0.103 m/s2 | effective throttle 0.11 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.2830->1.5990
+EcoDrive: multi-shift acknowledged gear 10; next step queued (target 9)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 10->9 | RPM 1812 | speed 17.70 m/s | accel -0.113 m/s2 | effective throttle 0.20 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->2.0510
+EcoDrive: shift confirmed -> gear 9
+EcoDrive telemetry: Mode COAST | RPM 1855 | Speed 17.55 m/s | dSpeed -0.003 | AccelForward -0.187 m/s2 | GearLearning 172 samples/0.311 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade -0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 399.74 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: BRAKE downshift 9 -> 8 | RPM 1651 | speed 15.78 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 9->8 | RPM 1738 | speed 12.74 m/s | accel -1.717 m/s2 | effective throttle 0.13 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.0510->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: BRAKE downshift 8 -> 7 | RPM 1641 | speed 12.09 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive telemetry: Mode BRAKE | RPM 1570 | Speed 10.69 m/s | dSpeed -0.102 | AccelForward -4.949 m/s2 | GearLearning 124 samples/0.275 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.07 | PedalThrottle 0.00 | Brake 0.49 | Clutch 1.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade -0.6% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 399.70 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive shift observation: 8->7 | RPM 1461 | speed 8.44 m/s | accel -5.597 m/s2 | effective throttle 0.03 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.6450->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: in-gear coast 7 -> 5 (target, up to 2 downshifts) | speed 7.11 m/s
+EcoDrive: COAST downshift sequence request 7 -> 5 (first step 6)
+EcoDrive: COAST multi-step downshift 7 -> 5 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1218 | speed 5.36 m/s | accel -1.599 m/s2 | effective throttle 0.04 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 3.3930->4.4000
+EcoDrive: manual override -> gear 6 (requested 5 cancelled)
+EcoDrive: manual override remembered gear 6
+EcoDrive: BRAKE downshift 6 -> 4 | RPM 965 | speed 4.37 m/s (paced multi-gear burst)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: manual override -> gear 0 (requested 4 cancelled)
+EcoDrive telemetry: Mode COAST | RPM 550 | Speed 0.48 m/s | dSpeed -0.003 | AccelForward 0.098 m/s2 | GearLearning N/A | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 0 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 399.66 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 639 | Speed 0.71 m/s | dSpeed 0.001 | AccelForward 0.151 m/s2 | GearLearning 3 samples/0.531 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.96 | InputClutch 0.00 | Gear 5 | CruiseTarget 0.00 m/s | PitchGrade -0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 889.75 L | FuelMinuteDelta 1.0008 L | FuelMinuteSamples 2 | TripFuel 1.001 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode DRIVE | RPM 944 | Speed 3.17 m/s | dSpeed 0.012 | AccelForward 0.814 m/s2 | GearLearning 3 samples/0.531 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.51 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 5 | CruiseTarget 0.00 m/s | PitchGrade 0.5% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 889.43 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 5 -> 7 | RPM 1304 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1273 | speed 5.46 m/s | accel 0.054 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 5.6440->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1027 | speed 5.78 m/s | accel 0.022 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 4.4000->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive telemetry: Mode DRIVE | RPM 1010 | Speed 5.77 m/s | dSpeed -0.001 | AccelForward -0.054 m/s2 | GearLearning 119 samples/0.264 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.05 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.50 | InputClutch 0.00 | Gear 7 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 888.97 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 7->8 | RPM 1029 | speed 7.52 m/s | accel 0.026 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 3.3930->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive telemetry: Mode DRIVE | RPM 1033 | Speed 7.54 m/s | dSpeed 0.004 | AccelForward 0.135 m/s2 | GearLearning 125 samples/0.272 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 888.46 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: in-gear coast 8 -> 6 (target, up to 2 downshifts) | speed 8.61 m/s
+EcoDrive: COAST downshift sequence request 8 -> 6 (first step 7)
+EcoDrive: COAST multi-step downshift 8 -> 6 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 8->7 | RPM 1496 | speed 8.53 m/s | accel -0.080 m/s2 | effective throttle 0.11 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.6450->3.3930
+EcoDrive: multi-shift acknowledged gear 7; next step queued (target 6)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1829 | speed 8.21 m/s | accel -1.460 m/s2 | effective throttle 0.20 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 3.3930->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: BRAKE downshift 6 -> 5 | RPM 1529 | speed 6.89 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive telemetry: Mode COAST | RPM 1262 | Speed 5.63 m/s | dSpeed -0.096 | AccelForward -6.240 m/s2 | GearLearning 68 samples/0.512 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 6 | CruiseTarget 0.00 m/s | PitchGrade -0.8% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 888.13 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive shift observation: 6->5 | RPM 1309 | speed 4.50 m/s | accel -1.593 m/s2 | effective throttle 0.04 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 4.4000->5.6440
+EcoDrive: shift confirmed -> gear 5
+EcoDrive telemetry: Mode BRAKE | RPM 550 | Speed 0.00 m/s | dSpeed -0.001 | AccelForward -0.128 m/s2 | GearLearning N/A | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.46 | Clutch 0.94 | InputClutch 0.00 | Gear 0 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 888.10 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive telemetry: Mode COAST | RPM 550 | Speed 0.00 m/s | dSpeed 0.000 | AccelForward 0.001 m/s2 | GearLearning N/A | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 0 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 888.09 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 3 -> 6 | RPM 1308 / 1897 | predicted landing 925
+EcoDrive telemetry: Mode DRIVE | RPM 1416 | Speed 2.89 m/s | dSpeed 0.023 | AccelForward 1.384 m/s2 | GearLearning 0 samples/0.000 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.51 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 3 | CruiseTarget 0.00 m/s | PitchGrade 0.7% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 888.04 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive: MULTI UPSHIFT BURST 3 -> 5 (2 steps) | RPM 1901 / trigger 1519 | landing 1166 [950..2000]
+EcoDrive: INPUT dclutch -> PRESS
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gear_up -> PRESS (1 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gear_up -> RELEASE
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gear_up -> PRESS (0 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gear_up -> RELEASE
+EcoDrive shift observation: 3->5 | RPM 1638 | speed 4.27 m/s | accel 0.059 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 9.0240->5.6440
+EcoDrive: MULTI UPSHIFT BURST complete at gear 5 (2/2 pulses emitted).
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: INPUT dclutch -> RELEASE
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1038 | speed 4.58 m/s | accel 0.033 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 5.6440->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive telemetry: Mode DRIVE | RPM 1196 | Speed 5.19 m/s | dSpeed 0.009 | AccelForward 0.729 m/s2 | GearLearning 69 samples/0.515 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 6 | CruiseTarget 0.00 m/s | PitchGrade 0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.98 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 6 -> 8 | RPM 1301 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1043 | speed 5.89 m/s | accel 0.046 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 4.4000->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1299 | Speed 7.42 m/s | dSpeed 0.006 | AccelForward 0.452 m/s2 | GearLearning 127 samples/0.273 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.80 | InputClutch 0.00 | Gear 7 | CruiseTarget 0.00 m/s | PitchGrade 0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.89 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive shift observation: 7->8 | RPM 1027 | speed 7.48 m/s | accel -0.012 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 3.3930->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive telemetry: Mode COAST | RPM 1219 | Speed 8.92 m/s | dSpeed 0.003 | AccelForward 0.254 m/s2 | GearLearning 131 samples/0.275 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade -0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.81 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: in-gear coast 8 -> 6 (target, up to 2 downshifts) | speed 8.93 m/s
+EcoDrive: COAST downshift sequence request 8 -> 6 (first step 7)
+EcoDrive: COAST multi-step downshift 8 -> 6 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 8->7 | RPM 1553 | speed 8.85 m/s | accel -0.092 m/s2 | effective throttle 0.12 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.6450->3.3930
+EcoDrive: multi-shift acknowledged gear 7; next step queued (target 6)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1866 | speed 8.81 m/s | accel -0.077 m/s2 | effective throttle 0.20 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 3.3930->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: BRAKE downshift 6 -> 5 | RPM 1644 | speed 7.41 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 6->5 | RPM 1104 | speed 1.64 m/s | accel -7.231 m/s2 | effective throttle 0.00 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 4.4000->5.6440
+EcoDrive: shift confirmed -> gear 5
+EcoDrive telemetry: Mode DRIVE | RPM 412 | Speed 0.28 m/s | dSpeed 0.010 | AccelForward 0.520 m/s2 | GearLearning 4 samples/0.626 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.67 | InputClutch 0.00 | Gear 5 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.79 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive telemetry: Mode COAST | RPM 550 | Speed 0.00 m/s | dSpeed 0.000 | AccelForward -0.000 m/s2 | GearLearning N/A | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 0 | CruiseTarget 0.00 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.78 L | FuelMinuteDelta -488.3752 L | FuelMinuteSamples 3 | TripFuel 1.001 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode DRIVE | RPM 808 | Speed 0.62 m/s | dSpeed 0.009 | AccelForward 0.556 m/s2 | GearLearning 4 samples/0.626 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.96 | InputClutch 0.00 | Gear 5 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.75 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 5 -> 7 | RPM 1302 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1383 | Speed 4.71 m/s | dSpeed 0.013 | AccelForward 0.917 m/s2 | GearLearning 4 samples/0.626 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.02 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.40 | InputClutch 0.00 | Gear 5 | CruiseTarget 0.00 m/s | PitchGrade 0.4% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.66 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive shift observation: 5->6 | RPM 1109 | speed 4.88 m/s | accel 0.074 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 5.6440->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 6 -> 8 | RPM 1301 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1106 | speed 6.20 m/s | accel 0.047 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 4.4000->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive telemetry: Mode DRIVE | RPM 1140 | Speed 6.46 m/s | dSpeed 0.009 | AccelForward 0.517 m/s2 | GearLearning 128 samples/0.270 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 7 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.60 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 7->8 | RPM 1030 | speed 7.53 m/s | accel 0.020 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 3.3930->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive telemetry: Mode DRIVE | RPM 1142 | Speed 8.32 m/s | dSpeed 0.008 | AccelForward 0.448 m/s2 | GearLearning 134 samples/0.275 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade 0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 887.34 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 70 km/h
+EcoDrive: in-gear coast 8 -> 7 (target, up to 1 downshift) | speed 9.34 m/s
+EcoDrive: COAST downshift sequence request 8 -> 7 (first step 7)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 8->7 | RPM 1621 | speed 9.25 m/s | accel -0.111 m/s2 | effective throttle 0.13 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.6450->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: in-gear coast 7 -> 6 (target, up to 1 downshift) | speed 9.12 m/s
+EcoDrive: COAST downshift sequence request 7 -> 6 (first step 6)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1650 | Speed 9.04 m/s | dSpeed -0.003 | AccelForward -0.180 m/s2 | GearLearning 130 samples/0.275 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.20 | PedalThrottle 0.00 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 7 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 886.96 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 30 km/h
+EcoDrive shift observation: 7->6 | RPM 1882 | speed 8.99 m/s | accel -0.129 m/s2 | effective throttle 0.20 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 3.3930->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive telemetry: Mode COAST | RPM 1801 | Speed 7.95 m/s | dSpeed -0.003 | AccelForward -0.239 m/s2 | GearLearning 71 samples/0.517 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 6 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 886.92 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 30 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | strong-throttle gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1419 | speed 7.49 m/s | accel -0.133 m/s2 | effective throttle 0.00 | pedal throttle 0.51 | cargo 20991 kg | grade 0.00% | ratios 4.4000->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 7->8 | RPM 1020 | speed 7.35 m/s | accel -0.107 m/s2 | effective throttle 0.00 | pedal throttle 0.51 | cargo 20991 kg | grade 0.00% | ratios 3.3930->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive telemetry: Mode DRIVE | RPM 1052 | Speed 7.66 m/s | dSpeed 0.008 | AccelForward 0.426 m/s2 | GearLearning 138 samples/0.276 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.51 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade 0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 886.74 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 30 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1026 | speed 9.61 m/s | accel 0.034 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 2.6450->2.0510
+EcoDrive: shift confirmed -> gear 9
+EcoDrive telemetry: Mode DRIVE | RPM 1017 | Speed 9.61 m/s | dSpeed -0.000 | AccelForward 0.013 m/s2 | GearLearning 172 samples/0.311 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.05 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.65 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade -0.7% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 886.13 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 30 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 1194 | Speed 11.23 m/s | dSpeed 0.007 | AccelForward 0.356 m/s2 | GearLearning 177 samples/0.310 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade -0.4% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 885.49 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: cruise control active; stale cruise-economy rejection state cleared.
+EcoDrive: CRUISE acceleration upshift 9 -> 10 | RPM 1320 -> 1028 | floor 950 | speed 12.40 / target 18.06 m/s
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 9->10 | RPM 1043 | speed 12.55 m/s | accel 0.015 m/s2 | effective throttle 0.00 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.0510->1.5990
+EcoDrive: shift confirmed -> gear 10
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1046 | Speed 12.60 m/s | dSpeed 0.005 | AccelForward 0.238 m/s2 | GearLearning 226 samples/0.325 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 18.06 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 884.81 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive adaptive: 9 -> 10 | load 1.00 | dSpeed 0.011 | RPM 1320->1084 | loss 0.00 | grade 0.00% | cruise 18.06 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 44.0 updates | post dSpeed 0.0041 | RPM range 1033-1084 | GOOD | samples 33 | good 29
+EcoDrive: cruise economy holds cleared after cumulative cruise target movement.
+EcoDrive: cruise economy holds cleared after cumulative cruise target movement.
+EcoDrive: CRUISE acceleration upshift 10 -> 11 | RPM 1185 -> 951 | floor 950 | speed 14.28 / target 20.83 m/s
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 10->11 | RPM 954 | speed 14.39 m/s | accel 0.013 m/s2 | effective throttle 0.04 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->1.2830
+EcoDrive: shift confirmed -> gear 11
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 955 | Speed 14.37 m/s | dSpeed 0.000 | AccelForward -0.021 m/s2 | GearLearning 778 samples/0.139 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 20.83 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 883.93 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive adaptive: 10 -> 11 | load 1.00 | dSpeed 0.357 | RPM 1185->982 | loss 0.00 | grade 0.00% | cruise 20.83 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 44.0 updates | post dSpeed 0.0030 | RPM range 951-982 | GOOD | samples 24 | good 20
+EcoDrive: cruise economy holds cleared after cumulative cruise target movement.
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1067 | Speed 16.02 m/s | dSpeed 0.006 | AccelForward 0.361 m/s2 | GearLearning 783 samples/0.140 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 22.22 m/s | PitchGrade 0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 882.91 L | FuelMinuteDelta 1.7498 L | FuelMinuteSamples 4 | TripFuel 2.751 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1184 | Speed 17.81 m/s | dSpeed 0.005 | AccelForward 0.363 m/s2 | GearLearning 788 samples/0.141 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 22.22 m/s | PitchGrade 0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 881.77 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: CRUISE acceleration upshift 11 -> 12 | RPM 1232 -> 960 | floor 950 | speed 18.52 / target 22.22 m/s
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 11->12 | RPM 957 | speed 18.60 m/s | accel -0.032 m/s2 | effective throttle 0.01 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.2830->1.0000
+EcoDrive: shift confirmed -> gear 12
+EcoDrive adaptive: 11 -> 12 | load 1.00 | dSpeed 0.189 | RPM 1232->977 | loss 0.00 | grade 0.00% | cruise 22.22 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 44.0 updates | post dSpeed 0.0030 | RPM range 957-977 | GOOD | samples 23 | good 22
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 979 | Speed 18.87 m/s | dSpeed 0.004 | AccelForward 0.234 m/s2 | GearLearning 2310 samples/0.035 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 880.91 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1043 | Speed 20.11 m/s | dSpeed 0.004 | AccelForward 0.241 m/s2 | GearLearning 2315 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 879.88 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1106 | Speed 21.34 m/s | dSpeed 0.004 | AccelForward 0.244 m/s2 | GearLearning 2320 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 878.79 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.18 m/s | dSpeed -0.001 | AccelForward -0.000 m/s2 | GearLearning 2325 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.58 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 877.78 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.23 m/s | dSpeed -0.001 | AccelForward -0.035 m/s2 | GearLearning 2330 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.29 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 877.23 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward -0.004 m/s2 | GearLearning 2335 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.29 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 876.81 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward 0.008 m/s2 | GearLearning 2340 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.32 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 876.38 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward -0.006 m/s2 | GearLearning 2345 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.32 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 875.89 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward 0.004 m/s2 | GearLearning 2350 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.30 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 875.42 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward -0.004 m/s2 | GearLearning 2355 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.32 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 874.96 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward -0.005 m/s2 | GearLearning 2360 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.32 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 874.48 L | FuelMinuteDelta 5.7661 L | FuelMinuteSamples 5 | TripFuel 8.517 L | Cargo 21.0t | Limit 90 km/h
+================== [EcoDrive Job Efficiency Report] ==================
+EcoDrive: Vehicle: Mercedes-Benz New Actros (12 gears) | Distance: 45.5 km | Drive: 52m 10s | Coast: 0m 27s (0.9% coasting)
+EcoDrive: Shifts: 40 total (24 up, 12 down, 4 cruise-eco, 0 coasts, 0 restore) | Avg RPM: 1172
+EcoDrive: Fuel Consumed: 8.52 L (avg 18.7 L/100km)
+=======================================================================
+EcoDrive Session: 45.5 km | 0.9% coasting | 40 shifts (0 restore) | 8.52 L fuel (18.7 L/100km)
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward 0.002 m/s2 | GearLearning 2365 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.28 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 874.06 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward 0.001 m/s2 | GearLearning 2370 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.28 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 873.63 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward -0.008 m/s2 | GearLearning 2375 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.30 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 873.20 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.21 m/s | dSpeed -0.001 | AccelForward -0.007 m/s2 | GearLearning 2380 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.37 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 872.72 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1150 | Speed 22.25 m/s | dSpeed 0.001 | AccelForward 0.073 m/s2 | GearLearning 2385 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.43 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 872.00 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward 0.005 m/s2 | GearLearning 2390 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.28 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 871.60 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward 0.004 m/s2 | GearLearning 2395 samples/0.035 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.28 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 871.17 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward 0.016 m/s2 | GearLearning 2400 samples/0.035 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.34 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 870.72 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward -0.010 m/s2 | GearLearning 2405 samples/0.035 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.33 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 870.23 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward 0.005 m/s2 | GearLearning 2410 samples/0.035 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.29 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 869.80 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 30 km/h
+EcoDrive: cruise-economy upshifts held after sustained road-speed loss.
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1111 | Speed 21.63 m/s | dSpeed -0.008 | AccelForward -0.617 m/s2 | GearLearning 2413 samples/0.035 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.6% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 869.48 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: cruise control disengaged; cruise-economy rejection state cleared.
+EcoDrive: in-gear coast 12 -> 10 (target, up to 2 downshifts) | speed 20.64 m/s
+EcoDrive: COAST downshift sequence request 12 -> 10 (first step 11)
+EcoDrive: COAST multi-step downshift 12 -> 10 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 12->11 | RPM 1183 | speed 17.93 m/s | accel -6.530 m/s2 | effective throttle 0.03 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.0000->1.2830
+EcoDrive: manual override -> gear 11 (requested 10 cancelled)
+EcoDrive: manual override remembered gear 11
+EcoDrive: BRAKE downshift 11 -> 9 | RPM 1001 | speed 15.44 m/s (paced multi-gear burst)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 11->10 | RPM 891 | speed 10.81 m/s | accel -2.116 m/s2 | effective throttle 0.03 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.2830->1.5990
+EcoDrive: multi-shift acknowledged gear 10; next step queued (target 9)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 10->9 | RPM 1097 | speed 10.33 m/s | accel -0.412 m/s2 | effective throttle 0.06 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->2.0510
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: in-gear coast 9 -> 7 (target, up to 2 downshifts) | speed 10.17 m/s
+EcoDrive: COAST downshift sequence request 9 -> 7 (first step 8)
+EcoDrive: COAST multi-step downshift 9 -> 7 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive telemetry: Mode COAST | RPM 1067 | Speed 10.14 m/s | dSpeed -0.001 | AccelForward -0.144 m/s2 | GearLearning 181 samples/0.312 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.80 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade -0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 869.43 L | FuelMinuteDelta 7.8505 L | FuelMinuteSamples 6 | TripFuel 16.367 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive shift observation: 9->8 | RPM 1379 | speed 10.08 m/s | accel -0.109 m/s2 | effective throttle 0.10 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 2.0510->2.6450
+EcoDrive: manual override -> gear 8 (requested 7 cancelled)
+EcoDrive: manual override remembered gear 8
+EcoDrive: MULTI UPSHIFT planner rejected candidate | strong-throttle gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1087 | speed 9.98 m/s | accel -0.084 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 2.6450->2.0510
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode DRIVE | RPM 1142 | Speed 10.74 m/s | dSpeed 0.006 | AccelForward 0.334 m/s2 | GearLearning 184 samples/0.310 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 869.00 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1179 | Speed 12.29 m/s | dSpeed 0.002 | AccelForward -0.049 m/s2 | GearLearning 189 samples/0.310 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.50 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 868.31 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive shift observation: 9->10 | RPM 1023 | speed 12.30 m/s | accel -0.022 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 2.0510->1.5990
+EcoDrive: shift confirmed -> gear 10
+EcoDrive telemetry: Mode DRIVE | RPM 1091 | Speed 13.18 m/s | dSpeed 0.004 | AccelForward 0.239 m/s2 | GearLearning 235 samples/0.324 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 867.75 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 1188 | Speed 14.36 m/s | dSpeed 0.004 | AccelForward 0.232 m/s2 | GearLearning 240 samples/0.322 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 0.00 m/s | PitchGrade 0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 867.05 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: in-gear coast 10 -> 8 (target, up to 2 downshifts) | speed 14.93 m/s
+EcoDrive: COAST downshift sequence request 10 -> 8 (first step 9)
+EcoDrive: COAST multi-step downshift 10 -> 8 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 10->9 | RPM 1574 | speed 14.85 m/s | accel -0.085 m/s2 | effective throttle 0.13 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->2.0510
+EcoDrive: multi-shift acknowledged gear 9; next step queued (target 8)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 9->8 | RPM 1880 | speed 14.80 m/s | accel -0.079 m/s2 | effective throttle 0.20 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.0510->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive telemetry: Mode COAST | RPM 2011 | Speed 14.75 m/s | dSpeed -0.003 | AccelForward -0.116 m/s2 | GearLearning 142 samples/0.280 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 866.61 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode COAST | RPM 1897 | Speed 13.92 m/s | dSpeed -0.004 | AccelForward -0.177 m/s2 | GearLearning 142 samples/0.280 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 866.61 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: BRAKE downshift 8 -> 7 | RPM 1655 | speed 12.31 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 8->7 | RPM 1584 | speed 9.04 m/s | accel -1.659 m/s2 | effective throttle 0.10 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.6450->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: in-gear coast 7 -> 6 (target, up to 1 downshift) | speed 8.58 m/s
+EcoDrive: COAST downshift sequence request 7 -> 6 (first step 6)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1821 | speed 8.45 m/s | accel -0.095 m/s2 | effective throttle 0.20 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 3.3930->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: BRAKE downshift 6 -> 5 | RPM 1641 | speed 7.37 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive telemetry: Mode BRAKE | RPM 1202 | Speed 3.05 m/s | dSpeed -0.176 | AccelForward -8.302 m/s2 | GearLearning 72 samples/0.507 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.86 | Clutch 1.00 | InputClutch 0.00 | Gear 6 | CruiseTarget 0.00 m/s | PitchGrade -1.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 866.53 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive shift observation: 6->5 | RPM 1131 | speed 1.97 m/s | accel -7.334 m/s2 | effective throttle 0.00 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 4.4000->5.6440
+EcoDrive: shift confirmed -> gear 5
+EcoDrive telemetry: Mode DRIVE | RPM 1014 | Speed 3.40 m/s | dSpeed 0.014 | AccelForward 0.930 m/s2 | GearLearning 4 samples/0.626 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.51 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 5 | CruiseTarget 0.00 m/s | PitchGrade 0.4% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 866.23 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 5 -> 7 | RPM 1301 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1107 | speed 4.88 m/s | accel 0.091 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 5.6440->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 6 -> 8 | RPM 1302 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1046 | speed 5.92 m/s | accel 0.035 m/s2 | effective throttle 0.00 | pedal throttle 0.40 | cargo 20991 kg | grade 0.00% | ratios 4.4000->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive telemetry: Mode DRIVE | RPM 1035 | Speed 5.91 m/s | dSpeed -0.000 | AccelForward -0.008 m/s2 | GearLearning 130 samples/0.275 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.06 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.05 | InputClutch 0.00 | Gear 7 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 865.81 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: in-gear coast 7 -> 5 (target, up to 2 downshifts) | speed 5.86 m/s
+EcoDrive: COAST downshift sequence request 7 -> 5 (first step 6)
+EcoDrive: COAST multi-step downshift 7 -> 5 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1312 | speed 5.76 m/s | accel -0.093 m/s2 | effective throttle 0.09 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 3.3930->4.4000
+EcoDrive: manual override -> gear 6 (requested 5 cancelled)
+EcoDrive: manual override remembered gear 6
+EcoDrive: MULTI UPSHIFT planner rejected candidate | strong-throttle gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1019 | speed 5.66 m/s | accel -0.087 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 4.4000->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive telemetry: Mode DRIVE | RPM 1161 | Speed 6.54 m/s | dSpeed 0.008 | AccelForward 0.556 m/s2 | GearLearning 133 samples/0.276 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 7 | CruiseTarget 0.00 m/s | PitchGrade 0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 865.50 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 7->8 | RPM 1018 | speed 7.35 m/s | accel -0.006 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 3.3930->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive telemetry: Mode DRIVE | RPM 1040 | Speed 7.56 m/s | dSpeed 0.008 | AccelForward 0.373 m/s2 | GearLearning 145 samples/0.275 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 864.98 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1111 | Speed 9.58 m/s | dSpeed 0.001 | AccelForward 0.057 m/s2 | GearLearning 149 samples/0.280 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.50 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 864.33 L | FuelMinuteDelta 4.9771 L | FuelMinuteSamples 7 | TripFuel 21.344 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive shift observation: 8->9 | RPM 1025 | speed 9.58 m/s | accel 0.001 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 2.6450->2.0510
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode DRIVE | RPM 1156 | Speed 10.88 m/s | dSpeed 0.006 | AccelForward 0.332 m/s2 | GearLearning 194 samples/0.309 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade 0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 863.74 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: cruise control active; stale cruise-economy rejection state cleared.
+EcoDrive shift observation: 9->10 | RPM 1023 | speed 12.31 m/s | accel -0.020 m/s2 | effective throttle 0.00 | pedal throttle 0.04 | cargo 20991 kg | grade 0.00% | ratios 2.0510->1.5990
+EcoDrive: shift confirmed -> gear 10
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1015 | Speed 12.31 m/s | dSpeed -0.001 | AccelForward -0.031 m/s2 | GearLearning 242 samples/0.322 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.05 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.75 | InputClutch 0.00 | Gear 10 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 863.11 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1185 | Speed 14.28 m/s | dSpeed 0.008 | AccelForward 0.472 m/s2 | GearLearning 247 samples/0.322 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 22.22 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 862.07 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: CRUISE acceleration upshift 10 -> 11 | RPM 1209 -> 971 | floor 950 | speed 14.57 / target 22.22 m/s
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 10->11 | RPM 974 | speed 14.69 m/s | accel 0.000 m/s2 | effective throttle 0.04 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->1.2830
+EcoDrive: shift confirmed -> gear 11
+EcoDrive adaptive: 10 -> 11 | load 1.00 | dSpeed 0.231 | RPM 1209->1003 | loss 0.00 | grade 0.00% | cruise 22.22 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 44.1 updates | post dSpeed 0.0051 | RPM range 971-1003 | GOOD | samples 25 | good 21
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1042 | Speed 15.65 m/s | dSpeed 0.005 | AccelForward 0.352 m/s2 | GearLearning 794 samples/0.142 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 22.22 m/s | PitchGrade 0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 861.26 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1160 | Speed 17.43 m/s | dSpeed 0.006 | AccelForward 0.346 m/s2 | GearLearning 799 samples/0.144 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 22.22 m/s | PitchGrade -0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 860.13 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: CRUISE acceleration upshift 11 -> 12 | RPM 1221 -> 952 | floor 950 | speed 18.35 / target 22.22 m/s
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 11->12 | RPM 948 | speed 18.43 m/s | accel -0.010 m/s2 | effective throttle 0.02 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.2830->1.0000
+EcoDrive: shift confirmed -> gear 12
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 969 | Speed 18.66 m/s | dSpeed 0.004 | AccelForward 0.293 m/s2 | GearLearning 2415 samples/0.035 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.9% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 859.26 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive adaptive: 11 -> 12 | load 1.00 | dSpeed 0.205 | RPM 1221->975 | loss 0.00 | grade 0.00% | cruise 22.22 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 44.2 updates | post dSpeed 0.0063 | RPM range 948-975 | GOOD | samples 24 | good 23
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1062 | Speed 20.49 m/s | dSpeed 0.006 | AccelForward 0.360 m/s2 | GearLearning 2420 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -1.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 858.23 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1137 | Speed 21.95 m/s | dSpeed 0.004 | AccelForward 0.233 m/s2 | GearLearning 2425 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.89 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 857.11 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.001 | AccelForward -0.009 m/s2 | GearLearning 2430 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.28 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 856.57 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.001 | AccelForward 0.015 m/s2 | GearLearning 2435 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.29 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.4% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 856.14 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.21 m/s | dSpeed -0.001 | AccelForward 0.002 m/s2 | GearLearning 2440 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.33 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 855.70 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1149 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward -0.005 m/s2 | GearLearning 2445 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.47 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade 0.8% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 855.05 L | FuelMinuteDelta 5.2565 L | FuelMinuteSamples 8 | TripFuel 26.601 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1150 | Speed 22.23 m/s | dSpeed -0.000 | AccelForward 0.002 m/s2 | GearLearning 2450 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.46 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade 0.7% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 854.34 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1149 | Speed 22.24 m/s | dSpeed -0.000 | AccelForward -0.001 m/s2 | GearLearning 2454 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.33 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade 0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 853.77 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.001 | AccelForward 0.015 m/s2 | GearLearning 2459 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.31 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 853.30 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.21 m/s | dSpeed 0.002 | AccelForward -0.009 m/s2 | GearLearning 2464 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.34 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 852.86 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1149 | Speed 22.23 m/s | dSpeed -0.000 | AccelForward -0.008 m/s2 | GearLearning 2469 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.36 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 852.29 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1149 | Speed 22.23 m/s | dSpeed 0.001 | AccelForward 0.061 m/s2 | GearLearning 2474 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.42 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 851.71 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: cruise control disengaged; cruise-economy rejection state cleared.
+EcoDrive: BRAKE downshift 12 -> 11 | RPM 1140 | speed 22.16 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 12->11 | RPM 1212 | speed 18.40 m/s | accel -7.515 m/s2 | effective throttle 0.03 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.0000->1.2830
+EcoDrive: shift confirmed -> gear 11
+EcoDrive: BRAKE downshift 11 -> 10 | RPM 1070 | speed 16.30 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 11->10 | RPM 1020 | speed 12.50 m/s | accel -6.161 m/s2 | effective throttle 0.02 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.2830->1.5990
+EcoDrive: shift confirmed -> gear 10
+EcoDrive: in-gear coast 10 -> 8 (target, up to 2 downshifts) | speed 9.76 m/s
+EcoDrive: COAST downshift sequence request 10 -> 8 (first step 9)
+EcoDrive: COAST multi-step downshift 10 -> 8 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 10->9 | RPM 992 | speed 9.35 m/s | accel -0.011 m/s2 | effective throttle 0.06 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->2.0510
+EcoDrive: multi-shift acknowledged gear 9; next step queued (target 8)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 9->8 | RPM 1191 | speed 9.23 m/s | accel -0.245 m/s2 | effective throttle 0.19 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.0510->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive telemetry: Mode DRIVE | RPM 1215 | Speed 9.23 m/s | dSpeed -0.003 | AccelForward -0.236 m/s2 | GearLearning 149 samples/0.280 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.20 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.95 | InputClutch 0.00 | Gear 8 | CruiseTarget 0.00 m/s | PitchGrade -1.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 851.60 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1022 | speed 9.48 m/s | accel -0.158 m/s2 | effective throttle 0.00 | pedal throttle 0.56 | cargo 20991 kg | grade 0.00% | ratios 2.6450->2.0510
+EcoDrive: shift confirmed -> gear 9
+EcoDrive telemetry: Mode DRIVE | RPM 991 | Speed 9.32 m/s | dSpeed 0.000 | AccelForward 0.056 m/s2 | GearLearning 200 samples/0.305 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.66 | PedalThrottle 0.66 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 0.00 m/s | PitchGrade 4.7% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 851.10 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: cruise control active; stale cruise-economy rejection state cleared.
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1002 | Speed 9.40 m/s | dSpeed 0.003 | AccelForward 0.184 m/s2 | GearLearning 205 samples/0.298 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 9 | CruiseTarget 22.22 m/s | PitchGrade 4.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 850.26 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: CRUISE acceleration upshift 9 -> 10 | RPM 1220 -> 952 | floor 950 | speed 11.42 / target 22.22 m/s
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 9->10 | RPM 983 | speed 11.87 m/s | accel 0.465 m/s2 | effective throttle 0.07 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.0510->1.5990
+EcoDrive: shift confirmed -> gear 10
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 996 | Speed 12.05 m/s | dSpeed 0.008 | AccelForward 0.462 m/s2 | GearLearning 249 samples/0.323 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.88 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 22.22 m/s | PitchGrade -6.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 849.38 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive adaptive: 9 -> 10 | load 1.00 | dSpeed 0.013 | RPM 1220->1122 | loss 0.00 | grade 0.00% | cruise 22.22 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 43.9 updates | post dSpeed 0.0135 | RPM range 982-1122 | GOOD | samples 34 | good 30
+EcoDrive: CRUISE acceleration upshift 10 -> 11 | RPM 1185 -> 951 | floor 950 | speed 14.24 / target 22.22 m/s
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 10->11 | RPM 973 | speed 14.68 m/s | accel 0.372 m/s2 | effective throttle 0.05 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->1.2830
+EcoDrive: shift confirmed -> gear 11
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1011 | Speed 15.18 m/s | dSpeed 0.006 | AccelForward 0.340 m/s2 | GearLearning 803 samples/0.144 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 22.22 m/s | PitchGrade 0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 848.57 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive adaptive: 10 -> 11 | load 1.00 | dSpeed 0.019 | RPM 1185->1014 | loss 0.00 | grade 0.00% | cruise 22.22 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 44.0 updates | post dSpeed 0.0094 | RPM range 973-1014 | GOOD | samples 26 | good 22
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1128 | Speed 16.96 m/s | dSpeed 0.006 | AccelForward 0.351 m/s2 | GearLearning 808 samples/0.146 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 22.22 m/s | PitchGrade 0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 847.48 L | FuelMinuteDelta 9.4041 L | FuelMinuteSamples 9 | TripFuel 36.005 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive: CRUISE acceleration upshift 11 -> 12 | RPM 1228 -> 957 | floor 950 | speed 18.47 / target 22.22 m/s
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 991 | Speed 18.55 m/s | dSpeed -0.000 | AccelForward 0.004 m/s2 | GearLearning 812 samples/0.147 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 11 | CruiseTarget 22.22 m/s | PitchGrade -0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 846.43 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive shift observation: 11->12 | RPM 954 | speed 18.54 m/s | accel -0.123 m/s2 | effective throttle 0.01 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.2830->1.0000
+EcoDrive: shift confirmed -> gear 12
+EcoDrive adaptive: 11 -> 12 | load 1.00 | dSpeed 0.205 | RPM 1228->973 | loss 0.00 | grade 0.00% | cruise 22.22 | brake 0.00 | clutch 0.00 | retarder 0 | motor brake 0 | ack 43.8 updates | post dSpeed 0.0024 | RPM range 954-973 | GOOD | samples 25 | good 24
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1004 | Speed 19.35 m/s | dSpeed 0.003 | AccelForward 0.196 m/s2 | GearLearning 2480 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 845.55 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1065 | Speed 20.52 m/s | dSpeed 0.004 | AccelForward 0.243 m/s2 | GearLearning 2485 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 844.49 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1125 | Speed 21.68 m/s | dSpeed 0.003 | AccelForward 0.223 m/s2 | GearLearning 2490 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 1.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 843.38 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1149 | Speed 22.26 m/s | dSpeed 0.000 | AccelForward -0.013 m/s2 | GearLearning 2495 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.24 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 842.59 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.23 m/s | dSpeed 0.000 | AccelForward 0.005 m/s2 | GearLearning 2500 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.28 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 842.15 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward 0.008 m/s2 | GearLearning 2505 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.30 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 841.71 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.001 | AccelForward -0.005 m/s2 | GearLearning 2510 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.30 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 841.27 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward -0.015 m/s2 | GearLearning 2515 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.30 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 840.83 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward -0.009 m/s2 | GearLearning 2520 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.29 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 840.39 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward 0.001 m/s2 | GearLearning 2525 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.29 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 839.96 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.23 m/s | dSpeed -0.001 | AccelForward -0.002 m/s2 | GearLearning 2530 samples/0.037 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.27 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.1% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 839.53 L | FuelMinuteDelta 7.9257 L | FuelMinuteSamples 10 | TripFuel 43.931 L | Cargo 21.0t | Limit 90 km/h
+================== [EcoDrive Job Efficiency Report] ==================
+EcoDrive: Vehicle: Mercedes-Benz New Actros (12 gears) | Distance: 145.3 km | Drive: 147m 01s | Coast: 0m 27s (0.3% coasting)
+EcoDrive: Shifts: 65 total (33 up, 23 down, 9 cruise-eco, 0 coasts, 0 restore) | Avg RPM: 1155
+EcoDrive: Fuel Consumed: 43.93 L (avg 30.2 L/100km)
+=======================================================================
+EcoDrive Session: 145.3 km | 0.3% coasting | 65 shifts (0 restore) | 43.93 L fuel (30.2 L/100km)
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.23 m/s | dSpeed 0.001 | AccelForward 0.006 m/s2 | GearLearning 2535 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.28 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 839.10 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed -0.000 | AccelForward -0.001 m/s2 | GearLearning 2540 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.32 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 838.66 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode CRUISE_ECO | RPM 1148 | Speed 22.22 m/s | dSpeed 0.000 | AccelForward 0.021 m/s2 | GearLearning 2544 samples/0.036 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.34 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 12 | CruiseTarget 22.22 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 838.18 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: cruise control disengaged; cruise-economy rejection state cleared.
+EcoDrive: in-gear coast 12 -> 10 (target, up to 2 downshifts) | speed 22.00 m/s
+EcoDrive: COAST downshift sequence request 12 -> 10 (first step 11)
+EcoDrive: COAST multi-step downshift 12 -> 10 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 12->11 | RPM 1448 | speed 21.83 m/s | accel -0.146 m/s2 | effective throttle 0.11 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.0000->1.2830
+EcoDrive: multi-shift acknowledged gear 11; next step queued (target 10)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 11->10 | RPM 1791 | speed 21.76 m/s | accel -0.132 m/s2 | effective throttle 0.19 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.2830->1.5990
+EcoDrive: shift confirmed -> gear 10
+EcoDrive telemetry: Mode COAST | RPM 1786 | Speed 21.66 m/s | dSpeed -0.003 | AccelForward -0.149 m/s2 | GearLearning 251 samples/0.329 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 0.00 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 837.86 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: BRAKE downshift 10 -> 9 | RPM 1665 | speed 20.36 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive telemetry: Mode BRAKE | RPM 1655 | Speed 20.24 m/s | dSpeed -0.060 | AccelForward -2.760 m/s2 | GearLearning 251 samples/0.329 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.36 | Clutch 0.00 | InputClutch 0.00 | Gear 10 | CruiseTarget 0.00 m/s | PitchGrade -0.4% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 837.86 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive shift observation: 10->9 | RPM 1599 | speed 15.69 m/s | accel -7.341 m/s2 | effective throttle 0.00 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 1.5990->2.0510
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: BRAKE downshift 9 -> 8 | RPM 1143 | speed 13.14 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 9->8 | RPM 1128 | speed 8.34 m/s | accel -2.926 m/s2 | effective throttle 0.04 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.0510->2.6450
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: BRAKE downshift 8 -> 6 | RPM 1006 | speed 7.43 m/s (paced multi-gear burst)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 8->7 | RPM 740 | speed 3.99 m/s | accel -6.208 m/s2 | effective throttle 0.00 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 2.6450->3.3930
+EcoDrive: multi-shift acknowledged gear 7; next step queued (target 6)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: manual override -> gear 0 (requested 6 cancelled)
+EcoDrive telemetry: Mode COAST | RPM 550 | Speed 0.11 m/s | dSpeed 0.001 | AccelForward -0.005 m/s2 | GearLearning N/A | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 0 | CruiseTarget 0.00 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 837.82 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 677 | Speed 0.75 m/s | dSpeed 0.009 | AccelForward -0.665 m/s2 | GearLearning N/A | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.07 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.05 | InputClutch 0.00 | Gear -1 | CruiseTarget 0.00 m/s | PitchGrade -0.7% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 837.76 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 593 | Speed 0.69 m/s | dSpeed -0.002 | AccelForward 0.271 m/s2 | GearLearning N/A | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.21 | PedalThrottle 0.23 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear -1 | CruiseTarget 0.00 m/s | PitchGrade -0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 837.59 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 0 km/h
+EcoDrive telemetry: Mode COAST | RPM 550 | Speed 0.61 m/s | dSpeed -0.002 | AccelForward 0.069 m/s2 | GearLearning N/A | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.00 | PedalThrottle 0.00 | Brake 0.00 | Clutch 0.14 | InputClutch 0.00 | Gear 0 | CruiseTarget 0.00 m/s | PitchGrade -0.2% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 837.50 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive telemetry: Mode DRIVE | RPM 688 | Speed 1.08 m/s | dSpeed 0.000 | AccelForward 0.130 m/s2 | GearLearning 0 samples/0.000 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.50 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 2 | CruiseTarget 0.00 m/s | PitchGrade -0.0% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 837.30 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 2 -> 5 | RPM 1307 / 1907 | predicted landing 925
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1326 | Speed 2.10 m/s | dSpeed 0.008 | AccelForward 0.787 m/s2 | GearLearning 0 samples/0.000 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.02 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.40 | InputClutch 0.00 | Gear 2 | CruiseTarget 0.00 m/s | PitchGrade 0.4% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 836.96 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive shift observation: 2->3 | RPM 1071 | speed 2.17 m/s | accel -0.030 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 11.6380->9.0240
+EcoDrive: shift confirmed -> gear 3
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 3 -> 6 | RPM 1307 / 1897 | predicted landing 925
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 3->4 | RPM 1299 | speed 3.46 m/s | accel -0.068 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 9.0240->7.0350
+EcoDrive: shift confirmed -> gear 4
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 4 -> 7 | RPM 1301 / 1970 | predicted landing 950
+EcoDrive telemetry: Mode DRIVE | RPM 1638 | Speed 4.44 m/s | dSpeed 0.012 | AccelForward 0.951 m/s2 | GearLearning 0 samples/0.000 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.51 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 4 | CruiseTarget 0.00 m/s | PitchGrade 0.5% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 836.52 L | FuelMinuteDelta 7.3693 L | FuelMinuteSamples 11 | TripFuel 51.300 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 4->5 | RPM 1425 | speed 4.75 m/s | accel -0.149 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 7.0350->5.6440
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1051 | speed 4.37 m/s | accel -0.345 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 5.6440->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: LOAD downshift 6 -> 5 | RPM 950 | speed 4.18 m/s
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 6->5 | RPM 1168 | speed 4.00 m/s | accel -0.266 m/s2 | effective throttle 0.07 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 4.4000->5.6440
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive telemetry: Mode DRIVE | RPM 1310 | Speed 4.43 m/s | dSpeed 0.010 | AccelForward 0.657 m/s2 | GearLearning 4 samples/0.626 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.51 | PedalThrottle 0.51 | Brake 0.00 | Clutch 0.00 | InputClutch 0.00 | Gear 5 | CruiseTarget 0.00 m/s | PitchGrade 0.5% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 836.26 L | FuelMinuteDelta 2.7784 L | FuelMinuteSamples 12 | TripFuel 54.078 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 5 -> 7 | RPM 1425 / 1580 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1169 | speed 4.97 m/s | accel -0.193 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 5.6440->4.4000
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1028 | speed 5.72 m/s | accel -0.127 m/s2 | effective throttle 0.00 | pedal throttle 0.50 | cargo 20991 kg | grade 0.00% | ratios 4.4000->3.3930
+EcoDrive: shift confirmed -> gear 7
+EcoDrive telemetry: Mode DRIVE | RPM 994 | Speed 5.68 m/s | dSpeed -0.002 | AccelForward -0.131 m/s2 | GearLearning 134 samples/0.278 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.06 | PedalThrottle 0.50 | Brake 0.00 | Clutch 0.15 | InputClutch 0.00 | Gear 7 | CruiseTarget 0.00 m/s | PitchGrade -0.3% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 835.82 L | FuelMinuteDelta 2.7784 L | FuelMinuteSamples 12 | TripFuel 54.078 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive: in-gear coast 7 -> 5 (target, up to 2 downshifts) | speed 6.19 m/s
+EcoDrive: COAST downshift sequence request 7 -> 5 (first step 6)
+EcoDrive: COAST multi-step downshift 7 -> 5 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1360 | speed 5.98 m/s | accel -0.219 m/s2 | effective throttle 0.09 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 3.3930->4.4000
+EcoDrive: multi-shift acknowledged gear 6; next step queued (target 5)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 6->5 | RPM 1700 | speed 5.84 m/s | accel -0.234 m/s2 | effective throttle 0.14 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 4.4000->5.6440
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: in-gear coast 5 -> 4 (target, up to 1 downshift) | speed 5.59 m/s
+EcoDrive: COAST downshift sequence request 5 -> 4 (first step 4)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive telemetry: Mode DRIVE | RPM 1707 | Speed 5.43 m/s | dSpeed -0.004 | AccelForward -0.322 m/s2 | GearLearning 4 samples/0.626 m/s2 avg | LearnedShift up +0 rpm (0.00/0) down +0 rpm (0.00/0) | EffectiveThrottle 0.20 | PedalThrottle 0.00 | Brake 0.00 | Clutch 1.00 | InputClutch 0.00 | Gear 5 | CruiseTarget 0.00 m/s | PitchGrade -0.5% (disabled; unvalidated) | MotorBrake OFF | Retarder 0 | FuelAmount 835.56 L | FuelMinuteDelta 2.7784 L | FuelMinuteSamples 12 | TripFuel 54.078 L | Cargo 21.0t | Limit 90 km/h
+EcoDrive shift observation: 5->4 | RPM 1890 | speed 5.34 m/s | accel -0.285 m/s2 | effective throttle 0.20 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 5.6440->7.0350
+EcoDrive: shift confirmed -> gear 4
+EcoDrive: in-gear coast 4 -> 3 (target, up to 1 downshift) | speed 4.52 m/s
+EcoDrive: COAST downshift sequence request 4 -> 3 (first step 3)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 4->3 | RPM 1882 | speed 4.12 m/s | accel -0.529 m/s2 | effective throttle 0.20 | pedal throttle 0.00 | cargo 20991 kg | grade 0.00% | ratios 7.0350->9.0240
+EcoDrive: shift confirmed -> gear 3
+EcoDrive: saved adaptive learning for this truck.
+=== EcoDrive Telemetry Log Closed ===
