@@ -4,6 +4,7 @@
 #include "input_device.h"
 #include <cstdint>
 #include <functional>
+#include <string>
 
 namespace ecodrive
 {
@@ -72,6 +73,16 @@ public:
     }
 
     SailingPhase sailing_phase() const noexcept { return sailing_phase_; }
+    const std::string& last_sailing_transition_code() const noexcept
+    {
+        return last_sailing_transition_code_;
+    }
+    std::uint64_t sailing_transition_sequence() const noexcept
+    {
+        return sailing_transition_sequence_;
+    }
+    int last_sailing_phase_from() const noexcept { return last_sailing_phase_from_; }
+    int last_sailing_phase_to() const noexcept { return last_sailing_phase_to_; }
     bool is_cruise_sailing() const noexcept
     {
         return sailing_phase_ == SailingPhase::neutral_sailing ||
@@ -323,7 +334,7 @@ public:
     void reset(bool preserve_automatic_gearbox_handoff = true);
 
 private:
-    bool transition_sailing_phase(SailingPhase next);
+    bool transition_sailing_phase(SailingPhase next, const char* reason_code);
     bool can_start_sailing_from_current_phase() const noexcept;
     void clear_cruise_sailing_ratio_snapshot();
 
@@ -339,6 +350,10 @@ private:
 
     bool in_gear_coasting_ = false;
     SailingPhase sailing_phase_ = SailingPhase::idle;
+    std::string last_sailing_transition_code_;
+    std::uint64_t sailing_transition_sequence_ = 0;
+    int last_sailing_phase_from_ = -1;
+    int last_sailing_phase_to_ = -1;
     bool cruise_active_seen_during_sailing_ = false;
     bool resume_cruise_after_restore_ = false;
     bool cruise_resume_wait_logged_ = false;
