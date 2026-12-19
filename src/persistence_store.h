@@ -39,6 +39,12 @@ public:
         const std::string& path,
         const std::string& contents) const;
 
+    // Save one complete serialized snapshot. Failed writes replace the pending
+    // snapshot for this path; successful writes clear any older pending copy.
+    bool save_snapshot(
+        const std::string& path,
+        const std::string& contents);
+
     void remember_pending_snapshot(
         const std::string& path,
         const std::string& contents);
