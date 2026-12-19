@@ -12460,7 +12460,7 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
 
     std::stringstream saved;
     CHECK(catalog.save_to_stream(saved));
-    CHECK(saved.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
+    CHECK(saved.str().find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
     CHECK(saved.str().find("PRIOR 0 \"donor-truck\"") != std::string::npos);
 
     TruckKnowledgeCatalog restored;
