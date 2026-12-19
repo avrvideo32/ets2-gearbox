@@ -10,6 +10,7 @@
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include "learning_storage.h"
@@ -105,6 +106,11 @@ struct TruckKnowledgeSelection
     TruckKnowledgeMatch match = TruckKnowledgeMatch::none;
     std::size_t card_index = 0;
     float confidence = 0.0f;
+    // Normalized 0..1 geometry distance for a similar prior. Exact matches
+    // have a score of zero; no-match selections retain the default.
+    float similarity_score = 0.0f;
+    std::uint64_t evidence_timestamp_unix_seconds = 0;
+    std::uint64_t evidence_age_seconds = 0;
 };
 
 // A small, versioned, deterministic catalogue. It deliberately refuses to
@@ -227,6 +233,189 @@ public:
                 best.match == TruckKnowledgeMatch::none)
                 best = {match, i, 0.35f};
         }
+        return best;
+    }
+
+    // Find one deterministic, safe source profile for a new truck card.
+    // Exact identity+geometry always wins. Similar cards require complete,
+    // position-aligned gearbox geometry; descriptive names are never used.
+    TruckKnowledgeSelection find_compatible_prior(
+        const TruckKnowledgeDescriptor& descriptor,
+        std::uint64_t now_unix_seconds) const
+    {
+        if (!valid_descriptor(descriptor) || now_unix_seconds == 0)
+            return {};
+
+        const TruckKnowledgeSelection exact = find(descriptor);
+        if (exact.match == TruckKnowledgeMatch::exact)
+            return exact;
+
+        constexpr std::uint64_t MAX_EVIDENCE_AGE_SECONDS =
+            180ULL * 24ULL * 60ULL * 60ULL;
+        constexpr double EVIDENCE_HALF_LIFE_SECONDS =
+            45.0 * 24.0 * 60.0 * 60.0;
+        constexpr double RATIO_SIMILARITY_LIMIT = 0.03;
+        constexpr double DIFFERENTIAL_SIMILARITY_LIMIT = 0.03;
+        constexpr double RPM_LIMIT_SIMILARITY_LIMIT = 0.05;
+        constexpr std::uint64_t MIN_QUALITY_SAMPLES = 30;
+        constexpr double QUALITY_SAMPLE_TARGET = 120.0;
+
+        const auto relative_difference = [](float a, float b) -> double
+        {
+            return static_cast<double>(std::fabs(a - b)) /
+                static_cast<double>(std::max(std::fabs(a), std::fabs(b)));
+        };
+        const auto complete_geometry = [](const TruckKnowledgeDescriptor& value)
+        {
+            return value.forward_ratios.size() ==
+                    static_cast<std::size_t>(value.forward_gears) &&
+                std::all_of(
+                    value.forward_ratios.begin(), value.forward_ratios.end(),
+                    [](float ratio) {
+                        return std::isfinite(ratio) && ratio > 0.001f;
+                    }) &&
+                std::isfinite(value.differential_ratio) &&
+                value.differential_ratio > 0.01f;
+        };
+        const auto quality_sample_count = [](const TruckKnowledgeCard& card)
+        {
+            std::uint64_t count = 0;
+            for (const auto& gear : card.gear_performance)
+                for (const auto& load : gear)
+                    for (const auto& grade : load)
+                    {
+                        const std::uint64_t value = grade.quality_samples;
+                        count = value >
+                            std::numeric_limits<std::uint64_t>::max() - count
+                            ? std::numeric_limits<std::uint64_t>::max()
+                            : count + value;
+                    }
+            return count;
+        };
+
+        if (!complete_geometry(descriptor))
+            return {};
+
+        TruckKnowledgeSelection best;
+        std::string best_identity;
+        std::vector<float> best_ratios;
+        float best_differential = 0.0f;
+        float best_rpm_limit = 0.0f;
+        std::uint64_t best_last_used = 0;
+
+        for (std::size_t i = 0; i < cards_.size(); ++i)
+        {
+            const TruckKnowledgeCard& card = cards_[i];
+            const TruckKnowledgeDescriptor& known = card.descriptor;
+            if (known.identity.empty() ||
+                known.identity == descriptor.identity &&
+                    compare(known, descriptor) == TruckKnowledgeMatch::exact ||
+                known.forward_gears != descriptor.forward_gears ||
+                !complete_geometry(known) ||
+                !training_complete(i) ||
+                card.last_used_unix_seconds == 0 ||
+                card.last_used_unix_seconds > now_unix_seconds)
+                continue;
+
+            const std::uint64_t age_seconds =
+                now_unix_seconds - card.last_used_unix_seconds;
+            if (age_seconds > MAX_EVIDENCE_AGE_SECONDS)
+                continue;
+
+            const std::uint64_t quality_samples =
+                quality_sample_count(card);
+            if (quality_samples < MIN_QUALITY_SAMPLES)
+                continue;
+
+            const double differential_difference =
+                relative_difference(
+                    known.differential_ratio,
+                    descriptor.differential_ratio);
+            const double rpm_limit_difference =
+                relative_difference(known.rpm_limit, descriptor.rpm_limit);
+            if (differential_difference > DIFFERENTIAL_SIMILARITY_LIMIT ||
+                rpm_limit_difference > RPM_LIMIT_SIMILARITY_LIMIT)
+                continue;
+
+            double ratio_difference_sum = 0.0;
+            bool ratio_compatible = true;
+            for (std::size_t gear = 0;
+                 gear < descriptor.forward_ratios.size(); ++gear)
+            {
+                const double difference = relative_difference(
+                    known.forward_ratios[gear],
+                    descriptor.forward_ratios[gear]);
+                if (difference > RATIO_SIMILARITY_LIMIT)
+                {
+                    ratio_compatible = false;
+                    break;
+                }
+                ratio_difference_sum += difference;
+            }
+            if (!ratio_compatible)
+                continue;
+
+            const double average_ratio_difference =
+                ratio_difference_sum /
+                static_cast<double>(descriptor.forward_ratios.size());
+
+            // Normalize the three independent dimensions before averaging;
+            // this prevents the raw magnitude of RPM/ratio values dominating.
+            const float score = static_cast<float>(std::clamp(
+                (average_ratio_difference / RATIO_SIMILARITY_LIMIT +
+                 differential_difference / DIFFERENTIAL_SIMILARITY_LIMIT +
+                 rpm_limit_difference / RPM_LIMIT_SIMILARITY_LIMIT) / 3.0,
+                0.0, 1.0));
+
+            const double age_factor = std::pow(
+                0.5, static_cast<double>(age_seconds) /
+                    EVIDENCE_HALF_LIFE_SECONDS);
+            const double sample_factor = std::min(
+                1.0, std::sqrt(
+                    static_cast<double>(quality_samples) /
+                    QUALITY_SAMPLE_TARGET));
+            const float confidence = static_cast<float>(
+                std::clamp(
+                    (1.0 - static_cast<double>(score)) *
+                        age_factor * sample_factor,
+                    0.0, 1.0));
+
+            // Stable tie-breaks are independent of catalogue insertion order.
+            const bool better_score =
+                best.match == TruckKnowledgeMatch::none ||
+                score < best.similarity_score - 0.000001f;
+            const bool tied_score =
+                best.match == TruckKnowledgeMatch::similar &&
+                std::fabs(score - best.similarity_score) <= 0.000001f;
+            const bool better_tie =
+                tied_score &&
+                (card.last_used_unix_seconds > best_last_used ||
+                 (card.last_used_unix_seconds == best_last_used &&
+                  (known.identity < best_identity ||
+                   (known.identity == best_identity &&
+                    (known.forward_ratios < best_ratios ||
+                     (known.forward_ratios == best_ratios &&
+                      (known.differential_ratio < best_differential ||
+                       (known.differential_ratio == best_differential &&
+                        known.rpm_limit < best_rpm_limit))))))));
+
+            if (better_score || better_tie)
+            {
+                best.match = TruckKnowledgeMatch::similar;
+                best.card_index = i;
+                best.confidence = confidence;
+                best.similarity_score = score;
+                best.evidence_timestamp_unix_seconds =
+                    card.last_used_unix_seconds;
+                best.evidence_age_seconds = age_seconds;
+                best_identity = known.identity;
+                best_ratios = known.forward_ratios;
+                best_differential = known.differential_ratio;
+                best_rpm_limit = known.rpm_limit;
+                best_last_used = card.last_used_unix_seconds;
+            }
+        }
+
         return best;
     }
 
