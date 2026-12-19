@@ -212,7 +212,7 @@ int main()
     while (std::getline(input, line))
     {
         lines.push_back(line);
-        documentation << line << '\\n';
+        documentation << line << '\n';
     }
 
     unsigned failures = 0;
@@ -228,7 +228,7 @@ int main()
     };
     const auto read_constant = [](const std::string& source, const std::string& name, double& value)
     {
-        const std::regex pattern(name + R"(\\s*=\\s*([0-9]+(?:\\.[0-9]+)?)f)");
+        const std::regex pattern(name + R"(\s*=\s*([0-9]+(?:\.[0-9]+)?)f)");
         std::smatch match;
         if (!std::regex_search(source, match, pattern)) return false;
         value = std::stod(match[1].str());
@@ -262,13 +262,13 @@ int main()
         if (docs.find(speed_phrase) == std::string::npos)
         {
             std::cerr << "Cruise-sailing minimum speed differs from documentation: "
-                      << speed_phrase << '\\n';
+                      << speed_phrase << '\n';
             ++failures;
         }
         if (docs.find(overspeed_phrase) == std::string::npos)
         {
             std::cerr << "Cruise-sailing entry overspeed differs from documentation: "
-                      << overspeed_phrase << '\\n';
+                      << overspeed_phrase << '\n';
             ++failures;
         }
     }
