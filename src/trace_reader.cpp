@@ -477,7 +477,15 @@ bool parse_config(
 {
 #define READ_CFG_FLOAT(key) if (!read_float(object, #key, config.key, error)) return false
 #define READ_CFG_INT(key) if (!read_integer(object, #key, -1000000, 1000000, config.key, error)) return false
-#define READ_CFG_UINT(key) do { std::uint64_t value = 0; if (!read_unsigned(object, #key, value, error) || value > std::numeric_limits<unsigned>::max()) return false; config.key = static_cast<unsigned>(value); } while (false)
+#define READ_CFG_UINT(key) do { \
+    std::uint64_t value = 0; \
+    if (!read_unsigned(object, #key, value, error)) return false; \
+    if (value > std::numeric_limits<unsigned>::max()) { \
+        error = std::string("field '") + #key + "' exceeds unsigned range"; \
+        return false; \
+    } \
+    config.key = static_cast<unsigned>(value); \
+} while (false)
 #define READ_CFG_BOOL(key) if (!read_bool(object, #key, config.key, error)) return false
 
     READ_CFG_FLOAT(upshift_rpm);
