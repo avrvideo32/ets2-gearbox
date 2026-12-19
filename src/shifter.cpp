@@ -464,8 +464,11 @@ void Shifter::record_trace_decision(const char* code)
 
 void Shifter::record_trace_skip_rejection(const char* code)
 {
-    last_trace_skip_rejection_code_ =
+    const char* stable_code =
         code && *code ? code : "skip_shift.rejected.unspecified";
+    if (last_trace_skip_rejection_code_ == stable_code)
+        return;
+    last_trace_skip_rejection_code_ = stable_code;
     ++trace_skip_rejection_sequence_;
 }
 
@@ -1502,18 +1505,22 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 multi_upshift_log_cooldown_updates_ = 120.0f;
             }
         }
-        else if (config.multi_upshift_enabled &&
-                 config.shift_logging && logger &&
-                 multi_upshift_log_cooldown_updates_ <= 0.0f)
+        else if (config.multi_upshift_enabled)
         {
-            record_trace_skip_rejection(multi_upshift_rejection_code(rejection_reason));
-            char message[192];
-            std::snprintf(
-                message, sizeof(message),
-                "EcoDrive: MULTI UPSHIFT planner rejected candidate | %s.",
-                rejection_reason ? rejection_reason : "no safe skip gear");
-            logger(message);
-            multi_upshift_log_cooldown_updates_ = 120.0f;
+            // Trace decisions are independent of human-readable shift logging.
+            record_trace_skip_rejection(
+                multi_upshift_rejection_code(rejection_reason));
+            if (config.shift_logging && logger &&
+                multi_upshift_log_cooldown_updates_ <= 0.0f)
+            {
+                char message[192];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: MULTI UPSHIFT planner rejected candidate | %s.",
+                    rejection_reason ? rejection_reason : "no safe skip gear");
+                logger(message);
+                multi_upshift_log_cooldown_updates_ = 120.0f;
+            }
         }
 
         multi_upshift_waiting_target_ = 0;
