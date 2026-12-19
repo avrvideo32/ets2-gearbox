@@ -5600,6 +5600,13 @@ TEST_CASE(cruise_sailing_opt_in_safety_exits_are_debounced_and_require_fresh_sig
         CHECK(!coasting.should_restore_from_cruise_sailing(
             0, 21.0f, 0.0f, 0.0f, false, false, true, base_context,
             config, 2.0f, true, true, true, &reason, &safety_exit));
+        // A telemetry pause preserves the Neutral handoff but not the
+        // partially accumulated debounce; fresh braking must start over.
+        coasting.reset(true);
+        CHECK(coasting.is_cruise_sailing());
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, true, base_context,
+            config, 2.0f, true, true, true, &reason, &safety_exit));
         CHECK(coasting.should_restore_from_cruise_sailing(
             0, 21.0f, 0.0f, 0.0f, false, false, true, base_context,
             config, 1.0f, true, true, true, &reason, &safety_exit));
