@@ -11250,7 +11250,7 @@ TEST_CASE(truck_knowledge_compatible_prior_prefers_exact_identity_geometry)
     current.forward_ratios = {3.0f, 1.0f};
 
     TruckKnowledgeDescriptor similar = current;
-    similar.identity = "other-truck";
+    similar.identity = "same-truck";
     similar.forward_ratios[0] *= 1.01f;
     const std::size_t donor = catalog.upsert(similar);
     CHECK(catalog.record_valid_driving(donor, 300.0, 30));
@@ -11270,6 +11270,14 @@ TEST_CASE(truck_knowledge_compatible_prior_prefers_exact_identity_geometry)
     CHECK_EQ(selected.match, TruckKnowledgeMatch::exact);
     CHECK_EQ(selected.card_index, exact);
     CHECK_NEAR(selected.confidence, 1.0f, 0.0001f);
+
+    // When the exact card already exists, an explicit warm-up reload can still
+    // resolve a similar transmission variant of the same truck identity.
+    const TruckKnowledgeSelection same_identity_variant =
+        catalog.find_compatible_prior(current, NOW, false);
+    CHECK_EQ(
+        same_identity_variant.match, TruckKnowledgeMatch::similar);
+    CHECK_EQ(same_identity_variant.card_index, donor);
 }
 
 TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_local_observations)
@@ -11936,7 +11944,9 @@ TEST_CASE(adaptive_learning_rejects_invalid_context_and_over_limit_intermediate_
 
 TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_temporary)
 {
-    const auto make_prior = [](bool successful, float after_rpm = 1300.0f)
+    const auto make_prior = [](
+        bool successful, float after_rpm = 1300.0f,
+        bool single_unsafe_peak = false)
     {
         AdaptiveLearner learner;
         AdaptiveLearner::ShiftContext context;
@@ -11954,7 +11964,8 @@ TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_te
                 5, 6, 20.0f, 0.50f, 0.0f, 20000.0f, context);
             learner.finish_observation(
                 successful ? 19.95f : 19.4f,
-                after_rpm, false, false, {}, 2600.0f);
+                single_unsafe_peak && sample == 4 ? 2350.0f : after_rpm,
+                false, false, {}, 2600.0f);
         }
         return learner;
     };
@@ -12035,9 +12046,9 @@ TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_te
 
     // A peak above the destination engine limit invalidates the borrowed
     // bucket, even though its average RPM and success rate look safe.
-    AdaptiveLearner unsafe_peak = make_prior(true, 2350.0f);
+    AdaptiveLearner unsafe_peak = make_prior(true, 2000.0f, true);
     const auto& unsafe = unsafe_peak.learning_for(5, 6, 0.50f, 0.0f);
-    CHECK(unsafe.average_rpm_after < 2300.0f == false);
+    CHECK(unsafe.average_rpm_after < 2300.0f);
     CHECK(unsafe.peak_rpm_after > 2300.0f);
     CHECK_NEAR(
         unsafe_peak.calculate_borrowed_cruise_rpm_floor_nudge(
