@@ -1911,6 +1911,7 @@ void Telemetry::on_frame_end()
     frame.speed = speed_abs;
     frame.speed_delta = speed_delta_;
     frame.clutch = clutch;
+    frame.brake = brake;
     frame.driver_throttle = driver_throttle;
     frame.sim_throttle = sim_throttle;
     frame.driver_throttle_available = driver_throttle_available;
