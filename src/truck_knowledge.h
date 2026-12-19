@@ -800,11 +800,11 @@ public:
                     current.quality_mean_acceleration_mps2;
                 if (lower_gear_advantage > 0.10f)
                 {
-                    result.load_downshift_rpm_bias = std::clamp(
-                        lower_gear_advantage * 100.0f +
+                    result.load_downshift_rpm_bias = static_cast<float>(std::clamp(
+                        lower_gear_advantage * 100.0 +
                             (current.quality_mean_acceleration_mps2 -
-                             observed_acceleration_mps2) * 50.0f,
-                        0.0f, 100.0f);
+                             static_cast<double>(observed_acceleration_mps2)) * 50.0,
+                        0.0, 100.0));
                     result.downshift_confidence = joint_confidence;
                     result.downshift_samples =
                         std::min(current.quality_samples, lower.quality_samples);
