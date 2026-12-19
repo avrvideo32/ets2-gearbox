@@ -570,6 +570,8 @@ bool parse_config(
     };
     if (has_config_field("cruise_sailing_max_overspeed_mps") &&
         !read_float(object, "cruise_sailing_max_overspeed_mps", config.cruise_sailing_max_overspeed_mps, error)) return false;
+    if (has_config_field("cruise_sailing_speed_limit_margin_mps") &&
+        !read_float(object, "cruise_sailing_speed_limit_margin_mps", config.cruise_sailing_speed_limit_margin_mps, error)) return false;
     if (has_config_field("cruise_sailing_exit_on_brake") &&
         !read_bool(object, "cruise_sailing_exit_on_brake", config.cruise_sailing_exit_on_brake, error)) return false;
     if (has_config_field("cruise_sailing_exit_on_retarder") &&
@@ -1128,6 +1130,7 @@ bool TelemetryTraceReader::make_processor_frame(
     input.clutch_sample_sequence = trace_frame.clutch_sample_sequence;
     input.brake = trace_frame.brake;
     input.brake_fresh = trace_frame.brake_fresh;
+    input.speed_limit_fresh = trace_frame.speed_limit_fresh;
     input.retarder_fresh = trace_frame.retarder_fresh;
     input.motor_brake_fresh = trace_frame.motor_brake_fresh;
     input.driver_throttle = trace_frame.driver_throttle;
