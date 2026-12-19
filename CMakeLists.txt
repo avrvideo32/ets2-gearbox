@@ -110,6 +110,14 @@ if(BUILD_TESTING)
         endif()
     endforeach()
 
+    add_executable(ecodrive_replay_golden_tests
+        tests/replay_golden_tests.cpp
+    )
+    target_link_libraries(ecodrive_replay_golden_tests PRIVATE ecodrive_core)
+    ecodrive_configure_compile_target(ecodrive_replay_golden_tests)
+    add_test(NAME ecodrive_replay_golden_tests COMMAND ecodrive_replay_golden_tests)
+    set_tests_properties(ecodrive_replay_golden_tests PROPERTIES TIMEOUT 30)
+
     add_executable(ecodrive_input_sink_tests
         tests/input_sink_tests.cpp
     )
