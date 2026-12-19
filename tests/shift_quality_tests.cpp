@@ -1,4 +1,8 @@
 #include "shift_quality.h"
+#include "shifter.h"
+#include "coasting_controller.h"
+#include "adaptive_learner.h"
+#include "trip_tracker.h"
 #include <cmath>
 #include <iostream>
 
@@ -137,6 +141,47 @@ int main()
         automatic.completed != 2 || brake.completed != 1 ||
         cruise.poor != 1 || automatic.quick_reversals != 1)
         FAIL(12);
+
+    // The production Shifter publishes a completed score even when shift
+    // logging is disabled. Acknowledgement starts the observation window.
+    {
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        TripTracker tracker;
+        Config config;
+        PowertrainContext context;
+        context.rpm_limit = 2300.0f;
+        context.grade_percent = 2.0f;
+        context.cargo_mass_kg = 18000.0f;
+        const auto quiet_log = [](const char*) {};
+
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(6);
+        shifter.set_shift_purpose(ShiftPurpose::load_downshift);
+        shifter.on_gear_update(
+            input, 6, 7, 12, config, coasting, learner, tracker,
+            quiet_log, 1.0f, 20.0f, context);
+
+        if (shifter.is_shift_in_progress()) FAIL(15);
+        for (int i = 0; i <= 120; ++i)
+        {
+            const float speed = 20.0f + 0.003f * static_cast<float>(i);
+            shifter.on_speed_sample(
+                speed, 0.003f, 0.8f, 0.0f, 6, 1500.0f,
+                config, learner, quiet_log, 1.0f, 2300.0f, context);
+        }
+
+        const auto completed = shifter.take_completed_quality_scores();
+        if (completed.size() != 1u) FAIL(16);
+        if (completed.front().purpose != ShiftPurpose::load_downshift ||
+            completed.front().from_gear != 7 ||
+            completed.front().to_gear != 6 ||
+            completed.front().score != 100.0f)
+            FAIL(17);
+        if (!shifter.take_completed_quality_scores().empty()) FAIL(18);
+    }
 
     std::cout << "Shift quality evaluator tests passed\n";
     return 0;
