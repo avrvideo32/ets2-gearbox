@@ -124,8 +124,12 @@ int main()
             "trace recorder rejected decision frame");
         recorder.stop();
         ecodrive::TelemetryTraceSession written_session;
-        require(reader.read_file(writer_path.string(), options, written_session, error),
-            error.c_str());
+        const bool writer_trace_read =
+            reader.read_file(writer_path.string(), options, written_session, error);
+        if (!writer_trace_read)
+            std::cerr << "[trace-reader] writer round-trip parse error: "
+                      << error << std::endl;
+        require(writer_trace_read, "trace writer output could not be parsed");
         require(written_session.schema_version == 3 &&
                 written_session.frames.size() == 1 &&
                 written_session.frames[0].shift_decision_code ==
