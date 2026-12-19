@@ -1692,7 +1692,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             const int previous_nudge = same_pair
                 ? last_quality_guidance_nudge_rpm_ : 0;
             if ((nudge_rpm != previous_nudge) &&
-                (nudge_rpm != 0 || previous_nudge != 0) && logger)
+                (nudge_rpm != 0 || previous_nudge != 0) && config.shift_logging && logger)
             {
                 char message[320];
                 std::snprintf(
