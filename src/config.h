@@ -75,6 +75,8 @@ public:
     // Monotonic operator counter; a newly increased value prints active truck
     // learning aggregates to the SCS and regular text logs.
     unsigned truck_knowledge_report_request;
+    unsigned truck_knowledge_export_request;
+    unsigned truck_knowledge_reset_request;
 
 private:
     void set_defaults();
