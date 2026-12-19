@@ -22,6 +22,8 @@ namespace ecodrive
 
 // Time-based grade smoothing with a stable response across SCS callback rates.
 float update_grade_ema(float current_grade, float target_grade, float elapsed_seconds);
+// Control/learning grade is usable only when explicitly enabled and fresh.
+float effective_grade_percent(bool enabled, bool fresh, float pitch_grade_percent);
 
 class InputDevice;
 
