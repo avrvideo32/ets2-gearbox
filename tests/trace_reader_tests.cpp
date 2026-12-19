@@ -17,13 +17,16 @@ void require(bool condition, const char* message)
         throw std::runtime_error(message);
 }
 
-std::string make_trace(std::uint32_t schema = 2)
+std::string make_trace(std::uint32_t schema = 3)
 {
     std::ostringstream trace;
     trace
         << "{\"type\":\"session\",\"schema\":" << schema
         << ",\"build_id\":\"trace-reader-test\",\"format\":\"jsonl\",\"max_bytes\":1048576}\n"
-        << R"json({"type":"frame","frame":1,"status":"active","elapsed_updates":1,"dt_seconds":0.016666667,"previous_cruise_target_mps":22,"throttle_active":true,"minimum_gear_locked":true,"selected_start_gear":2,)json"
+        << R"json({"type":"frame","frame":1,"status":"active",)json";
+    if (schema >= 3)
+        trace << R"json("decision":{"shift_code":"shift.accepted.upshift","skip_shift_rejection_code":"future.skip.reason","sailing_transition_code":"sailing.neutral.confirmed","sailing_phase_from":1,"sailing_phase_to":2},)json";
+    trace << R"json("elapsed_updates":1,"dt_seconds":0.016666667,"previous_cruise_target_mps":22,"throttle_active":true,"minimum_gear_locked":true,"selected_start_gear":2,)json"
         << R"json("truck":{"id":"reader-truck","brand":"Volvo","name":"FH","forward_gears":6,"ratios":[12,8,6,4.5,3.5,2.7],"differential_ratio":2.85,"rpm_limit":2300,"wheel_radius":0.51,"wheel_radius_calibrated":false,"grade_percent":0,"cargo_mass_kg":18000,"has_job":true,"motor_brake_active":false,"retarder_level":0,"speed_limit_mps":25,"learned_upshift_rpm_bias":-12,"borrowed_cruise_rpm_floor_nudge":4,"learned_load_downshift_rpm_bias":25,"learned_upshift_confidence":0.8,"learned_downshift_confidence":0.7,"learned_upshift_samples":17,"learned_downshift_samples":23},)json"
         << R"json("telemetry":{"rpm":1250,"speed_mps":22,"speed_delta_mps":0.01,"effective_throttle":0.2,"driver_throttle":0.2,"brake":0,"effective_clutch":0,"driver_clutch":0,"cruise_target_mps":22,"fuel_litres":650,"longitudinal_acceleration_mps2":0.1,"gear":6,"previous_gear":5,"minimum_gear":1,"maximum_gear":6,"throttle_active_updates":3,"throttle_inactive_updates":0,"clutch_sample_sequence":88},)json"
         << R"json("availability":{"driver_throttle_available":true,"driver_clutch_available":true,"fuel_available":true,"acceleration_available":true,"cruise_available":true,"speed_limit_available":true,"grade_available":true,"retarder_available":true,"motor_brake_available":true,"truck_configuration_complete":true,"input_device_active":true},)json"
@@ -50,10 +53,18 @@ int main()
         std::cout << "[trace-reader] parse schema 2 fixture" << std::endl;
         std::istringstream input(make_trace());
         require(reader.read_stream(input, options, session, error), error.c_str());
-        require(session.schema_version == 2, "wrong schema version");
+        require(session.schema_version == 3, "wrong schema version");
         require(session.frames.size() == 1, "wrong frame count");
         require(session.frames[0].gear == 6, "game gear was not restored");
         require(session.frames[0].requested_gear == 10, "requested gear diagnostic was not restored");
+        require(session.frames[0].shift_decision_code == "shift.accepted.upshift",
+            "shift decision code was not restored");
+        require(session.frames[0].skip_shift_rejection_code == "future.skip.reason",
+            "unknown decision code was not preserved");
+        require(session.frames[0].sailing_transition_code == "sailing.neutral.confirmed" &&
+                session.frames[0].sailing_phase_from == 1 &&
+                session.frames[0].sailing_phase_to == 2,
+            "sailing transition diagnostic was not restored");
 
         std::cout << "[trace-reader] reconstruct processor snapshot" << std::endl;
         ecodrive::TelemetryTraceReplayFrame replay;
@@ -83,6 +94,14 @@ int main()
             error.c_str());
         require(file_session.frames.size() == 1, "file reader returned the wrong frame count");
         std::filesystem::remove(file_path);
+
+        std::cout << "[trace-reader] parse legacy schema 2 without decision fields" << std::endl;
+        std::istringstream legacy_schema(make_trace(2));
+        require(reader.read_stream(legacy_schema, options, session, error), error.c_str());
+        require(session.schema_version == 2 &&
+                session.frames[0].shift_decision_code.empty() &&
+                session.frames[0].sailing_transition_code.empty(),
+            "schema 2 compatibility defaults were not preserved");
 
         std::cout << "[trace-reader] reject schema 1" << std::endl;
         std::istringstream old_schema(make_trace(1));
