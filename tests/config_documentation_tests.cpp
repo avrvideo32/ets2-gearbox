@@ -281,6 +281,33 @@ int main()
         }
     }
 
+    if (docs.find("`truck_knowledge_report_request`") == std::string::npos)
+    {
+        std::cerr << "Missing truck knowledge report counter documentation\n";
+        ++failures;
+    }
+    ecodrive::Config report_request_config;
+    std::istringstream report_request_input(
+        "truck_knowledge_report_request=42\n");
+    if (!report_request_config.load_from_stream(report_request_input) ||
+        report_request_config.truck_knowledge_report_request != 42u)
+    {
+        std::cerr << "Truck knowledge report request counter did not parse\n";
+        ++failures;
+    }
+    ecodrive::Config overflow_request_config;
+    std::istringstream overflow_request_input(
+        "truck_knowledge_report_request=4294967296\n");
+    if (!overflow_request_config.load_from_stream(overflow_request_input) ||
+        overflow_request_config.truck_knowledge_report_request != 0u)
+    {
+        std::cerr << "Overflowing truck knowledge report counter was not rejected\n";
+        ++failures;
+    }
+
+    if (failures != 0)
+    {
+        std::cerr << failures << " configuration documentation check(s) failed\n";
     if (failures != 0)
     {
         std::cerr << failures << " configuration documentation check(s) failed\n";
@@ -288,6 +315,6 @@ int main()
     }
 
     std::cout << "[config-docs] " << settings.size()
-              << " documented defaults/parser ranges and cruise-sailing thresholds match the implementation\n";
+              << " documented defaults/parser ranges, cruise-sailing thresholds and report-counter parsing match the implementation\n";
     return 0;
 }
