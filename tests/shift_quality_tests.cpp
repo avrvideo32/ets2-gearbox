@@ -3,8 +3,10 @@
 #include "coasting_controller.h"
 #include "adaptive_learner.h"
 #include "trip_tracker.h"
+#include "truck_knowledge.h"
 #include <cmath>
 #include <iostream>
+#include <sstream>
 
 using namespace ecodrive;
 
@@ -272,6 +274,62 @@ int main()
         if (!shifter.take_completed_quality_scores().empty()) FAIL(23);
     }
 
+    // The operator report is a deterministic, read-only view of the
+    // aggregate card data. It includes shift outcomes without exposing frames.
+    {
+        TruckKnowledgeCatalog catalogue;
+        TruckKnowledgeDescriptor descriptor;
+        descriptor.identity = "diagnostic-test";
+        descriptor.brand = "EcoDrive";
+        descriptor.name = "Report Fixture";
+        descriptor.forward_gears = 2;
+        descriptor.differential_ratio = 3.08f;
+        descriptor.rpm_limit = 2300.0f;
+        descriptor.forward_ratios = {4.0f, 2.0f};
+        const std::size_t card = catalogue.upsert(descriptor);
+        if (card == TruckKnowledgeCatalog::invalid_index()) FAIL(24);
+        if (!catalogue.record_valid_driving(card, 300.0, 30) ||
+            !catalogue.record_wheel_radius(card, 0.51f, 12) ||
+            !catalogue.begin_job(card, 18000.0f) ||
+            !catalogue.record_job(card, 18000.0f, 0.6f, 4) ||
+            !catalogue.record_gear_observation(
+                card, 2, 18000.0f, 0.25f, 1450.0f, 22.0f,
+                0.60f, 0.0f))
+            FAIL(25);
+
+        ShiftQualityEvaluator::CompletedScore quality;
+        quality.purpose = ShiftPurpose::cruise_economy;
+        quality.from_gear = 1;
+        quality.to_gear = 2;
+        quality.score = 87.0f;
+        quality.minimum_rpm = 1100.0f;
+        quality.peak_rpm = 1550.0f;
+        quality.net_speed_change_mps = 0.3f;
+        quality.rpm_limit = 2300.0f;
+        quality.grade_percent = 0.0f;
+        quality.cargo_mass_kg = 18000.0f;
+        if (!catalogue.record_shift_quality(card, quality)) FAIL(26);
+
+        std::ostringstream report;
+        if (!catalogue.write_card_diagnostics(card, report)) FAIL(27);
+        const std::string rendered = report.str();
+        if (rendered.find("Identity: \"diagnostic-test\"") == std::string::npos ||
+            rendered.find("warm-up complete") == std::string::npos ||
+            rendered.find("Wheel calibration: 0.51 m from 12 samples") == std::string::npos ||
+            rendered.find("Shift quality: 1 completed across 1 purpose/gear buckets") == std::string::npos ||
+            rendered.find("cruise 1->2: 1, 0, 87.00") == std::string::npos)
+            FAIL(28);
+
+        std::ostringstream repeated;
+        if (!catalogue.write_card_diagnostics(card, repeated) ||
+            repeated.str() != rendered)
+            FAIL(29);
+        if (catalogue.write_card_diagnostics(
+                TruckKnowledgeCatalog::invalid_index(), repeated))
+            FAIL(30);
+    }
+
+    std::cout << "Shift quality evaluator tests passed\n";
     std::cout << "Shift quality evaluator tests passed\n";
     return 0;
 }
