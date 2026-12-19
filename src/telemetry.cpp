@@ -4,6 +4,7 @@
 #include "common/scssdk_telemetry_common_configs.h"
 #include "common/scssdk_telemetry_common_channels.h"
 #include "learning_storage.h"
+#include "file_path_utils.h"
 #include "telemetry_trace.h"
 #include <algorithm>
 #include <cmath>
