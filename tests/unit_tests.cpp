@@ -10830,7 +10830,9 @@ TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shif
 
     learner.start_observation(5, 6, 25.0f, 0.42f, -0.02f, 18000.0f, context);
     learner.mark_shift_acknowledged(4.0f);
-    for (int i = 0; i < 120; ++i)
+    // One target-gear sample seeds the baseline and does not count toward
+    // the two-second observation interval.
+    for (int i = 0; i < 121; ++i)
     {
         const float speed = 25.0f + static_cast<float>(i + 1) * 0.001f;
         const float rpm = 1320.0f + static_cast<float>(i % 7) * 5.0f;
