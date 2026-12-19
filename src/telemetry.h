@@ -10,10 +10,11 @@
 #include "shifter.h"
 #include "telemetry_trace.h"
 #include "time_source.h"
+#include "file_logger.h"
+#include "persistence_store.h"
 #include <chrono>
 #include <cstdint>
 #include <atomic>
-#include <fstream>
 #include <mutex>
 #include <string>
 
@@ -146,10 +147,11 @@ private:
     int effective_max_gear() const;
     int calculate_dynamic_takeoff_gear() const;
 
-    void log(const char* message);
+    void log(
+        const char* message,
+        FileLogSeverity severity = FileLogSeverity::info);
     void open_file_log();
     void close_file_log();
-    void write_file_log(const char* message);
     void load_learning_for_truck(const std::string& truck_id);
     void load_borrowed_prior_for_card(
         std::size_t destination_card,
@@ -185,17 +187,14 @@ private:
     scs_log_t log_ = nullptr;
 
     TelemetryTraceRecorder trace_recorder_;
+    FileLogger file_logger_;
+    PersistenceStore persistence_store_;
     std::uint64_t trace_frame_index_ = 0;
     bool trace_suppressed_until_disabled_ = false;
     bool trace_restart_authorized_ = false;
     bool trace_start_warning_logged_ = false;
     bool trace_stop_warning_logged_ = false;
 
-    std::ofstream file_log_;
-    std::mutex file_log_mutex_;
-
-    std::string file_log_path_;
-    unsigned file_log_flush_counter_ = 0;
 
     std::atomic<bool> initialized_{false};
     // An explicit partial SCS callback pauses control until truck metadata is usable.
@@ -228,7 +227,6 @@ private:
     std::string last_complete_truck_name_;
     std::string learning_truck_id_;
     std::string learning_file_path_;
-    PendingLearningSaves pending_learning_saves_;
     TruckKnowledgeCatalog truck_knowledge_catalog_;
     std::string truck_knowledge_file_path_;
     std::size_t active_truck_card_index_ = TruckKnowledgeCatalog::invalid_index();
