@@ -10817,6 +10817,185 @@ TEST_CASE(truck_knowledge_catalog_keeps_exact_cards_and_separates_similar_transm
     CHECK_EQ(catalog.cards().size(), 2u);
 }
 
+TEST_CASE(truck_knowledge_compatible_prior_uses_complete_geometry_and_best_deterministic_match)
+{
+    constexpr std::uint64_t NOW = 2000000000ULL;
+    TruckKnowledgeDescriptor current;
+    current.identity = "current-truck";
+    current.forward_gears = 4;
+    current.differential_ratio = 3.20f;
+    current.rpm_limit = 2300.0f;
+    current.forward_ratios = {4.0f, 3.0f, 2.0f, 1.5f};
+
+    const auto add_trained_card = [](TruckKnowledgeCatalog& catalog,
+                                     TruckKnowledgeDescriptor descriptor,
+                                     std::uint64_t last_used)
+    {
+        const std::size_t card = catalog.upsert(descriptor);
+        CHECK(card != TruckKnowledgeCatalog::invalid_index());
+        CHECK(catalog.record_valid_driving(card, 300.0, 30));
+        for (int sample = 0; sample < 16; ++sample)
+        {
+            CHECK(catalog.record_gear_observation(
+                card, 1, 20000.0f, 0.65f, 1450.0f, 20.0f, 0.65f, 2.0f));
+            CHECK(catalog.record_gear_observation(
+                card, 2, 20000.0f, 0.55f, 1200.0f, 20.0f, 0.65f, 2.0f));
+            CHECK(catalog.record_gear_observation(
+                card, 3, 20000.0f, 0.45f, 1050.0f, 20.0f, 0.65f, 2.0f));
+            CHECK(catalog.record_gear_observation(
+                card, 4, 20000.0f, 0.35f, 900.0f, 20.0f, 0.65f, 2.0f));
+        }
+        catalog.cards()[card].last_used_unix_seconds = last_used;
+        // A vehicle-specific calibration is intentionally present on the
+        // donor and must never be exposed as part of the compatibility result.
+        CHECK(catalog.record_wheel_radius(card, 0.61f, 20));
+        return card;
+    };
+
+    TruckKnowledgeDescriptor farther = current;
+    farther.identity = "donor-farther";
+    farther.forward_ratios[0] *= 1.020f;
+    farther.differential_ratio *= 1.020f;
+
+    TruckKnowledgeDescriptor closer = current;
+    closer.identity = "donor-closer";
+    closer.forward_ratios[0] *= 1.005f;
+    closer.differential_ratio *= 1.005f;
+
+    TruckKnowledgeCatalog forward_order;
+    add_trained_card(forward_order, farther, NOW - 86400ULL);
+    const std::size_t closer_index =
+        add_trained_card(forward_order, closer, NOW - 86400ULL);
+
+    const TruckKnowledgeSelection selected =
+        forward_order.find_compatible_prior(current, NOW);
+    CHECK_EQ(selected.match, TruckKnowledgeMatch::similar);
+    CHECK_EQ(selected.card_index, closer_index);
+    CHECK(selected.similarity_score > 0.0f);
+    CHECK(selected.similarity_score < 0.5f);
+    CHECK(selected.confidence > 0.0f);
+    CHECK(selected.confidence < 1.0f);
+    CHECK_EQ(
+        selected.evidence_timestamp_unix_seconds, NOW - 86400ULL);
+    CHECK_EQ(selected.evidence_age_seconds, 86400ULL);
+
+    TruckKnowledgeCatalog reverse_order;
+    const std::size_t closer_reverse =
+        add_trained_card(reverse_order, closer, NOW - 86400ULL);
+    add_trained_card(reverse_order, farther, NOW - 86400ULL);
+    const TruckKnowledgeSelection reverse_selected =
+        reverse_order.find_compatible_prior(current, NOW);
+    CHECK_EQ(reverse_selected.match, TruckKnowledgeMatch::similar);
+    CHECK_EQ(reverse_selected.card_index, closer_reverse);
+    CHECK_NEAR(
+        reverse_selected.similarity_score, selected.similarity_score, 0.000001f);
+
+    // Repeated evaluation ages confidence; evidence older than 180 days is
+    // not eligible even when its geometry is otherwise very close.
+    const TruckKnowledgeSelection aged =
+        forward_order.find_compatible_prior(current, NOW + 45ULL * 86400ULL);
+    CHECK(aged.confidence < selected.confidence);
+    CHECK_EQ(
+        forward_order.find_compatible_prior(
+            current, NOW + 181ULL * 86400ULL).match,
+        TruckKnowledgeMatch::none);
+
+    // Missing or incomplete geometry is unknown, not a match. Differential
+    // absence is not interchangeable with a known final-drive ratio.
+    TruckKnowledgeDescriptor missing_ratios = current;
+    missing_ratios.identity = "missing-ratios";
+    missing_ratios.forward_ratios[2] = 0.0f;
+    TruckKnowledgeCatalog missing_ratio_catalog;
+    add_trained_card(
+        missing_ratio_catalog, missing_ratios, NOW - 100ULL);
+    CHECK_EQ(
+        missing_ratio_catalog.find_compatible_prior(current, NOW).match,
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeDescriptor missing_differential = current;
+    missing_differential.identity = "missing-differential";
+    missing_differential.differential_ratio = 0.0f;
+    TruckKnowledgeCatalog missing_diff_catalog;
+    add_trained_card(
+        missing_diff_catalog, missing_differential, NOW - 100ULL);
+    CHECK_EQ(
+        missing_diff_catalog.find_compatible_prior(current, NOW).match,
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeDescriptor wrong_gear_count = current;
+    wrong_gear_count.identity = "wrong-gears";
+    wrong_gear_count.forward_gears = 5;
+    wrong_gear_count.forward_ratios.push_back(1.2f);
+    TruckKnowledgeCatalog gear_count_catalog;
+    add_trained_card(
+        gear_count_catalog, wrong_gear_count, NOW - 100ULL);
+    CHECK_EQ(
+        gear_count_catalog.find_compatible_prior(current, NOW).match,
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeDescriptor wrong_order = current;
+    wrong_order.identity = "wrong-order";
+    std::swap(wrong_order.forward_ratios[1], wrong_order.forward_ratios[2]);
+    TruckKnowledgeCatalog ratio_order_catalog;
+    add_trained_card(ratio_order_catalog, wrong_order, NOW - 100ULL);
+    CHECK_EQ(
+        ratio_order_catalog.find_compatible_prior(current, NOW).match,
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeDescriptor wrong_differential = current;
+    wrong_differential.identity = "wrong-differential";
+    wrong_differential.differential_ratio *= 1.04f;
+    TruckKnowledgeCatalog differential_catalog;
+    add_trained_card(
+        differential_catalog, wrong_differential, NOW - 100ULL);
+    CHECK_EQ(
+        differential_catalog.find_compatible_prior(current, NOW).match,
+        TruckKnowledgeMatch::none);
+
+    TruckKnowledgeDescriptor wrong_rpm_limit = current;
+    wrong_rpm_limit.identity = "wrong-rpm-limit";
+    wrong_rpm_limit.rpm_limit *= 1.08f;
+    TruckKnowledgeCatalog rpm_catalog;
+    add_trained_card(rpm_catalog, wrong_rpm_limit, NOW - 100ULL);
+    CHECK_EQ(
+        rpm_catalog.find_compatible_prior(current, NOW).match,
+        TruckKnowledgeMatch::none);
+}
+
+TEST_CASE(truck_knowledge_compatible_prior_prefers_exact_identity_geometry)
+{
+    constexpr std::uint64_t NOW = 2000000000ULL;
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor current;
+    current.identity = "same-truck";
+    current.forward_gears = 2;
+    current.differential_ratio = 3.0f;
+    current.rpm_limit = 2200.0f;
+    current.forward_ratios = {3.0f, 1.0f};
+
+    TruckKnowledgeDescriptor similar = current;
+    similar.identity = "other-truck";
+    similar.forward_ratios[0] *= 1.01f;
+    const std::size_t donor = catalog.upsert(similar);
+    CHECK(catalog.record_valid_driving(donor, 300.0, 30));
+    for (int sample = 0; sample < 16; ++sample)
+    {
+        CHECK(catalog.record_gear_observation(
+            donor, 1, 10000.0f, 0.5f, 1300.0f, 15.0f, 0.6f, 1.0f));
+        CHECK(catalog.record_gear_observation(
+            donor, 2, 10000.0f, 0.4f, 1000.0f, 15.0f, 0.6f, 1.0f));
+    }
+    catalog.cards()[donor].last_used_unix_seconds = NOW - 100;
+
+    const std::size_t exact = catalog.upsert(current);
+    CHECK(exact != TruckKnowledgeCatalog::invalid_index());
+    const TruckKnowledgeSelection selected =
+        catalog.find_compatible_prior(current, NOW);
+    CHECK_EQ(selected.match, TruckKnowledgeMatch::exact);
+    CHECK_EQ(selected.card_index, exact);
+    CHECK_NEAR(selected.confidence, 1.0f, 0.0001f);
+}
+
 TEST_CASE(truck_knowledge_training_requires_both_valid_time_and_observations)
 {
     TruckKnowledgeCatalog catalog;
