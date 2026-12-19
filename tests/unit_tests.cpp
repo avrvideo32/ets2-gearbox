@@ -13938,8 +13938,8 @@ TEST_CASE(telemetry_input_shutdown_during_post_neutral_recovery_still_requires_m
     TelemetryTestAccess::enter_post_neutral_recovery(telemetry);
     CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
 
-    // The return-to-Sequential keypress has already been emitted, but the
-    // post-neutral transaction has not yet reached its terminal phase.
+    // The post-neutral phase remains part of the unfinished recovery
+    // window even though the primary Automatic handoff predicate is false.
     telemetry.on_input_device_shutdown();
     CHECK(TelemetryTestAccess::resync_required(telemetry));
     CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
