@@ -2526,6 +2526,29 @@ TEST_CASE(config_load_from_path_creates_missing_file_with_defaults)
     std::filesystem::remove_all(directory);
 }
 
+TEST_CASE(config_load_from_utf8_path_supports_non_ascii_directory)
+{
+    const auto unique =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() /
+        std::filesystem::u8path(
+            "ecodrive_config_utf8_" + std::to_string(unique) + "_\xE8\xB7\xAF\xE5\xBE\x84");
+    const std::filesystem::path path = root / "ecodrive.cfg";
+    std::filesystem::create_directories(native_path_from_utf8(root.u8string()));
+    {
+        std::ofstream output(native_path_from_utf8(path.u8string()));
+        CHECK(output.is_open());
+        output << "upshift_rpm=1650\\n";
+    }
+
+    Config config;
+    CHECK(config.load_from_path(path.u8string()));
+    CHECK_NEAR(config.upshift_rpm, 1650.0f, 0.001f);
+
+    std::filesystem::remove_all(native_path_from_utf8(root.u8string()));
+}
+
 TEST_CASE(config_failed_path_load_preserves_existing_runtime_settings)
 {
     const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
