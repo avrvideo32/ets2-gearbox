@@ -13919,3 +13919,27 @@ TEST_CASE(telemetry_gearbox_mode_resync_requires_an_explicit_scs_active_callback
     input.shutdown();
     g_fake_scs_input_host = nullptr;
 }
+
+
+TEST_CASE(telemetry_input_shutdown_during_post_neutral_recovery_still_requires_mode_resynchronization)
+{
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
+    InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
+
+    Telemetry telemetry(input);
+    TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
+    TelemetryTestAccess::enter_post_neutral_recovery(telemetry);
+    CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
+
+    // The return-to-Sequential keypress has already been emitted, but the
+    // post-neutral transaction has not yet reached its terminal phase.
+    telemetry.on_input_device_shutdown();
+    CHECK(TelemetryTestAccess::resync_required(telemetry));
+    CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
+
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
+}
