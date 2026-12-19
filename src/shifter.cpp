@@ -2374,6 +2374,11 @@ void Shifter::on_gear_update(
 
 void Shifter::reset()
 {
+    // Do not carry an unfinished observation or undelivered result across
+    // telemetry/input lifecycle resets.
+    shift_quality_evaluator_.reset();
+    completed_quality_scores_.clear();
+
     shift_in_progress_ = false;
     requested_gear_ = 0;
     shift_purpose_ = ShiftPurpose::none;
