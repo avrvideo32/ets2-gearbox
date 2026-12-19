@@ -4409,7 +4409,7 @@ TEST_CASE(trip_tracker_counts_forward_reverse_drive_and_neutral_coast)
     CHECK_EQ(session.rpm_sample_count, 2ull);
 }
 
-TEST_CASE(trip_tracker_applies_live_map_scale_only_to_distance)
+TEST_CASE(trip_tracker_applies_live_map_scale_to_distance_and_simulated_time)
 {
     TripTracker tracker;
     tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.5f, 18.0f);
