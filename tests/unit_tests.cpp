@@ -15,6 +15,7 @@
 #include "scssdk_telemetry.h"
 #include "common/scssdk_telemetry_common_configs.h"
 
+#include <Windows.h>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -437,6 +438,49 @@ struct TelemetryTestAccess
     {
         return telemetry.fuel_.load(std::memory_order_relaxed);
     }
+
+    static bool borrowed_has_data(const Telemetry& telemetry)
+    {
+        return telemetry.borrowed_adaptive_prior_.has_data();
+    }
+
+    static std::uint64_t borrowed_observations(const Telemetry& telemetry)
+    {
+        return telemetry.borrowed_adaptive_prior_.total_observations();
+    }
+
+    static std::uint64_t local_shift_observations(const Telemetry& telemetry)
+    {
+        return telemetry.adaptive_learner_.total_observations();
+    }
+
+    static TruckKnowledgeCard active_truck_card(const Telemetry& telemetry)
+    {
+        if (telemetry.active_truck_card_index_ >=
+            telemetry.truck_knowledge_catalog_.cards().size())
+            return {};
+        return telemetry.truck_knowledge_catalog_.cards()[
+            telemetry.active_truck_card_index_];
+    }
+
+    static std::vector<TruckKnowledgeCard> truck_cards(const Telemetry& telemetry)
+    {
+        return telemetry.truck_knowledge_catalog_.cards();
+    }
+
+    static bool local_recommendations_enabled(const Telemetry& telemetry)
+    {
+        return telemetry.adaptive_learner_.recommendations_enabled();
+    }
+
+    static std::string module_path()
+    {
+        char path[32768]{};
+        const DWORD length = GetModuleFileNameA(
+            nullptr, path, static_cast<DWORD>(sizeof(path)));
+        return length == 0 || length >= sizeof(path)
+            ? std::string{} : std::string(path, length);
+    }
 };
 }
 
@@ -731,6 +775,236 @@ struct TelemetryIntegrationFixture
 };
 }
 
+
+TEST_CASE(telemetry_loads_compatible_donor_profile_without_merging_local_learning)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    const std::string module_path = TelemetryTestAccess::module_path();
+    CHECK(!module_path.empty());
+    if (module_path.empty())
+        return;
+
+    TruckKnowledgeDescriptor donor_descriptor;
+    donor_descriptor.identity = "cross-prior-donor-8speed";
+    donor_descriptor.brand = "Donor";
+    donor_descriptor.name = "Eight Speed";
+    donor_descriptor.forward_gears = 8;
+    donor_descriptor.differential_ratio = 3.20f;
+    donor_descriptor.rpm_limit = 2300.0f;
+    donor_descriptor.forward_ratios =
+        {4.0f, 3.0f, 2.4f, 1.9f, 1.55f, 1.25f, 1.0f, 0.82f};
+
+    TruckKnowledgeDescriptor recipient_descriptor = donor_descriptor;
+    recipient_descriptor.identity = "cross-prior-recipient-8speed";
+    recipient_descriptor.brand = "Recipient";
+    recipient_descriptor.name = "Eight Speed Variant";
+    recipient_descriptor.forward_ratios[0] *= 1.005f;
+
+    const std::string donor_profile_key = learning_profile_key(
+        donor_descriptor.identity, donor_descriptor.forward_gears,
+        donor_descriptor.differential_ratio, donor_descriptor.forward_ratios);
+    const std::string recipient_profile_key = learning_profile_key(
+        recipient_descriptor.identity, recipient_descriptor.forward_gears,
+        recipient_descriptor.differential_ratio, recipient_descriptor.forward_ratios);
+    const std::string donor_learning_path =
+        learning_path_from_module_path(donor_profile_key, module_path);
+    const std::string recipient_learning_path =
+        learning_path_from_module_path(recipient_profile_key, module_path);
+    const std::string catalogue_path =
+        truck_knowledge_path_from_module_path(module_path);
+
+    struct FileBackup
+    {
+        std::string path;
+        bool existed = false;
+        std::string contents;
+
+        explicit FileBackup(std::string value) : path(std::move(value))
+        {
+            std::ifstream input(path, std::ios::in | std::ios::binary);
+            if (input.is_open())
+            {
+                existed = true;
+                contents.assign(
+                    std::istreambuf_iterator<char>(input),
+                    std::istreambuf_iterator<char>());
+            }
+        }
+
+        void restore() const
+        {
+            if (existed)
+            {
+                std::ofstream output(
+                    path, std::ios::out | std::ios::trunc | std::ios::binary);
+                output.write(
+                    contents.data(),
+                    static_cast<std::streamsize>(contents.size()));
+            }
+            else
+            {
+                std::error_code error;
+                std::filesystem::remove(path, error);
+            }
+        }
+    };
+
+    FileBackup catalogue_backup(catalogue_path);
+    FileBackup donor_backup(donor_learning_path);
+    FileBackup recipient_backup(recipient_learning_path);
+
+    // Seed one fully trained donor card with enough quality samples to qualify
+    // for matching. Vehicle-specific wheel calibration must remain donor-only.
+    TruckKnowledgeCatalog catalogue;
+    const std::size_t donor_card = catalogue.upsert(donor_descriptor);
+    CHECK(donor_card != TruckKnowledgeCatalog::invalid_index());
+    CHECK(catalogue.record_valid_driving(donor_card, 300.0, 30));
+    for (int sample = 0; sample < 16; ++sample)
+    {
+        CHECK(catalogue.record_gear_observation(
+            donor_card, 1, 20000.0f, 0.65f, 1450.0f, 20.0f, 0.65f, 2.0f));
+        CHECK(catalogue.record_gear_observation(
+            donor_card, 2, 20000.0f, 0.55f, 1200.0f, 20.0f, 0.65f, 2.0f));
+        CHECK(catalogue.record_gear_observation(
+            donor_card, 3, 20000.0f, 0.45f, 1050.0f, 20.0f, 0.65f, 2.0f));
+        CHECK(catalogue.record_gear_observation(
+            donor_card, 4, 20000.0f, 0.35f, 900.0f, 20.0f, 0.65f, 2.0f));
+    }
+    CHECK(catalogue.record_wheel_radius(donor_card, 0.62f, 20));
+    const std::uint64_t now_unix = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(
+            clock->wall_now().time_since_epoch()).count());
+    catalogue.cards()[donor_card].last_used_unix_seconds = now_unix - 3600ULL;
+    std::ostringstream catalogue_snapshot;
+    CHECK(catalogue.save_to_stream(catalogue_snapshot));
+
+    // Seed a separate donor adaptive file containing shift-outcome buckets
+    // for the same gear/load/trend context. It remains on disk and unmodified.
+    AdaptiveLearner donor_learner;
+    donor_learner.set_time_source(clock);
+    AdaptiveLearner::ShiftContext shift_context;
+    shift_context.rpm_before = 1600.0f;
+    shift_context.grade_percent = 2.0f;
+    shift_context.cruise_target_mps = 22.0f;
+    for (int sample = 0; sample < 5; ++sample)
+    {
+        donor_learner.start_observation(
+            5, 6, 20.0f, 0.50f, 0.0f, 20000.0f, shift_context);
+        donor_learner.finish_observation(
+            19.95f, 1300.0f, false, false, {}, 2300.0f);
+    }
+    CHECK_EQ(donor_learner.total_observations(), 5u);
+    std::ostringstream donor_snapshot;
+    CHECK(donor_learner.save_to_stream(donor_snapshot));
+
+    {
+        std::ofstream output(
+            catalogue_path, std::ios::out | std::ios::trunc | std::ios::binary);
+        output << catalogue_snapshot.str();
+        CHECK(output.good());
+    }
+    {
+        std::ofstream output(
+            donor_learning_path, std::ios::out | std::ios::trunc | std::ios::binary);
+        output << donor_snapshot.str();
+        CHECK(output.good());
+    }
+    // Ensure the destination has no stale exact-profile file that could mask
+    // the borrowed prior or count donor observations as local facts.
+    {
+        std::error_code error;
+        std::filesystem::remove(recipient_learning_path, error);
+    }
+
+    {
+        TelemetryIntegrationFixture fixture({}, {}, clock);
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+        scs_named_value_t attributes[16]{};
+        attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
+        attributes[0].value.type = SCS_VALUE_TYPE_string;
+        attributes[0].value.value_string.value = "Recipient";
+        attributes[1].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_name;
+        attributes[1].value.type = SCS_VALUE_TYPE_string;
+        attributes[1].value.value_string.value = "Eight Speed Variant";
+        attributes[2].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_id;
+        attributes[2].value.type = SCS_VALUE_TYPE_string;
+        attributes[2].value.value_string.value =
+            recipient_descriptor.identity.c_str();
+        attributes[3].name =
+            SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+        attributes[3].value.type = SCS_VALUE_TYPE_u32;
+        attributes[3].value.value_u32.value = 8;
+        attributes[4].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_rpm_limit;
+        attributes[4].value.type = SCS_VALUE_TYPE_float;
+        attributes[4].value.value_float.value = 2300.0f;
+        attributes[5].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_differential_ratio;
+        attributes[5].value.type = SCS_VALUE_TYPE_float;
+        attributes[5].value.value_float.value = 3.20f;
+        for (std::size_t gear = 0; gear < recipient_descriptor.forward_ratios.size(); ++gear)
+        {
+            attributes[6 + gear].name =
+                SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_ratio;
+            attributes[6 + gear].index = static_cast<scs_u32_t>(gear);
+            attributes[6 + gear].value.type = SCS_VALUE_TYPE_float;
+            attributes[6 + gear].value.value_float.value =
+                recipient_descriptor.forward_ratios[gear];
+        }
+        attributes[14].name = nullptr;
+
+        scs_telemetry_configuration_t configuration{};
+        configuration.id = SCS_TELEMETRY_CONFIG_truck;
+        configuration.attributes = attributes;
+        CHECK(fixture.host.emit_configuration(configuration));
+        CHECK(!fixture.telemetry.truck_configuration_incomplete());
+
+        CHECK(TelemetryTestAccess::borrowed_has_data(fixture.telemetry));
+        CHECK_EQ(TelemetryTestAccess::borrowed_observations(fixture.telemetry), 5u);
+        CHECK_EQ(TelemetryTestAccess::local_shift_observations(fixture.telemetry), 0u);
+        CHECK(!TelemetryTestAccess::local_recommendations_enabled(fixture.telemetry));
+
+        const TruckKnowledgeCard destination =
+            TelemetryTestAccess::active_truck_card(fixture.telemetry);
+        CHECK_EQ(destination.descriptor.identity, recipient_descriptor.identity);
+        CHECK_EQ(
+            destination.borrowed_source_identity, donor_descriptor.identity);
+        CHECK(destination.borrowed_similarity_score > 0.0f);
+        CHECK(destination.borrowed_similarity_score < 0.10f);
+        CHECK(destination.borrowed_confidence >= 0.50f);
+        CHECK_EQ(destination.borrowed_evidence_timestamp_unix_seconds, now_unix - 3600ULL);
+        CHECK_EQ(destination.borrowed_evidence_age_seconds, 3600ULL);
+        CHECK_EQ(destination.valid_driving_seconds, 0u);
+        CHECK_EQ(destination.accepted_observations, 0u);
+        CHECK(!destination.warmup_complete);
+        CHECK_EQ(destination.wheel_radius_samples, 0u);
+
+        const auto cards = TelemetryTestAccess::truck_cards(fixture.telemetry);
+        const auto donor = std::find_if(
+            cards.begin(), cards.end(),
+            [&donor_descriptor](const TruckKnowledgeCard& card)
+            {
+                return card.descriptor.identity == donor_descriptor.identity;
+            });
+        CHECK(donor != cards.end());
+        if (donor != cards.end())
+        {
+            CHECK_EQ(donor->wheel_radius_samples, 20u);
+            CHECK_NEAR(donor->calibrated_wheel_radius, 0.62f, 0.0001f);
+            CHECK_EQ(donor->valid_driving_seconds, 300u);
+            CHECK_EQ(donor->accepted_observations, 30u);
+            CHECK_EQ(
+                TruckKnowledgeCatalog::total_gear_observations(
+                    static_cast<std::size_t>(donor - cards.begin())),
+                64u);
+        }
+    }
+
+    // Telemetry shutdown may save the destination card; restore every file so
+    // the integration test leaves the developer's game/plugin directory intact.
+    recipient_backup.restore();
+    donor_backup.restore();
+    catalogue_backup.restore();
+}
 
 TEST_CASE(telemetry_truck_swap_resets_optional_channel_freshness_until_new_samples_arrive)
 {
