@@ -10219,6 +10219,82 @@ TEST_CASE(shifter_multi_upshift_waits_for_the_ratio_derived_trigger_and_clutch_s
     CHECK_EQ(input.gear_burst_emitted_press_count(), 1u);
 }
 
+TEST_CASE(shifter_allows_three_pulse_bursts_from_low_gears_at_925_rpm_landing)
+{
+    const auto burst_target = [](int start_gear, int target_gear, float landing_rpm)
+    {
+        Config config;
+        config.multi_upshift_enabled = true;
+        config.multi_upshift_max_gear = 6;
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        PowertrainContext context;
+        context.differential_ratio = 2.73f;
+        context.wheel_radius = 0.51f;
+        context.rpm_limit = 2300.0f;
+        context.cargo_mass_kg = 20991.0f;
+        context.forward_ratios = {
+            14.930f, 11.638f, 9.024f, 7.035f, 5.644f, 4.400f
+        };
+
+        constexpr float TWO_PI = 6.2831853f;
+        const float speed = landing_rpm * context.wheel_radius * TWO_PI /
+            (60.0f * context.get_ratio(target_gear) * context.differential_ratio);
+        const float source_rpm = context.calculate_engine_rpm(start_gear, speed);
+        shifter.update_automatic_shifter(
+            input, start_gear, source_rpm, speed, 0.10f, 0.80f, 0.0f,
+            false, 0.0f, true, 1, false, 12,
+            config, coasting, learner, quiet_log, context);
+
+        return shifter.is_shift_in_progress() &&
+               shifter.requested_gear() == target_gear &&
+               input.gear_burst_active() &&
+               input.gear_burst_steps_remaining() == 3u;
+    };
+
+    // These are the exact low-gear candidates rejected by ecodrive16's 950 RPM
+    // live landing check: New Actros 2->5 and 3->6.
+    CHECK(burst_target(2, 5, 930.0f));
+    CHECK(burst_target(3, 6, 930.0f));
+}
+
+TEST_CASE(shifter_low_gear_three_pulse_burst_rejects_landing_below_925_rpm)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context;
+    context.differential_ratio = 2.73f;
+    context.wheel_radius = 0.51f;
+    context.rpm_limit = 2300.0f;
+    context.forward_ratios = {
+        14.930f, 11.638f, 9.024f, 7.035f, 5.644f
+    };
+
+    constexpr float TWO_PI = 6.2831853f;
+    const float speed = 920.0f * context.wheel_radius * TWO_PI /
+        (60.0f * context.get_ratio(5) * context.differential_ratio);
+    // Slightly higher measured engine RPM makes the planner validate now;
+    // the independent speed-derived target RPM must still enforce the floor.
+    shifter.update_automatic_shifter(
+        input, 2, 1920.0f, speed, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 12,
+        config, coasting, learner, quiet_log, context);
+
+    // Candidate 2->5 is below 925 RPM, so the planner falls back to the
+    // independently safe two-pulse 2->4 candidate (landing above 950 RPM).
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK(input.gear_burst_active());
+    CHECK_EQ(input.gear_burst_steps_remaining(), 2u);
+}
+
 TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_caps_the_burst_at_three_steps)
 {
     Config config;
