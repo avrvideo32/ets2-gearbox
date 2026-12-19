@@ -2530,6 +2530,9 @@ TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
 
     CHECK(learner.is_observation_pending());
 
+    // The first target-gear frame establishes the real post-shift baseline;
+    // only subsequent target-gear intervals count toward the observation.
+    learner.on_speed_update(39.9f, 1200.0f, 6, false, {});
     for (int i = 0; i < 119; ++i)
         learner.on_speed_update(39.9f, 1200.0f, 6, false, {});
 
@@ -2783,6 +2786,8 @@ TEST_CASE(adaptive_learner_observation_duration_scales_with_elapsed_time)
     AdaptiveLearner learner;
     learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
 
+    // Ignore the interval that led to the first target-gear sample.
+    learner.on_speed_update(39.9f, 1200.0f, 6, false, {}, 0.5f);
     for (int i = 0; i < 239; ++i)
         learner.on_speed_update(39.9f, 1200.0f, 6, false, {}, 0.5f);
 
@@ -10825,7 +10830,9 @@ TEST_CASE(adaptive_learning_captures_shift_context_acknowledgement_and_post_shif
 
     learner.start_observation(5, 6, 25.0f, 0.42f, -0.02f, 18000.0f, context);
     learner.mark_shift_acknowledged(4.0f);
-    for (int i = 0; i < 120; ++i)
+    // One target-gear sample seeds the baseline and does not count toward
+    // the two-second observation interval.
+    for (int i = 0; i < 121; ++i)
     {
         const float speed = 25.0f + static_cast<float>(i + 1) * 0.001f;
         const float rpm = 1320.0f + static_cast<float>(i % 7) * 5.0f;
@@ -11357,3 +11364,241 @@ TEST_CASE(automatic_handoff_does_not_apply_crawl_takeoff_rpm_bypass_above_stands
     CHECK(coasting.is_automatic_gearbox_handoff());
 }
 
+
+
+TEST_CASE(adaptive_learner_seeds_rate_and_rpm_statistics_from_first_target_gear_frame)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+    learner.mark_shift_acknowledged(1.0f);
+
+    // This first target-gear readback follows the gear change and includes
+    // the whole shift interval. Its 1 m/s speed drop is not a post-shift rate.
+    learner.on_speed_update(39.0f, 1200.0f, 6, false, {}, 1.0f);
+    CHECK(learner.is_observation_pending());
+
+    for (int i = 0; i < 120; ++i)
+        learner.on_speed_update(
+            39.0f, 1200.0f + static_cast<float>(i),
+            6, false, {}, 1.0f);
+
+    CHECK(!learner.is_observation_pending());
+    const auto& trained = learner.learning_for(5, 6, 0.8f, -0.02f);
+    CHECK_EQ(trained.attempts, 1u);
+    CHECK_NEAR(trained.average_post_speed_delta, 0.0f, 0.0001f);
+    CHECK_NEAR(trained.minimum_rpm_after, 1200.0f, 0.001f);
+    CHECK_NEAR(trained.peak_rpm_after, 1319.0f, 0.001f);
+}
+
+TEST_CASE(shifter_grade_detection_disabled_disables_pitch_derived_load_threshold)
+{
+    const auto load_downshift_requested = [](bool grade_detection_enabled)
+    {
+        Config config;
+        config.adaptive_learning_enabled = false;
+        config.grade_detection_enabled = grade_detection_enabled;
+        config.load_downshift_rpm = 1100.0f;
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        PowertrainContext context = standard_powertrain();
+        context.grade_percent = 1.0f;
+
+        // Accumulate 0.18 m/s of speed loss under cruise torque demand.
+        // The mild-grade threshold is 0.25 m/s; the ordinary threshold is
+        // 0.15 m/s. Disabling grade detection must select the latter.
+        for (int i = 0; i < 12; ++i)
+        {
+            const float speed = 15.0f - 0.015f * static_cast<float>(i + 1);
+            shifter.on_speed_sample(
+                speed, -0.015f, 0.80f, 15.0f, 6, 900.0f,
+                config, learner, quiet_log, 1.0f,
+                context.rpm_limit, context);
+        }
+
+        shifter.update_automatic_shifter(
+            input, 6, 900.0f, 14.82f, -0.015f, 0.80f, 0.0f,
+            true, 15.0f, true, 1, false, 6,
+            config, coasting, learner, quiet_log, context);
+        return shifter.is_shift_in_progress() &&
+               shifter.shift_purpose() == ShiftPurpose::load_downshift;
+    };
+
+    CHECK(load_downshift_requested(false));
+    CHECK(!load_downshift_requested(true));
+}
+
+TEST_CASE(shifter_grade_detection_disabled_does_not_apply_uphill_failure_cooldown)
+{
+    Config config;
+    config.grade_detection_enabled = false;
+    config.automatic_shift_cooldown_ms = 0;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 4.0f;
+
+    simulate_failed_cruise_economy_upshift(
+        shifter, input, config, learner, context);
+    shifter.update_automatic_shifter(
+        input, 5, 1500.0f, 20.0f, 0.0f, 0.50f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+}
+
+TEST_CASE(shifter_cruise_upshift_observation_ignores_changed_set_speed)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    AdaptiveLearner learner;
+    CoastingController coasting;
+    TripTracker tracker;
+    PowertrainContext context = standard_powertrain();
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+
+    const float source_rpm = context.calculate_engine_rpm(4, 20.0f);
+    shifter.update_automatic_shifter(
+        input, 4, source_rpm, 20.0f, 0.0f, 0.25f, 0.0f,
+        true, 20.0f, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
+    CHECK_EQ(shifter.requested_gear(), 5);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, logger);
+
+    // The driver lowered the set speed by 0.50 m/s during the observation,
+    // beyond CRUISE_TARGET_SPEED_TOLERANCE. The speed loss is not evidence
+    // that the new ratio failed to hold the revised target.
+    shifter.on_speed_sample(
+        19.80f, -0.20f, 0.25f, 19.50f, 5,
+        context.calculate_engine_rpm(5, 19.80f),
+        config, learner, logger, 1.0f, context.rpm_limit, context);
+
+    CHECK(std::none_of(
+        messages.begin(), messages.end(),
+        [](const std::string& message)
+        {
+            return message.find("cruise economy rejected") != std::string::npos;
+        }));
+}
+
+TEST_CASE(shifter_cruise_economy_floor_is_bounded_with_learning_enabled_and_disabled)
+{
+    const auto upshift_requested = [](bool adaptive_learning_enabled,
+                                      float configured_floor,
+                                      float speed)
+    {
+        Config config;
+        config.adaptive_learning_enabled = adaptive_learning_enabled;
+        config.cruise_economy_min_rpm = configured_floor;
+        config.multi_upshift_enabled = false;
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        const PowertrainContext context = standard_powertrain();
+        const float rpm = context.calculate_engine_rpm(5, speed);
+
+        shifter.update_automatic_shifter(
+            input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+            true, speed, true, 1, false, 6,
+            config, coasting, learner, quiet_log, context);
+        return shifter.is_shift_in_progress() &&
+               shifter.requested_gear() == 6;
+    };
+
+    for (const bool adaptive : {false, true})
+    {
+        // A configured 800 RPM floor is clamped up to 950 RPM; sixth gear
+        // lands below that floor at this speed and must not be selected.
+        CHECK(!upshift_requested(adaptive, 800.0f, 13.9f));
+
+        // A configured 1,300 RPM floor is clamped down to 1,200 RPM; sixth
+        // gear lands above 1,200 but below 1,300 RPM at this speed.
+        CHECK(upshift_requested(adaptive, 1300.0f, 18.5f));
+    }
+}
+
+TEST_CASE(coasting_cruise_resume_wait_message_is_logged_only_once_after_input_shutdown)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message)
+            messages.emplace_back(message);
+    };
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 24.0f, 1300.0f, 22.0f, config, logger));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, logger);
+
+    // Emit Automatic mode, then accept the safe gear and emit the return key.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK(coasting.accept_automatic_gear_selection(
+        input, 6, 6, 18.14f, context, config, logger));
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+
+    // An inactive/shut-down SCS device cannot accept the cruise-resume
+    // request. Repeated controller updates must not flood the shift log.
+    input.shutdown();
+    for (int i = 0; i < 300; ++i)
+        coasting.update_automatic_gearbox_mode(input, config, logger);
+
+    CHECK_EQ(
+        std::count_if(
+            messages.begin(), messages.end(),
+            [](const std::string& message)
+            {
+                return message.find("cruise resume waits for the semantic input device") != std::string::npos;
+            }),
+        1);
+}

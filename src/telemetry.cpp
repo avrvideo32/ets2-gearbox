@@ -727,6 +727,13 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             powertrain_context_.motor_brake_active = false;
             powertrain_context_.retarder_level = 0;
             powertrain_context_.speed_limit_mps = 0.0f;
+            // These values were cleared above. Their old timestamps must not
+            // make the next truck inherit fresh status from the previous one.
+            last_motor_brake_update_ns_.store(0, std::memory_order_release);
+            last_retarder_update_ns_.store(0, std::memory_order_release);
+            last_speed_limit_update_ns_.store(0, std::memory_order_release);
+            last_fuel_update_ns_.store(0, std::memory_order_release);
+            last_world_placement_update_ns_ = 0;
             fuel_.store(-1.0f, std::memory_order_relaxed);
             detected_forward_gears_ = 0;
 

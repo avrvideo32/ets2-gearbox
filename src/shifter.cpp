@@ -490,13 +490,16 @@ void Shifter::on_speed_sample(
         cruise_shift_start_speed_ > 0.0f &&
         cruise_shift_from_gear_ > 0 &&
         current_gear == cruise_shift_from_gear_ + 1 &&
+        std::fabs(current_cruise - cruise_shift_start_target_speed_) <=
+            CRUISE_TARGET_SPEED_TOLERANCE &&
         new_speed < cruise_shift_start_speed_ - CRUISE_SPEED_LOSS_TO_REJECT)
     {
         cruise_blocked_upshift_gear_ = cruise_shift_from_gear_ + 1;
         cruise_blocked_target_speed_ = current_cruise;
         cruise_block_updates_ = CRUISE_FAILED_GEAR_BLOCK_UPDATES;
 
-        if (std::isfinite(context.grade_percent) &&
+        if (config.grade_detection_enabled &&
+            std::isfinite(context.grade_percent) &&
             context.grade_percent >= UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD)
         {
             uphill_bad_upshift_cooldown_updates_ =
@@ -855,6 +858,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // truck must have lost speed cumulatively. The early response above is
     // reserved for a sustained, meaningful loss under heavier demand.
     const float required_cruise_load_speed_loss =
+        config.grade_detection_enabled &&
         context.grade_percent >= 0.5f &&
         context.grade_percent < UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD
             ? MILD_GRADE_LOAD_DOWNSHIFT_MIN_SPEED_LOSS_MPS
@@ -917,7 +921,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             cruise_blocked_target_speed_ = cruise_target;
             cruise_block_updates_ = CRUISE_FAILED_GEAR_BLOCK_UPDATES;
 
-            if (std::isfinite(context.grade_percent) &&
+            if (config.grade_detection_enabled &&
+                std::isfinite(context.grade_percent) &&
                 context.grade_percent >= UPHILL_BAD_UPSHIFT_GRADE_THRESHOLD)
             {
                 uphill_bad_upshift_cooldown_updates_ =
@@ -1219,11 +1224,16 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         }
         return;
     }
-    float adaptive_floor = config.cruise_economy_min_rpm;
+    // The documented cruise-economy working band is enforced regardless of
+    // whether adaptive learning is enabled. Disabling the learner must not
+    // silently permit a lower or higher base RPM floor.
+    const float configured_economy_floor =
+        std::clamp(config.cruise_economy_min_rpm, 950.0f, 1200.0f);
+    float adaptive_floor = configured_economy_floor;
     if (config.adaptive_learning_enabled)
     {
         adaptive_floor = learner.calculate_cruise_rpm_floor(
-            g, speed_delta, t, config.cruise_economy_min_rpm);
+            g, speed_delta, t, configured_economy_floor);
         // Truck-specific learned bias may refine the adaptive floor, but the
         // cruise economy working band must remain bounded at 950-1200 RPM.
         adaptive_floor = std::clamp(
