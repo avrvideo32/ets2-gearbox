@@ -2623,7 +2623,9 @@ void Telemetry::load_truck_knowledge_catalog()
         std::istringstream input(pending_catalogue_snapshot);
         if (truck_knowledge_catalog_.load_from_stream(input))
         {
-            persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
+            // Keep a valid deferred snapshot queued until an atomic retry
+            // commits it to disk. Loading it into memory alone is not durable:
+            // a crash before the next save would otherwise lose this copy.
             const PersistenceLoadReport report =
                 truck_knowledge_catalog_.last_load_report();
             if (report.needs_sanitization())
