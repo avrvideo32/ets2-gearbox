@@ -109,7 +109,8 @@ public:
         int current_gear,
         float speed_delta,
         float throttle,
-        float base_floor_rpm) const;
+        float base_floor_rpm,
+        bool include_learned_observations = true) const;
 
     // Returns a +/-25 RPM maximum borrowed hint for the existing cruise
     // economy floor. It never mutates local observations or issues a shift.
