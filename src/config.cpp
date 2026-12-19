@@ -98,6 +98,7 @@ void Config::set_defaults()
     coast_downshift_gears = 2;
     coast_zero_throttle_delay_updates = 60;
     gearbox_mode_resync_request = 0;
+    truck_knowledge_report_request = 0;
     restore_throttle = 0.10f;
     restore_wait_updates = 2;
     hillclimb_downshift_enabled = true;
@@ -149,6 +150,7 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "coast_downshift_gears=2\n"
          << "coast_zero_throttle_delay_updates=60\n"
          << "gearbox_mode_resync_request=0\n"
+         << "truck_knowledge_report_request=0\n"
          << "restore_throttle=0.10\n"
          << "restore_wait_updates=2\n\n"
          << "hillclimb_downshift_enabled=true\n"
@@ -458,6 +460,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
             parse_checked(parse_unsigned(value, coast_downshift_gears), key);
         else if (key == "coast_zero_throttle_delay_updates") parse_checked(parse_unsigned(value, coast_zero_throttle_delay_updates), key);
         else if (key == "gearbox_mode_resync_request") parse_checked(parse_unsigned(value, gearbox_mode_resync_request), key);
+        else if (key == "truck_knowledge_report_request") parse_checked(parse_unsigned(value, truck_knowledge_report_request), key);
         else if (key == "restore_throttle") parse_checked(parse_float(value, restore_throttle), key);
         else if (key == "restore_wait_updates") parse_checked(parse_unsigned(value, restore_wait_updates), key);
         else if (key == "hillclimb_downshift_enabled") parse_checked(parse_bool(value, hillclimb_downshift_enabled), key);
