@@ -258,6 +258,7 @@ private:
     bool telemetry_stale_warning_active_ = false;
     bool driver_throttle_warning_active_ = false;
     bool input_inactive_warning_active_ = false;
+    bool cruise_sailing_ratio_warning_active_ = false;
     std::uint64_t handled_input_inactivity_generation_ = 0;
 
     std::atomic<int> minimum_gear_{0};

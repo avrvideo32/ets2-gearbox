@@ -199,6 +199,7 @@ void complete_restore_with_fresh_clutch_readback(
     InputDevice& input,
     int confirmed_gear,
     int effective_max_gear,
+    float current_speed,
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
@@ -251,7 +252,7 @@ void complete_restore_with_fresh_clutch_readback(
         }
 
         CHECK(coasting.accept_automatic_gear_selection(
-            input, confirmed_gear, effective_max_gear, 0.0f,
+            input, confirmed_gear, effective_max_gear, current_speed,
             standard_powertrain(), config, logger));
         CHECK(coasting.is_automatic_gearbox_handoff());
         CHECK(!input.is_clutch_held());
@@ -3598,6 +3599,24 @@ TEST_CASE(cruise_sailing_starts_as_soon_as_speed_exceeds_target_with_released_pe
         true, config, context));
 }
 
+TEST_CASE(powertrain_context_requires_complete_contiguous_forward_ratios)
+{
+    PowertrainContext context = standard_powertrain();
+    CHECK(context.has_complete_forward_ratios(6));
+    CHECK(!context.has_complete_forward_ratios(7));
+    CHECK(!context.has_complete_forward_ratios(0));
+    CHECK(!context.has_complete_forward_ratios(33));
+
+    context.forward_ratios[2] = 0.0f;
+    CHECK(!context.has_complete_forward_ratios(6));
+    context.forward_ratios[2] = 2.2f;
+    context.forward_ratios[5] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!context.has_complete_forward_ratios(6));
+
+    context.forward_ratios.clear();
+    CHECK(!context.has_complete_forward_ratios(6));
+}
+
 TEST_CASE(cruise_sailing_waits_three_seconds_after_each_cruise_speed_decrease)
 {
     Config config;
@@ -3795,7 +3814,7 @@ TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_inp
     CHECK(context.calculate_engine_rpm(target, 20.0f) <= 1700.0f);
 
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 22.0f, config, quiet_log);
 
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
@@ -4631,7 +4650,7 @@ TEST_CASE(cruise_sailing_restores_a_speed_safe_gear_on_pedal_without_resuming_cr
     CHECK(target != 1);
 
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 20.9f, config, quiet_log);
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
 
@@ -4658,7 +4677,7 @@ TEST_CASE(cruise_sailing_does_not_resume_cruise_if_it_is_still_active)
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 20.9f, config, quiet_log);
 
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
@@ -4706,7 +4725,7 @@ TEST_CASE(cruise_sailing_cancellation_near_saved_target_does_not_reenable_cruise
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, current_speed, config, quiet_log);
 
     // The restore is complete, but no cruise-resume command was queued.
     CHECK(input.request_command(InputDevice::Command::gear_up));
@@ -4739,7 +4758,7 @@ TEST_CASE(cruise_sailing_forced_safety_restore_resumes_cruise_only_when_authoriz
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 20.9f, config, quiet_log);
 
     // Cruise resume is queued only because the caller explicitly authorized it.
     CHECK(!input.request_command(InputDevice::Command::gear_up));
@@ -5918,7 +5937,7 @@ TEST_CASE(shifter_restore_uses_engine_limit_minus_150_when_below_1700_rpm)
     CHECK(!input.is_clutch_held());
 }
 
-TEST_CASE(shifter_restore_at_standstill_accepts_only_configured_takeoff_gear)
+TEST_CASE(shifter_restore_at_standstill_accepts_safe_lower_takeoff_gears)
 {
     Config config;
     config.takeoff_gear = 2;
@@ -5933,23 +5952,45 @@ TEST_CASE(shifter_restore_at_standstill_accepts_only_configured_takeoff_gear)
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
 
-    CHECK(context.calculate_engine_rpm(1, 0.0f) == 0.0f);
-    CHECK(!coasting.on_manual_override_during_restore(
+    // A verified first gear is safe at standstill even though the configured
+    // takeoff selection is second gear.
+    CHECK(context.has_ratio_for_gear(1));
+    CHECK(coasting.on_manual_override_during_restore(
         input, 1, 6, 0.0f, context, config, quiet_log));
+    CHECK(!coasting.is_restore_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_gear(), 1);
+}
+
+TEST_CASE(shifter_restore_at_standstill_uses_the_active_dynamic_takeoff_ceiling)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    coasting.set_remembered_cruise_speed(22.0f);
+    // A dynamic/game-selected minimum of third gear is retained as the active
+    // takeoff ceiling for this restore transaction.
+    coasting.start_restore_if_needed(
+        input, 0, 0.0f, 0.0f, true, true, false,
+        3, 6, config, quiet_log, context);
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
 
     CHECK(!coasting.on_manual_override_during_restore(
-        input, 3, 6, 0.0f, context, config, quiet_log));
+        input, 4, 6, 0.0f, context, config, quiet_log));
     CHECK(coasting.is_restore_in_progress());
     CHECK(input.is_clutch_held());
 
+    // A lower verified gear remains safe, and the active third-gear ceiling
+    // itself is also accepted.
     CHECK(coasting.on_manual_override_during_restore(
         input, 2, 6, 0.0f, context, config, quiet_log));
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
 }
-
 TEST_CASE(shifter_restore_rejects_non_finite_speed_even_for_ratio_backed_gear)
 {
     Config config;
@@ -9400,7 +9441,7 @@ TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
     const int target = coasting.restore_target_gear();
     CHECK(target > 1);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 20.9f, config, quiet_log);
     CHECK(coasting.is_post_neutral_recovery());
 
     // Telemetry's engine-stop path first cancels queued inputs (including
@@ -11117,3 +11158,202 @@ TEST_CASE(telemetry_channel_freshness_uses_injected_monotonic_clock)
                 "required telemetry is missing or stale") != std::string::npos;
         }));
 }
+
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_clears_when_current_gear_is_already_safe)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios.resize(3); // No verified ratios above the current gear.
+
+    constexpr float speed = 6.5f;
+    constexpr float cruise_target = 7.0f;
+    const float current_rpm = context.calculate_engine_rpm(3, speed);
+    const float target_rpm = context.calculate_engine_rpm(3, cruise_target);
+    CHECK(current_rpm >= 950.0f);
+    CHECK(current_rpm <= 1700.0f);
+    CHECK(target_rpm >= 950.0f);
+    CHECK(target_rpm <= 1700.0f);
+
+    coasting.set_post_neutral_recovery(true);
+    shifter.update_automatic_shifter(
+        input, 3, current_rpm, speed, 0.0f, 0.0f, 0.0f,
+        true, cruise_target, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    // The controller cannot prove a taller gear, but the verified current
+    // ratio is already safe at both current speed and saved cruise speed.
+    CHECK(!coasting.is_post_neutral_recovery());
+    CHECK(!shifter.is_shift_in_progress());
+}
+
+TEST_CASE(shifter_post_neutral_cruise_recovery_clears_at_effective_top_gear)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    coasting.set_post_neutral_recovery(true);
+    shifter.update_automatic_shifter(
+        input, 6, 1200.0f, 15.0f, 0.0f, 0.0f, 0.0f,
+        true, 15.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!coasting.is_post_neutral_recovery());
+    CHECK(!shifter.is_shift_in_progress());
+}
+
+TEST_CASE(coasting_reset_preserves_cruise_cancellation_observed_during_sailing)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK(coasting.is_cruise_sailing());
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    // A cruise-active sample proves the game completed cruise disengagement
+    // on Neutral entry. A subsequent false sample means the driver cancelled.
+    coasting.observe_cruise_state(true);
+    coasting.reset(true);
+
+    CHECK(coasting.is_cruise_sailing());
+    CHECK(coasting.is_automatic_gearbox_handoff());
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 20.0f, 0.0f, 0.0f, false, false, false, context));
+}
+
+TEST_CASE(coasting_reset_does_not_invent_cruise_cancellation_before_active_observation)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK(coasting.is_cruise_sailing());
+
+    // If no active cruise sample was ever observed, the game's expected
+    // cruise disable on Neutral entry must not be reclassified as cancellation.
+    coasting.reset(true);
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 20.0f, 0.0f, 0.0f, false, false, false, context));
+}
+
+
+TEST_CASE(automatic_handoff_accepts_verified_takeoff_gear_at_standstill_and_crawl_speed)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    const PowertrainContext context = standard_powertrain();
+
+    for (const float speed : {0.0f, 0.25f, 0.50f})
+    {
+        InputDevice input;
+        CoastingController coasting;
+        CHECK(coasting.start_cruise_sailing(
+            input, 6, 20.0f, 1300.0f, 19.0f, config, quiet_log));
+
+        scs_input_event_t event{};
+        // Deliver Neutral, then confirm it to start the Automatic handoff.
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 2u);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.value_bool.value, 0);
+        coasting.on_shift_confirmed(
+            input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+        CHECK(coasting.is_automatic_gearbox_handoff());
+
+        // Emit the Automatic mode toggle so the following gear readback is
+        // evaluated as a game-selected selection, not a pre-existing gear.
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 5u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.value_bool.value, 0);
+
+        // A taller-than-takeoff gear is not a valid launch selection.
+        CHECK(!coasting.accept_automatic_gear_selection(
+            input, 3, 6, speed, context, config, quiet_log));
+        CHECK(coasting.is_automatic_gearbox_handoff());
+
+        // A ratio-verified lower gear is safe and may be accepted even though
+        // its calculated engine RPM is below the normal 500 RPM moving floor.
+        CHECK(coasting.accept_automatic_gear_selection(
+            input, 1, 6, speed, context, config, quiet_log));
+        CHECK(coasting.is_automatic_gearbox_handoff());
+        CHECK(!input.is_clutch_held());
+
+        // Safe selection queues the return toggle; only the emitted press
+        // completes the handoff guard.
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 5u);
+        CHECK(event.value_bool.value != 0);
+        coasting.update_automatic_gearbox_mode(input, config, quiet_log);
+        CHECK(!coasting.is_automatic_gearbox_handoff());
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 5u);
+        CHECK_EQ(event.value_bool.value, 0);
+    }
+}
+
+TEST_CASE(automatic_handoff_does_not_apply_crawl_takeoff_rpm_bypass_above_standstill_threshold)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    InputDevice input;
+    CoastingController coasting;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 20.0f, 1300.0f, 19.0f, config, quiet_log));
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+
+    // At 0.51 m/s the ordinary moving-gear RPM floor is active again.
+    CHECK(!coasting.accept_automatic_gear_selection(
+        input, 2, 6, 0.51f, context, config, quiet_log));
+    CHECK(coasting.is_automatic_gearbox_handoff());
+}
+

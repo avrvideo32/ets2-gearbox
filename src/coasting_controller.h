@@ -296,6 +296,7 @@ private:
         invalid_gear_or_ratio,
         below_rolling_floor,
         below_configured_minimum,
+        above_safe_takeoff_gear,
         predicted_rpm_out_of_range
     };
 

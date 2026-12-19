@@ -78,6 +78,23 @@ struct PowertrainContext
         return has_valid_differential_ratio() && get_ratio(gear) > 0.0f;
     }
 
+    // Require a contiguous, verified ratio set for every forward gear that
+    // Automatic may report during a neutral-sailing handoff. Partial metadata
+    // is not sufficient to validate an arbitrary game-selected gear.
+    bool has_complete_forward_ratios(int maximum_gear) const
+    {
+        if (maximum_gear < 1 || maximum_gear > 32 ||
+            !has_valid_differential_ratio())
+            return false;
+
+        for (int gear = 1; gear <= maximum_gear; ++gear)
+        {
+            if (!has_ratio_for_gear(gear))
+                return false;
+        }
+        return true;
+    }
+
     // True when at least one usable gear ratio is present. Call
     // has_ratio_for_gear() before using any particular candidate gear.
     bool has_exact_ratios() const

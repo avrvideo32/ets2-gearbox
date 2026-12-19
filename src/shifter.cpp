@@ -140,6 +140,50 @@ int find_post_neutral_cruise_gear(
     return best_gear;
 }
 
+bool current_post_neutral_cruise_gear_is_safe(
+    int current_gear,
+    int maximum_gear,
+    float current_speed,
+    float cruise_target_speed,
+    const PowertrainContext& context)
+{
+    // At the effective top gear there is no taller recovery candidate to
+    // search for; ordinary logic can safely resume (protective downshifts
+    // still run before this check).
+    if (current_gear == maximum_gear)
+        return true;
+
+    if (current_gear < 1 ||
+        current_gear > maximum_gear ||
+        !context.has_ratio_for_gear(current_gear) ||
+        !std::isfinite(current_speed) ||
+        !std::isfinite(cruise_target_speed) ||
+        current_speed <= 0.1f ||
+        cruise_target_speed <= 0.1f)
+    {
+        return false;
+    }
+
+    const float rpm_ceiling = post_neutral_recovery_rpm_ceiling(context);
+    if (rpm_ceiling < POST_NEUTRAL_RECOVERY_MIN_RPM)
+        return false;
+
+    const float current_rpm =
+        context.calculate_engine_rpm(current_gear, current_speed);
+    const float cruise_rpm =
+        context.calculate_engine_rpm(current_gear, cruise_target_speed);
+
+    // Keep recovery latched if the current ratio is unsafe at either the
+    // present road speed or the saved cruise target. When it is safe at both,
+    // a missing/unsafe taller ratio is not a reason to block all normal shifts.
+    return std::isfinite(current_rpm) &&
+           std::isfinite(cruise_rpm) &&
+           current_rpm >= POST_NEUTRAL_RECOVERY_MIN_RPM &&
+           cruise_rpm >= POST_NEUTRAL_RECOVERY_MIN_RPM &&
+           current_rpm <= rpm_ceiling &&
+           cruise_rpm <= rpm_ceiling;
+}
+
 int find_safe_downshift_target(
     int current_gear,
     float speed,
@@ -1042,6 +1086,15 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                     logger(message);
                 }
             }
+            else if (current_post_neutral_cruise_gear_is_safe(
+                         g, effective_max_gear, s, cruise_target, context))
+            {
+                coasting.set_post_neutral_recovery(false);
+                post_neutral_hold_logged_ = false;
+                post_neutral_hold_log_updates_ = 0.0f;
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: post-neutral cruise recovery complete; current gear is already safe or is the effective top gear.");
+            }
             else if (config.shift_logging && logger &&
                      (!post_neutral_hold_logged_ ||
                       post_neutral_hold_log_updates_ <= 0.0f))
@@ -1057,12 +1110,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 post_neutral_hold_log_updates_ = 120.0f;
             }
 
-            // After the protective downshift checks above, do not fall through
-            // to ordinary cruise-economy logic when no recovery gear is safe.
-            return;
+            // Keep the gate only while the current gear is not yet a safe
+            // cruise ratio and a protective recovery step is still required.
+            if (coasting.is_post_neutral_recovery())
+                return;
         }
-
-        if (r <= NEUTRAL_RECOVERY_EXIT_RPM)
+        else if (r <= NEUTRAL_RECOVERY_EXIT_RPM)
         {
             coasting.set_post_neutral_recovery(false);
         }
