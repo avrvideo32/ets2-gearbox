@@ -2346,7 +2346,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
     adaptive_learner_.reset();
     last_learning_save_time_ = time_source_->monotonic_now();
     learning_truck_id_ = truck_id;
-    learning_file_path_ = learning_path_for_id(truck_id);
+    learning_file_path_ = persistence_store_.learning_path_for_id(truck_id);
 
     if (learning_file_path_.empty())
     {
@@ -2451,7 +2451,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
     // DLL, or beside the game executable when the DLL name was not found.
     // Read those locations as a fallback, but always save to the new stable
     // module-relative path.
-    for (const std::string& legacy_path : legacy_learning_paths_for_id(truck_id))
+    for (const std::string& legacy_path : persistence_store_.legacy_learning_paths_for_id(truck_id))
     {
         if (legacy_path == learning_file_path_)
             continue;
@@ -2545,7 +2545,7 @@ void Telemetry::load_borrowed_prior_for_card(
     const std::string donor_profile_key = learning_profile_key(
         descriptor.identity, descriptor.forward_gears,
         descriptor.differential_ratio, descriptor.forward_ratios);
-    const std::string donor_path = learning_path_for_id(donor_profile_key);
+    const std::string donor_path = persistence_store_.learning_path_for_id(donor_profile_key);
     if (donor_profile_key.empty() || donor_path.empty() ||
         donor_path == learning_file_path_)
         return;
@@ -2578,7 +2578,7 @@ void Telemetry::load_borrowed_prior_for_card(
     if (!loaded)
     {
         for (const std::string& legacy_path :
-             legacy_learning_paths_for_id(donor_profile_key))
+             persistence_store_.legacy_learning_paths_for_id(donor_profile_key))
         {
             if (legacy_path == donor_path)
                 continue;
