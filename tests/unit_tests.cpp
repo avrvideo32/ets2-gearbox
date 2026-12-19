@@ -9441,7 +9441,7 @@ TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
     const int target = coasting.restore_target_gear();
     CHECK(target > 1);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, config, quiet_log);
+        coasting, input, target, 16, 20.9f, config, quiet_log);
     CHECK(coasting.is_post_neutral_recovery());
 
     // Telemetry's engine-stop path first cancels queued inputs (including
