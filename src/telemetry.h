@@ -139,6 +139,7 @@ private:
     void retry_pending_persistence_saves(bool force = false);
     void load_truck_knowledge_catalog();
     void save_truck_knowledge_catalog();
+    void process_truck_knowledge_report_request();
     void record_completed_shift_quality();
     void flush_active_truck_card();
     void record_trace_frame(
@@ -221,6 +222,7 @@ private:
     std::string truck_knowledge_file_path_;
     std::size_t active_truck_card_index_ = TruckKnowledgeCatalog::invalid_index();
     bool truck_knowledge_loaded_ = false;
+    unsigned last_processed_truck_knowledge_report_request_ = 0;
     std::uint64_t last_catalog_observation_count_ = 0;
     std::uint64_t pending_catalog_observations_ = 0;
     double catalog_driving_seconds_remainder_ = 0.0;

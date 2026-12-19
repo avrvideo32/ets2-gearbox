@@ -342,6 +342,10 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
             config_.gearbox_mode_resync_request;
         gearbox_mode_resync_token_initialized_ = true;
     }
+    // Existing values are the baseline, not a command to print a report at
+    // startup or after the Telemetry API is reinitialized.
+    last_processed_truck_knowledge_report_request_ =
+        config_.truck_knowledge_report_request;
     open_file_log();
     input_device_.set_logger([this](const char* message) { this->log(message); });
 
@@ -1539,6 +1543,7 @@ void Telemetry::on_frame_end()
             close_file_log();
         else
             open_file_log();
+        process_truck_knowledge_report_request();
     }
 
     // Observe the disabled state even when the writer has already stopped
@@ -2668,6 +2673,44 @@ void Telemetry::load_truck_knowledge_catalog()
         else
             log("EcoDrive: loaded persistent truck knowledge catalogue.");
     }
+}
+
+void Telemetry::process_truck_knowledge_report_request()
+{
+    const unsigned request = config_.truck_knowledge_report_request;
+    if (request == last_processed_truck_knowledge_report_request_)
+        return;
+
+    if (request < last_processed_truck_knowledge_report_request_)
+    {
+        last_processed_truck_knowledge_report_request_ = request;
+        log("EcoDrive: truck_knowledge_report_request decreased; its value is now the counter baseline. Increase it to request the next report.", FileLogSeverity::warning);
+        return;
+    }
+
+    last_processed_truck_knowledge_report_request_ = request;
+    if (truck_configuration_incomplete_.load(std::memory_order_acquire) ||
+        active_truck_card_index_ ==
+            TruckKnowledgeCatalog::invalid_index())
+    {
+        log("EcoDrive: truck knowledge report not available yet; wait for complete truck/transmission configuration, then increase truck_knowledge_report_request again.", FileLogSeverity::warning);
+        return;
+    }
+
+    std::ostringstream report;
+    if (!truck_knowledge_catalog_.write_card_diagnostics(
+            active_truck_card_index_, report))
+    {
+        log("EcoDrive: could not render the active truck knowledge report.", FileLogSeverity::warning);
+        return;
+    }
+
+    log("EcoDrive: read-only truck knowledge report follows (aggregated learning only; no raw telemetry).");
+    std::istringstream lines(report.str());
+    std::string line;
+    while (std::getline(lines, line))
+        log(line.c_str());
+    file_logger_.flush();
 }
 
 void Telemetry::record_completed_shift_quality()
