@@ -732,6 +732,21 @@ struct TelemetryTestAccess
         telemetry.last_processed_truck_knowledge_reset_request_ = reset_request;
     }
 
+    static void set_truck_configuration_incomplete(
+        Telemetry& telemetry, bool incomplete)
+    {
+        telemetry.truck_configuration_incomplete_.store(
+            incomplete, std::memory_order_release);
+    }
+
+    static std::string adaptive_profile_snapshot(const Telemetry& telemetry)
+    {
+        std::ostringstream snapshot;
+        if (!telemetry.adaptive_learner_.save_to_stream(snapshot))
+            return {};
+        return snapshot.str();
+    }
+
     static void process_profile_export(Telemetry& telemetry)
     {
         telemetry.process_truck_knowledge_export_request();
@@ -16077,9 +16092,15 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
 
     const unsigned request =
         3000000000u + static_cast<unsigned>(GetCurrentProcessId());
+    const unsigned collision_request = request + 1u;
+    const unsigned successful_request = request + 2u;
     TelemetryTestAccess::set_profile_admin_baselines(telemetry, 0u, 0u);
     TelemetryTestAccess::save_learning_for_current_truck(telemetry);
     TelemetryTestAccess::save_catalogue(telemetry);
+
+    const std::string expected_adaptive_snapshot =
+        TelemetryTestAccess::adaptive_profile_snapshot(telemetry);
+    CHECK(!expected_adaptive_snapshot.empty());
 
     const std::string legacy_sentinel = "legacy-profile-must-remain-untouched";
     if (!legacy_path.empty())
@@ -16091,22 +16112,78 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
         CHECK(legacy.good());
     }
 
-    TelemetryTestAccess::set_profile_admin_requests(
-        telemetry, request, request);
-    TelemetryTestAccess::process_profile_export(telemetry);
-    std::cerr << "[PROFILE ADMIN] export handler returned\n";
-
     const std::string adaptive_filename =
         native_path_from_utf8(adaptive_path).filename().u8string();
-    const std::string export_folder =
-        "request-" + std::to_string(request) + "-" +
-        adaptive_filename.substr(0, adaptive_filename.size() - 4u);
-    const std::string export_directory = export_root + export_folder + "\\";
+    const auto export_directory_for = [&](unsigned counter)
+    {
+        const std::string folder =
+            "request-" + std::to_string(counter) + "-" +
+            adaptive_filename.substr(0, adaptive_filename.size() - 4u);
+        return export_root + folder + "\\";
+    };
+    const std::string incomplete_directory =
+        export_directory_for(request);
+    const std::string collision_directory =
+        export_directory_for(collision_request);
+    const std::string export_directory =
+        export_directory_for(successful_request);
     const std::string exported_adaptive = export_directory + adaptive_filename;
     const std::string exported_card =
         export_directory + "ecodrive-truck-card.dat";
     const std::string exported_manifest =
         export_directory + "README.txt";
+
+    // A counter change while truck metadata is incomplete is consumed but must
+    // not create an archive or clear the active card. The next valid request
+    // must use a higher counter value.
+    TelemetryTestAccess::set_profile_admin_requests(
+        telemetry, request, request);
+    TelemetryTestAccess::set_truck_configuration_incomplete(telemetry, true);
+    TelemetryTestAccess::process_profile_export(telemetry);
+    TelemetryTestAccess::process_profile_reset(telemetry);
+    CHECK(!std::filesystem::exists(
+        native_path_from_utf8(incomplete_directory)));
+    CHECK_EQ(
+        TelemetryTestAccess::active_truck_card(telemetry).valid_driving_seconds,
+        300u);
+    CHECK_EQ(
+        TelemetryTestAccess::active_truck_card(telemetry).wheel_radius_samples,
+        20u);
+
+    // Pre-create the next request folder. Export must refuse to overwrite any
+    // existing archive, including its manifest and any operator-supplied file.
+    TelemetryTestAccess::set_truck_configuration_incomplete(telemetry, false);
+    std::error_code directory_error;
+    (void)std::filesystem::create_directories(
+        native_path_from_utf8(collision_directory), directory_error);
+    CHECK(!directory_error);
+    CHECK(std::filesystem::is_directory(
+        native_path_from_utf8(collision_directory)));
+    const std::string sentinel = "existing-export-must-remain-byte-identical";
+    const std::string sentinel_path = collision_directory + "README.txt";
+    {
+        std::ofstream sentinel_file(
+            native_path_from_utf8(sentinel_path),
+            std::ios::out | std::ios::binary | std::ios::trunc);
+        sentinel_file << sentinel;
+        CHECK(sentinel_file.good());
+    }
+    TelemetryTestAccess::set_profile_admin_requests(
+        telemetry, collision_request, request);
+    TelemetryTestAccess::process_profile_export(telemetry);
+    CHECK_EQ(
+        TelemetryTestAccess::read_persistence_file(telemetry, sentinel_path),
+        sentinel);
+    CHECK(!std::filesystem::exists(
+        native_path_from_utf8(collision_directory + adaptive_filename)));
+    CHECK(!std::filesystem::exists(
+        native_path_from_utf8(collision_directory + "ecodrive-truck-card.dat")));
+
+    // A subsequent, fresh counter creates a separate complete archive.
+    TelemetryTestAccess::set_profile_admin_requests(
+        telemetry, successful_request, request);
+    TelemetryTestAccess::process_profile_export(telemetry);
+    std::cerr << "[PROFILE ADMIN] export handler returned\n";
 
     const std::string adaptive_export_contents =
         TelemetryTestAccess::read_persistence_file(
@@ -16118,9 +16195,17 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
         TelemetryTestAccess::read_persistence_file(
             telemetry, exported_manifest);
     CHECK(adaptive_export_contents.find("ECODRIVE_LEARNING 3") == 0);
+    CHECK_EQ(adaptive_export_contents, expected_adaptive_snapshot);
     CHECK(card_export_contents.find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
     CHECK(manifest_contents.find(
         "not a replacement for the live multi-truck") != std::string::npos);
+
+    // The exported adaptive learner must be independently loadable and retain
+    // actual learned data, not merely have a plausible schema header.
+    AdaptiveLearner exported_learner;
+    std::istringstream exported_learner_input(adaptive_export_contents);
+    CHECK(exported_learner.load_from_stream(exported_learner_input));
+    CHECK(exported_learner.has_data());
 
     TruckKnowledgeCatalog exported_catalogue;
     std::istringstream exported_card_input(card_export_contents);
@@ -16138,8 +16223,11 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     }
     std::cerr << "[PROFILE ADMIN] export files reloaded successfully\n";
 
-    // Both counters changed in this config transaction: export is processed
-    // before reset, so the archive retains the learned card and profile.
+    // Reset remains independently protected by the same complete-metadata
+    // requirement. The incomplete request above was consumed without mutation;
+    // a later increment performs the reset after the archive is safely written.
+    TelemetryTestAccess::set_profile_admin_requests(
+        telemetry, successful_request, successful_request);
     TelemetryTestAccess::process_profile_reset(telemetry);
     std::cerr << "[PROFILE ADMIN] reset handler returned\n";
     CHECK_EQ(TelemetryTestAccess::active_card_index(telemetry), 0u);
@@ -16188,6 +16276,9 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
             telemetry, legacy_path), legacy_sentinel);
 
     std::error_code export_error;
+    std::filesystem::remove_all(
+        native_path_from_utf8(collision_directory), export_error);
+    export_error.clear();
     std::filesystem::remove_all(
         native_path_from_utf8(export_directory), export_error);
     adaptive_backup.restore();
