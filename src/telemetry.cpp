@@ -2004,6 +2004,9 @@ void Telemetry::on_frame_end()
     frame.clutch = clutch;
     frame.clutch_sample_sequence = clutch_sample_sequence;
     frame.brake = brake;
+    frame.brake_fresh = brake_fresh;
+    frame.retarder_fresh = retarder_fresh;
+    frame.motor_brake_fresh = motor_brake_fresh;
     frame.driver_throttle = driver_throttle;
     frame.sim_throttle = sim_throttle;
     frame.driver_throttle_available = driver_throttle_available;

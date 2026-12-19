@@ -278,6 +278,8 @@ void TelemetryFrameProcessor::update_shift_control(
             const bool cruise_cancel_exit =
                 coasting_.cruise_was_active_during_sailing() && !cruise_active;
 
+            const char* restore_reason = nullptr;
+            bool opt_in_safety_exit = false;
             if (coasting_.should_restore_from_cruise_sailing(
                     current_gear,
                     speed_abs,
@@ -285,23 +287,24 @@ void TelemetryFrameProcessor::update_shift_control(
                     sim_throttle,
                     manual_driver_wants_drive,
                     cruise_active,
-                    false,
-                    context))
+                    frame.brake > 0.02f,
+                    context,
+                    config,
+                    elapsed_updates,
+                    frame.brake_fresh,
+                    frame.retarder_fresh,
+                    frame.motor_brake_fresh,
+                    &restore_reason,
+                    &opt_in_safety_exit))
             {
                 const bool resume_cruise =
                     !cruise_cancel_exit &&
                     (driver_exit || cruise_demand_exit);
                 const bool force_restore =
-                    driver_exit || cruise_demand_exit || cruise_cancel_exit;
+                    driver_exit || cruise_demand_exit || cruise_cancel_exit ||
+                    opt_in_safety_exit;
 
-                const char* restore_reason = nullptr;
-                if (driver_exit)
-                    restore_reason = "driver pedal request";
-                else if (cruise_demand_exit)
-                    restore_reason = "cruise-control torque demand";
-                else if (cruise_cancel_exit)
-                    restore_reason = "cruise control cancelled";
-                else
+                if (!restore_reason)
                     restore_reason = "effective-torque or low-speed safety request";
 
                 coasting_.start_restore_if_needed(

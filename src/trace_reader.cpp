@@ -564,6 +564,28 @@ bool parse_config(
     READ_CFG_BOOL(telemetry_trace_enabled);
     READ_CFG_UINT(telemetry_trace_max_file_mb);
 
+    const auto has_config_field = [&object](const char* key)
+    {
+        return object.object.find(key) != object.object.end();
+    };
+    if (has_config_field("cruise_sailing_max_overspeed_mps") &&
+        !read_float(object, "cruise_sailing_max_overspeed_mps", config.cruise_sailing_max_overspeed_mps, error)) return false;
+    if (has_config_field("cruise_sailing_exit_on_brake") &&
+        !read_bool(object, "cruise_sailing_exit_on_brake", config.cruise_sailing_exit_on_brake, error)) return false;
+    if (has_config_field("cruise_sailing_exit_on_retarder") &&
+        !read_bool(object, "cruise_sailing_exit_on_retarder", config.cruise_sailing_exit_on_retarder, error)) return false;
+    if (has_config_field("cruise_sailing_exit_debounce_updates"))
+    {
+        std::uint64_t debounce_updates = 0;
+        if (!read_unsigned(object, "cruise_sailing_exit_debounce_updates", debounce_updates, error) ||
+            debounce_updates > std::numeric_limits<unsigned>::max())
+        {
+            if (error.empty()) error = "cruise_sailing_exit_debounce_updates exceeds unsigned range";
+            return false;
+        }
+        config.cruise_sailing_exit_debounce_updates = static_cast<unsigned>(debounce_updates);
+    }
+
 #undef READ_CFG_FLOAT
 #undef READ_CFG_INT
 #undef READ_CFG_UINT
@@ -1105,6 +1127,9 @@ bool TelemetryTraceReader::make_processor_frame(
     input.clutch = trace_frame.effective_clutch;
     input.clutch_sample_sequence = trace_frame.clutch_sample_sequence;
     input.brake = trace_frame.brake;
+    input.brake_fresh = trace_frame.brake_fresh;
+    input.retarder_fresh = trace_frame.retarder_fresh;
+    input.motor_brake_fresh = trace_frame.motor_brake_fresh;
     input.driver_throttle = trace_frame.driver_throttle;
     input.sim_throttle = trace_frame.effective_throttle;
     input.driver_throttle_available = trace_frame.driver_throttle_fresh;

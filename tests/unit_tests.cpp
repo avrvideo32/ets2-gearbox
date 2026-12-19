@@ -3130,6 +3130,10 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK(config.cruise_sailing_enabled);
     CHECK_EQ(config.coast_downshift_gears, 2u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
+    CHECK_NEAR(config.cruise_sailing_max_overspeed_mps, 0.0f, 0.001f);
+    CHECK(!config.cruise_sailing_exit_on_brake);
+    CHECK(!config.cruise_sailing_exit_on_retarder);
+    CHECK_EQ(config.cruise_sailing_exit_debounce_updates, 18u);
     CHECK_EQ(config.gearbox_mode_resync_request, 0u);
     CHECK_EQ(config.truck_knowledge_report_request, 0u);
     CHECK_EQ(config.truck_knowledge_export_request, 0u);
@@ -3191,6 +3195,10 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
         "multi_upshift_max_gear=12\n"
         "neutral_coasting_enabled=0\n"
         "cruise_sailing_enabled=off\n"
+        "cruise_sailing_max_overspeed_mps=6.5\n"
+        "cruise_sailing_exit_on_brake=yes\n"
+        "cruise_sailing_exit_on_retarder=on\n"
+        "cruise_sailing_exit_debounce_updates=24\n"
         "gearbox_mode_resync_request=19\n"
         "retarder_downshift_enabled=yes\n"
         "speed_limit_awareness_enabled=no\n"
@@ -3205,6 +3213,10 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
     CHECK_EQ(config.multi_upshift_max_gear, 12);
     CHECK(!config.in_gear_coasting_enabled);
     CHECK(!config.cruise_sailing_enabled);
+    CHECK_NEAR(config.cruise_sailing_max_overspeed_mps, 6.5f, 0.001f);
+    CHECK(config.cruise_sailing_exit_on_brake);
+    CHECK(config.cruise_sailing_exit_on_retarder);
+    CHECK_EQ(config.cruise_sailing_exit_debounce_updates, 24u);
     CHECK_EQ(config.gearbox_mode_resync_request, 19u);
     CHECK(config.retarder_downshift_enabled);
     CHECK(!config.speed_limit_awareness_enabled);
@@ -5522,6 +5534,132 @@ TEST_CASE(cruise_sailing_waits_for_driver_input_and_honors_safety_exits)
     CHECK(coasting.cruise_was_active_during_sailing());
     CHECK(coasting.should_restore_from_cruise_sailing(
         0, 21.5f, 0.0f, 0.0f, false, false, false, context));
+}
+
+TEST_CASE(cruise_sailing_opt_in_safety_exits_are_debounced_and_require_fresh_signals)
+{
+    Config config;
+    config.cruise_sailing_max_overspeed_mps = 5.0f;
+    config.cruise_sailing_exit_on_brake = true;
+    config.cruise_sailing_exit_on_retarder = true;
+    config.cruise_sailing_exit_debounce_updates = 3;
+    const PowertrainContext base_context = standard_powertrain();
+
+    const auto enter_sailing = [&](CoastingController& coasting, InputDevice& input)
+    {
+        CHECK(coasting.start_cruise_sailing(
+            input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+        coasting.on_shift_confirmed(
+            input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+        CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
+    };
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        const char* reason = nullptr;
+        bool safety_exit = false;
+
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 24.9f, 0.0f, 0.0f, false, false, false, base_context,
+            config, 3.0f, true, true, true, &reason, &safety_exit));
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 25.0f, 0.0f, 0.0f, false, false, false, base_context,
+            config, 1.0f, true, true, true, &reason, &safety_exit));
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 25.0f, 0.0f, 0.0f, false, false, false, base_context,
+            config, 1.0f, true, true, true, &reason, &safety_exit));
+        CHECK(coasting.should_restore_from_cruise_sailing(
+            0, 25.0f, 0.0f, 0.0f, false, false, false, base_context,
+            config, 1.0f, true, true, true, &reason, &safety_exit));
+        CHECK(reason && std::string(reason) == "downhill overspeed threshold");
+        CHECK(safety_exit);
+    }
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        const char* reason = nullptr;
+        bool safety_exit = false;
+
+        // A short service-brake tap is discarded when the pedal is released.
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, true, base_context,
+            config, 2.0f, true, true, true, &reason, &safety_exit));
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, false, base_context,
+            config, 1.0f, true, true, true, &reason, &safety_exit));
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, true, base_context,
+            config, 2.0f, true, true, true, &reason, &safety_exit));
+        CHECK(coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, true, base_context,
+            config, 1.0f, true, true, true, &reason, &safety_exit));
+        CHECK(reason && std::string(reason) == "service brake sustained");
+        CHECK(safety_exit);
+    }
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        PowertrainContext context = base_context;
+        context.retarder_level = 2;
+        const char* reason = nullptr;
+        bool safety_exit = false;
+
+        // Active-but-stale optional telemetry must not be interpreted as live.
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 5.0f, true, false, false, &reason, &safety_exit));
+        // A fresh retarder indication accumulates only its own debounce.
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 2.0f, true, true, false, &reason, &safety_exit));
+        CHECK(coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 1.0f, true, true, false, &reason, &safety_exit));
+        CHECK(reason && std::string(reason) == "retarder or motor brake sustained");
+        CHECK(safety_exit);
+    }
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        PowertrainContext context = base_context;
+        context.motor_brake_active = true;
+        const char* reason = nullptr;
+        bool safety_exit = false;
+
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 4.0f, true, false, false, &reason, &safety_exit));
+        CHECK(coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 3.0f, true, false, true, &reason, &safety_exit));
+        CHECK(reason && std::string(reason) == "retarder or motor brake sustained");
+        CHECK(safety_exit);
+    }
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        const char* reason = nullptr;
+        bool safety_exit = true;
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, true, base_context,
+            config, 4.0f, false, true, true, &reason, &safety_exit));
+        CHECK(!safety_exit);
+        CHECK(coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.03f, 0.0f, false, false, false, base_context,
+            config, 1.0f, true, true, true, &reason, &safety_exit));
+        CHECK(reason && std::string(reason) == "driver pedal request");
+        CHECK(!safety_exit);
+    }
 }
 
 TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_input)

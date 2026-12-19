@@ -40,6 +40,10 @@ public:
     unsigned gearbox_mode_resync_request;
     bool in_gear_coasting_enabled;
     bool cruise_sailing_enabled;
+    float cruise_sailing_max_overspeed_mps;
+    bool cruise_sailing_exit_on_brake;
+    bool cruise_sailing_exit_on_retarder;
+    unsigned cruise_sailing_exit_debounce_updates;
     unsigned coast_downshift_gears;
     unsigned coast_zero_throttle_delay_updates;
     float restore_throttle;
