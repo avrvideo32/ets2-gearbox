@@ -371,7 +371,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         { CHANNEL_LOCAL_SCALE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
-        { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
+        { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_u32, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_SPEED_LIMIT, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
     };
 
@@ -689,11 +689,11 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
         powertrain_context_.motor_brake_active = value->value_bool.value != 0;
         last_motor_brake_update_ns_.store(stamp, std::memory_order_relaxed);
     }
-    else if (std::strcmp(name, CHANNEL_RETARDER_LEVEL) == 0 && value->type == SCS_VALUE_TYPE_s32)
+    else if (std::strcmp(name, CHANNEL_RETARDER_LEVEL) == 0 && value->type == SCS_VALUE_TYPE_u32)
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
-        powertrain_context_.retarder_level =
-            std::clamp(value->value_s32.value, 0, 20);
+        powertrain_context_.retarder_level = static_cast<int>(
+            std::min<scs_u32_t>(value->value_u32.value, 20u));
         last_retarder_update_ns_.store(stamp, std::memory_order_relaxed);
     }
     else if (std::strcmp(name, CHANNEL_SPEED_LIMIT) == 0 && value->type == SCS_VALUE_TYPE_float)
