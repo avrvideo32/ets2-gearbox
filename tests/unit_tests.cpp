@@ -3288,8 +3288,11 @@ TEST_CASE(persistence_store_atomic_failure_preserves_previous_file_and_retries_s
         CHECK_EQ(unchanged, std::string("previous-valid-snapshot"));
     }
 
-    store.remember_pending_snapshot(target_utf8, "deferred-latest-snapshot");
+    CHECK(!store.save_snapshot(target_utf8, "deferred-latest-snapshot"));
     CHECK_EQ(store.pending_snapshot_count(), 1u);
+    std::string queued_snapshot;
+    CHECK(store.read_pending_snapshot(target_utf8, queued_snapshot));
+    CHECK_EQ(queued_snapshot, std::string("deferred-latest-snapshot"));
     CHECK_EQ(store.retry_pending_snapshots(), 0u);
     CHECK_EQ(store.pending_snapshot_count(), 1u);
 
@@ -3301,6 +3304,12 @@ TEST_CASE(persistence_store_atomic_failure_preserves_previous_file_and_retries_s
     std::string recovered;
     CHECK(store.read_file(target_utf8, recovered));
     CHECK_EQ(recovered, std::string("deferred-latest-snapshot"));
+
+    // A later successful save uses the same path and clears stale deferred data.
+    CHECK(store.save_snapshot(target_utf8, "newest-snapshot"));
+    CHECK_EQ(store.pending_snapshot_count(), 0u);
+    CHECK(store.read_file(target_utf8, recovered));
+    CHECK_EQ(recovered, std::string("newest-snapshot"));
 
     std::filesystem::remove_all(root);
 }
