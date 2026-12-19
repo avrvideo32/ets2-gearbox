@@ -12,6 +12,9 @@ add_library(ecodrive SHARED
     src/plugin.cpp
     src/input_device.cpp
     src/telemetry.cpp
+    src/file_path_utils.cpp
+    src/file_logger.cpp
+    src/persistence_store.cpp
     src/telemetry_trace.cpp
     src/config.cpp
     src/trip_tracker.cpp
@@ -63,6 +66,9 @@ if(BUILD_TESTING)
         tests/unit_tests.cpp
         src/plugin.cpp
         src/telemetry.cpp
+        src/file_path_utils.cpp
+        src/file_logger.cpp
+        src/persistence_store.cpp
         src/telemetry_trace.cpp
         src/config.cpp
         src/input_device.cpp
