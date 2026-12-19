@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <system_error>
 
 namespace ecodrive
 {
@@ -14,7 +15,6 @@ namespace
 {
 constexpr std::size_t INFO_FLUSH_INTERVAL = 16;
 constexpr const char* LOG_INITIALIZED = "=== EcoDrive Telemetry Log Initialized ===";
-constexpr const char* LOG_ROTATED = "=== EcoDrive Telemetry Log Rotated ===";
 constexpr const char* LOG_CLOSED = "=== EcoDrive Telemetry Log Closed ===";
 }
 
@@ -168,7 +168,7 @@ bool FileLogger::rotate_locked()
     bytes_written_ = 0;
     buffered_messages_ = 0;
     last_error_.clear();
-    return write_locked(LOG_ROTATED, FileLogSeverity::warning);
+    return true;
 }
 
 void FileLogger::flush()
