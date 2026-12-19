@@ -1990,6 +1990,8 @@ void Telemetry::on_frame_end()
     frame_processor_.process(
         frame, config_, context, previous_gear_, previous_cruise_, logger);
 
+    record_completed_shift_quality();
+
     // Drain after both shift-confirmation and automatic-shift processing so
     // every completed observation is attributed in the same telemetry frame.
     for (const AdaptiveLearner::CompletedObservation& observation :
@@ -2668,11 +2670,29 @@ void Telemetry::load_truck_knowledge_catalog()
     }
 }
 
+void Telemetry::record_completed_shift_quality()
+{
+    if (active_truck_card_index_ ==
+        TruckKnowledgeCatalog::invalid_index())
+        return;
+
+    for (const ShiftQualityEvaluator::CompletedScore& score :
+         shifter_.take_completed_quality_scores())
+    {
+        // Attribute outcomes only to the exact active truck/transmission
+        // card. The catalogue rejects malformed or unsupported evidence.
+        truck_knowledge_catalog_.record_shift_quality(
+            active_truck_card_index_, score);
+    }
+}
+
 void Telemetry::flush_active_truck_card()
 {
     if (active_truck_card_index_ ==
         TruckKnowledgeCatalog::invalid_index())
         return;
+
+    record_completed_shift_quality();
 
     // A configuration callback can arrive between frame-end callbacks.
     // Preserve any just-completed cargo-tagged observations before switching.
