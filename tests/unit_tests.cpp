@@ -11964,7 +11964,7 @@ TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_te
                 5, 6, 20.0f, 0.50f, 0.0f, 20000.0f, context);
             learner.finish_observation(
                 successful ? 19.95f : 19.4f,
-                single_unsafe_peak && sample == 4 ? 2350.0f : after_rpm,
+                single_unsafe_peak && i == 4 ? 2350.0f : after_rpm,
                 false, false, {}, 2600.0f);
         }
         return learner;
