@@ -185,6 +185,44 @@ int main()
         if (!shifter.take_completed_quality_scores().empty()) FAIL(18);
     }
 
+    // A Shifter lifecycle reset censors an in-progress observation.
+    {
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        TripTracker tracker;
+        Config config;
+        config.shift_logging = false;
+        config.adaptive_learning_enabled = false;
+        PowertrainContext context;
+        context.rpm_limit = 2300.0f;
+        const auto quiet_log = [](const char*) {};
+
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(6);
+        shifter.set_shift_purpose(ShiftPurpose::load_downshift);
+        shifter.on_gear_update(
+            input, 6, 7, 12, config, coasting, learner, tracker,
+            quiet_log, 1.0f, 20.0f, context);
+        if (shifter.is_shift_in_progress()) FAIL(19);
+
+        // Only a few samples have arrived; resetting must discard this
+        // partial window rather than finish it in a later telemetry session.
+        shifter.on_speed_sample(
+            20.0f, 0.0f, 0.0f, 0.0f, 6, 1500.0f,
+            config, learner, quiet_log, 1.0f, 2300.0f, context);
+        shifter.reset();
+        for (int i = 0; i < 130; ++i)
+        {
+            shifter.on_speed_sample(
+                20.0f + 0.01f * static_cast<float>(i), 0.01f,
+                0.0f, 0.0f, 6, 1500.0f,
+                config, learner, quiet_log, 1.0f, 2300.0f, context);
+        }
+        if (!shifter.take_completed_quality_scores().empty()) FAIL(20);
+    }
+
     // Neutral-recovery's game-selected gear is not an ordinary Automatic
     // shift and must not enter the persisted performance statistics.
     {
