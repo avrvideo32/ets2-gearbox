@@ -72,6 +72,9 @@ public:
     unsigned trip_summary_interval_minutes;
     bool telemetry_trace_enabled;
     unsigned telemetry_trace_max_file_mb;
+    // Monotonic operator counter; a newly increased value prints active truck
+    // learning aggregates to the SCS and regular text logs.
+    unsigned truck_knowledge_report_request;
 
 private:
     void set_defaults();
