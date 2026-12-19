@@ -68,6 +68,8 @@ struct PowertrainContext
     float learned_upshift_rpm_bias{0.0f};
     // Borrowed profile influence is restricted to the cruise economy floor.
     float borrowed_cruise_rpm_floor_nudge{0.0f};
+    // Exact-card, purpose/gear-pair quality feedback; bounded to +/-25 RPM.
+    float shift_quality_cruise_rpm_nudge{0.0f};
     float learned_load_downshift_rpm_bias{0.0f};
     float learned_upshift_confidence{0.0f};
     float learned_downshift_confidence{0.0f};
