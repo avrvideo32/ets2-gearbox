@@ -234,11 +234,17 @@ int main()
         value = std::stod(match[1].str());
         return true;
     };
-    const auto format_number = [](double value)
+    const auto format_number_pattern = [](double value)
     {
         std::ostringstream formatted;
         formatted << std::setprecision(6) << value;
-        return formatted.str();
+        std::string pattern = formatted.str();
+        const std::size_t decimal = pattern.find('.');
+        if (decimal != std::string::npos)
+            pattern.replace(decimal, 1, R"(\\.)");
+        else
+            pattern += R"((?:\\.0+)?)";
+        return pattern;
     };
 
     const std::string coasting_source = read_source("src/coasting_controller.cpp");
@@ -256,19 +262,21 @@ int main()
     }
     else
     {
-        const std::string speed_phrase = "at least " + format_number(minimum_speed) + " m/s";
-        const std::string overspeed_phrase = format_number(minimum_overspeed) + "–" +
-            format_number(maximum_overspeed) + " m/s";
-        if (docs.find(speed_phrase) == std::string::npos)
+        const std::regex speed_phrase(
+            "at least " + format_number_pattern(minimum_speed) + R"(\\s+m/s)");
+        const std::regex overspeed_phrase(
+            format_number_pattern(minimum_overspeed) + "–" +
+            format_number_pattern(maximum_overspeed) + R"(\\s+m/s)");
+        if (!std::regex_search(docs, speed_phrase))
         {
             std::cerr << "Cruise-sailing minimum speed differs from documentation: "
-                      << speed_phrase << '\n';
+                      << minimum_speed << " m/s\\n";
             ++failures;
         }
-        if (docs.find(overspeed_phrase) == std::string::npos)
+        if (!std::regex_search(docs, overspeed_phrase))
         {
             std::cerr << "Cruise-sailing entry overspeed differs from documentation: "
-                      << overspeed_phrase << '\n';
+                      << minimum_overspeed << "–" << maximum_overspeed << " m/s\\n";
             ++failures;
         }
     }
