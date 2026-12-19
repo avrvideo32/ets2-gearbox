@@ -5566,6 +5566,12 @@ TEST_CASE(cruise_sailing_opt_in_safety_exits_are_debounced_and_require_fresh_sig
             config, 3.0f, true, true, true, &reason, &safety_exit));
         CHECK(!coasting.should_restore_from_cruise_sailing(
             0, 25.0f, 0.0f, 0.0f, false, false, false, base_context,
+            config, 2.0f, true, true, true, &reason, &safety_exit));
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 24.9f, 0.0f, 0.0f, false, false, false, base_context,
+            config, 1.0f, true, true, true, &reason, &safety_exit));
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 25.0f, 0.0f, 0.0f, false, false, false, base_context,
             config, 1.0f, true, true, true, &reason, &safety_exit));
         CHECK(!coasting.should_restore_from_cruise_sailing(
             0, 25.0f, 0.0f, 0.0f, false, false, false, base_context,
@@ -5615,6 +5621,14 @@ TEST_CASE(cruise_sailing_opt_in_safety_exits_are_debounced_and_require_fresh_sig
             0, 21.0f, 0.0f, 0.0f, false, false, false, context,
             config, 5.0f, true, false, false, &reason, &safety_exit));
         // A fresh retarder indication accumulates only its own debounce.
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 2.0f, true, true, false, &reason, &safety_exit));
+        context.retarder_level = 0;
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 21.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 1.0f, true, true, false, &reason, &safety_exit));
+        context.retarder_level = 2;
         CHECK(!coasting.should_restore_from_cruise_sailing(
             0, 21.0f, 0.0f, 0.0f, false, false, false, context,
             config, 2.0f, true, true, false, &reason, &safety_exit));
