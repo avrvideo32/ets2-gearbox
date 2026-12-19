@@ -1648,7 +1648,6 @@ void Telemetry::on_frame_end()
     const float player_clutch_input = player_clutch_input_fresh
         ? input_clutch_.load(std::memory_order_relaxed)
         : -1.0f;
-    coasting_.observe_effective_clutch(clutch, clutch_sample_sequence);
     const float cruise = cruise_control_.load(std::memory_order_relaxed);
     const float fuel = fuel_.load(std::memory_order_relaxed);
     const int current_gear = gear_.load(std::memory_order_relaxed);
@@ -1928,6 +1927,7 @@ void Telemetry::on_frame_end()
     frame.speed = speed_abs;
     frame.speed_delta = speed_delta_;
     frame.clutch = clutch;
+    frame.clutch_sample_sequence = clutch_sample_sequence;
     frame.brake = brake;
     frame.driver_throttle = driver_throttle;
     frame.sim_throttle = sim_throttle;
