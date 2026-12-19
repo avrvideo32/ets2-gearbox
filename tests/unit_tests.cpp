@@ -3116,6 +3116,9 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK_EQ(config.coast_downshift_gears, 2u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
     CHECK_EQ(config.gearbox_mode_resync_request, 0u);
+    CHECK_EQ(config.truck_knowledge_report_request, 0u);
+    CHECK_EQ(config.truck_knowledge_export_request, 0u);
+    CHECK_EQ(config.truck_knowledge_reset_request, 0u);
     CHECK_EQ(config.restore_wait_updates, 2u);
     CHECK(config.cruise_economy_enabled);
     CHECK_NEAR(config.cruise_economy_min_rpm, 1000.0f, 0.001f);
