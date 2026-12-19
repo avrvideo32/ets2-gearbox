@@ -1051,7 +1051,8 @@ public:
         const bool has_gear_performance =
             header == "ECODRIVE_TRUCK_KNOWLEDGE 2" ||
             header == "ECODRIVE_TRUCK_KNOWLEDGE 3" ||
-            header == "ECODRIVE_TRUCK_KNOWLEDGE 4";
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 4" ||
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 5";
         const bool has_quality_statistics =
             header == "ECODRIVE_TRUCK_KNOWLEDGE 3" ||
             header == "ECODRIVE_TRUCK_KNOWLEDGE 4" ||
