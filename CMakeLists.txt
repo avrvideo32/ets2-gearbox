@@ -110,6 +110,14 @@ if(BUILD_TESTING)
         endif()
     endforeach()
 
+    add_executable(ecodrive_input_sink_tests
+        tests/input_sink_tests.cpp
+    )
+    target_link_libraries(ecodrive_input_sink_tests PRIVATE ecodrive_core)
+    ecodrive_configure_compile_target(ecodrive_input_sink_tests)
+    add_test(NAME ecodrive_input_sink_tests COMMAND ecodrive_input_sink_tests)
+    set_tests_properties(ecodrive_input_sink_tests PROPERTIES TIMEOUT 20)
+
     add_executable(ecodrive_trace_reader_tests
         tests/trace_reader_tests.cpp
     )

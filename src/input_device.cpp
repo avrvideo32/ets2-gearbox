@@ -103,15 +103,19 @@ namespace ecodrive
         if (command == Command::gearbox_mode_toggle)
         {
             bool expected = false;
-            return gearbox_mode_toggle_pending_.compare_exchange_strong(
+            const bool accepted = gearbox_mode_toggle_pending_.compare_exchange_strong(
                 expected, true, std::memory_order_acq_rel);
+            if (accepted) record_command_intent_locked(command);
+            return accepted;
         }
 
         if (command == Command::gear_drive)
         {
             bool expected = false;
-            return gear_drive_pending_.compare_exchange_strong(
+            const bool accepted = gear_drive_pending_.compare_exchange_strong(
                 expected, true, std::memory_order_acq_rel);
+            if (accepted) record_command_intent_locked(command);
+            return accepted;
         }
 
         // During cruise re-engagement, normal gearbox commands remain blocked
@@ -131,6 +135,7 @@ namespace ecodrive
         if (command == Command::cruise_resume)
         {
             cruise_resume_pending_.store(true, std::memory_order_release);
+            record_command_intent_locked(command);
             return true;
         }
 
@@ -141,10 +146,12 @@ namespace ecodrive
         }
 
         int expected = static_cast<int>(Command::none);
-        return pending_command_.compare_exchange_strong(
+        const bool accepted = pending_command_.compare_exchange_strong(
             expected,
             static_cast<int>(command),
             std::memory_order_acq_rel);
+        if (accepted) record_command_intent_locked(command);
+        return accepted;
     }
 
     bool InputDevice::request_priority_gear_step(Command command)
@@ -168,10 +175,12 @@ namespace ecodrive
         }
 
         int expected = static_cast<int>(Command::none);
-        return priority_gear_command_.compare_exchange_strong(
+        const bool accepted = priority_gear_command_.compare_exchange_strong(
             expected,
             static_cast<int>(command),
             std::memory_order_acq_rel);
+        if (accepted) record_command_intent_locked(command, 1, true);
+        return accepted;
     }
 
     bool InputDevice::request_gear_burst(Command command, unsigned steps)
@@ -212,6 +221,7 @@ namespace ecodrive
         gear_burst_next_action_ns_ = 0;
         gear_burst_stage_ = GearBurstStage::waiting_for_clutch;
         gear_burst_active_.store(true, std::memory_order_release);
+        record_command_intent_locked(command, steps);
         return true;
     }
 
@@ -431,6 +441,43 @@ namespace ecodrive
         auto* device = static_cast<InputDevice*>(context);
         if (device)
             device->on_active(active);
+    }
+
+    void InputDevice::record_command_intent_locked(
+        Command command, unsigned steps, bool priority)
+    {
+        if (command_intent_write_ - command_intent_read_ >= COMMAND_INTENT_CAPACITY)
+        {
+            ++command_intent_read_;
+            ++command_intent_dropped_;
+        }
+        InputCommandIntentRecord& record =
+            command_intent_ring_[command_intent_write_ % COMMAND_INTENT_CAPACITY];
+        record.sequence = ++command_intent_sequence_;
+        record.command = static_cast<int>(command);
+        record.steps = steps;
+        record.priority = priority;
+        ++command_intent_write_;
+    }
+
+    std::size_t InputDevice::drain_command_intents(
+        InputCommandIntentRecord* destination,
+        std::size_t capacity,
+        std::uint64_t& dropped_since_last_drain)
+    {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        dropped_since_last_drain =
+            command_intent_dropped_ - command_intent_dropped_reported_;
+        command_intent_dropped_reported_ = command_intent_dropped_;
+        if (!destination || capacity == 0) return 0;
+        std::size_t count = 0;
+        while (command_intent_read_ < command_intent_write_ && count < capacity)
+        {
+            destination[count++] =
+                command_intent_ring_[command_intent_read_ % COMMAND_INTENT_CAPACITY];
+            ++command_intent_read_;
+        }
+        return count;
     }
 
     void InputDevice::record_emitted_event(unsigned input_index, bool pressed)

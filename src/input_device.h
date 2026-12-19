@@ -20,6 +20,14 @@ namespace ecodrive
         bool pressed = false;
     };
 
+    struct InputCommandIntentRecord
+    {
+        std::uint64_t sequence = 0;
+        int command = 0;
+        unsigned steps = 1;
+        bool priority = false;
+    };
+
     class InputDevice
     {
     public:
