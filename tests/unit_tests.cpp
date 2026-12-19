@@ -13650,7 +13650,11 @@ TEST_CASE(cruise_sailing_phase_machine_preserves_explicit_cruise_cancellation)
 
 TEST_CASE(telemetry_gearbox_mode_resync_cancels_pending_neutral_handoff_without_gear_or_toggle_input)
 {
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
     InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
     Telemetry telemetry(input);
     TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
 
@@ -13675,11 +13679,17 @@ TEST_CASE(telemetry_gearbox_mode_resync_cancels_pending_neutral_handoff_without_
         SCS_RESULT_not_found);
     CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
     CHECK(!TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
 }
 
 TEST_CASE(telemetry_gearbox_mode_resync_never_retries_an_already_emitted_toggle_press)
 {
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
     InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
     Telemetry telemetry(input);
     TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
 
@@ -13708,11 +13718,17 @@ TEST_CASE(telemetry_gearbox_mode_resync_never_retries_an_already_emitted_toggle_
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
 }
 
 TEST_CASE(telemetry_gearbox_mode_resync_consumes_rejected_tokens_and_requires_a_newer_safe_request)
 {
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
     InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
     Telemetry telemetry(input);
     TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
 
@@ -13750,11 +13766,17 @@ TEST_CASE(telemetry_gearbox_mode_resync_consumes_rejected_tokens_and_requires_a_
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
     CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
 }
 
 TEST_CASE(telemetry_gearbox_mode_resync_supports_manual_mode_correction_without_an_active_handoff)
 {
+    FakeSCSInputHost host;
+    g_fake_scs_input_host = &host;
     InputDevice input;
+    CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
+    host.set_active(true);
     Telemetry telemetry(input);
     TelemetryTestAccess::set_forward_gear_count(telemetry, 6);
     CHECK(!TelemetryTestAccess::automatic_handoff_active(telemetry));
@@ -13772,6 +13794,8 @@ TEST_CASE(telemetry_gearbox_mode_resync_supports_manual_mode_correction_without_
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
     CHECK_EQ(input.gearbox_mode_toggle_press_count(), 0u);
+    input.shutdown();
+    g_fake_scs_input_host = nullptr;
 }
 
 TEST_CASE(telemetry_input_deactivation_during_automatic_handoff_locks_out_control_until_resync)
