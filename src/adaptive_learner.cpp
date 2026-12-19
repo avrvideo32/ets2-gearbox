@@ -97,6 +97,7 @@ void AdaptiveLearner::start_observation(
     learning_shift_ack_updates_ = 0.0f;
     learning_last_observed_speed_ = speed;
     learning_last_observed_rpm_ = 0.0f;
+    learning_target_gear_sampled_ = false;
     learning_post_speed_delta_sum_ = 0.0f;
     learning_post_speed_delta_samples_ = 0;
     learning_minimum_rpm_after_ = std::numeric_limits<float>::max();
@@ -169,6 +170,7 @@ void AdaptiveLearner::cancel_observation()
     learning_shift_ack_updates_ = 0.0f;
     learning_last_observed_speed_ = 0.0f;
     learning_last_observed_rpm_ = 0.0f;
+    learning_target_gear_sampled_ = false;
     learning_post_speed_delta_sum_ = 0.0f;
     learning_post_speed_delta_samples_ = 0;
     learning_minimum_rpm_after_ = 0.0f;
@@ -230,6 +232,20 @@ void AdaptiveLearner::on_speed_update(
                     true, logging_enabled, logger, maximum_rpm);
             }
         }
+        return;
+    }
+
+    // The first telemetry frame that actually reports the target gear is the
+    // post-shift baseline. The speed change leading up to that readback spans
+    // clutch disengagement and gear-selection time, so it must not be divided
+    // by one frame and counted as post-shift acceleration.
+    if (!learning_target_gear_sampled_)
+    {
+        learning_target_gear_sampled_ = true;
+        learning_last_observed_speed_ = new_speed;
+        learning_last_observed_rpm_ = current_rpm;
+        learning_minimum_rpm_after_ = current_rpm;
+        learning_peak_rpm_after_ = current_rpm;
         return;
     }
 
