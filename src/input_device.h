@@ -110,6 +110,10 @@ namespace ecodrive
             InputEventRecord* destination,
             std::size_t capacity,
             std::uint64_t& dropped_since_last_drain);
+        std::size_t drain_command_intents(
+            InputCommandIntentRecord* destination,
+            std::size_t capacity,
+            std::uint64_t& dropped_since_last_drain);
         std::uint64_t gearbox_mode_toggle_press_count() const
         {
             return gearbox_mode_toggle_press_count_.load(std::memory_order_acquire);
@@ -135,6 +139,8 @@ namespace ecodrive
         void log_message(const char* message) const;
         void log_input_event(unsigned input_index, bool pressed);
         void record_emitted_event(unsigned input_index, bool pressed);
+        void record_command_intent_locked(
+            Command command, unsigned steps = 1, bool priority = false);
         void on_active(scs_u8_t active);
         void reset_gear_burst_locked();
 
@@ -219,6 +225,13 @@ namespace ecodrive
         std::uint64_t emitted_event_sequence_ = 0;
         std::uint64_t emitted_event_dropped_ = 0;
         std::uint64_t emitted_event_dropped_reported_ = 0;
+        static constexpr std::size_t COMMAND_INTENT_CAPACITY = 64;
+        std::array<InputCommandIntentRecord, COMMAND_INTENT_CAPACITY> command_intent_ring_{};
+        std::uint64_t command_intent_read_ = 0;
+        std::uint64_t command_intent_write_ = 0;
+        std::uint64_t command_intent_sequence_ = 0;
+        std::uint64_t command_intent_dropped_ = 0;
+        std::uint64_t command_intent_dropped_reported_ = 0;
         mutable std::mutex logger_mutex_;
         std::function<void(const char*)> logger_;
     };
