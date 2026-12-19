@@ -41,6 +41,7 @@
 #include <utility>
 #include <string>
 #include <thread>
+#include <condition_variable>
 #include <vector>
 #include <algorithm>
 
@@ -3429,6 +3430,118 @@ TEST_CASE(persistence_store_retries_pending_snapshots_in_stable_path_order)
     CHECK(!store.read_pending_snapshot("z-profile.dat", pending));
     CHECK(store.read_pending_snapshot("a-profile.dat", pending));
     CHECK_EQ(pending, std::string("first"));
+}
+
+TEST_CASE(persistence_store_newer_save_cannot_be_overwritten_by_concurrent_deferred_retry)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() /
+            "ecodrive_persistence_retry_order";
+    std::filesystem::create_directories(root);
+    const std::filesystem::path target = root / "truck-profile.dat";
+    const std::string target_utf8 = target.u8string();
+    const std::filesystem::path native_target =
+        native_path_from_utf8(target_utf8);
+
+    PersistenceStore store(
+        (root / "renamed-plugin.dll").u8string(),
+        (root / "ets2.exe").u8string());
+    {
+        std::ofstream initial(target, std::ios::out | std::ios::trunc | std::ios::binary);
+        initial << "initial";
+    }
+    store.remember_pending_snapshot(target_utf8, "older-deferred-snapshot");
+
+    std::mutex gate_mutex;
+    std::condition_variable gate_changed;
+    bool retry_writer_entered = false;
+    bool release_retry_writer = false;
+    bool save_attempted = false;
+    std::size_t retry_saved = 0;
+    bool newer_save_succeeded = false;
+
+    std::thread retry_thread([&]
+    {
+        retry_saved = store.retry_pending_snapshots(
+            [&](const std::string& path, const std::string& contents)
+            {
+                {
+                    std::unique_lock<std::mutex> lock(gate_mutex);
+                    retry_writer_entered = true;
+                    gate_changed.notify_all();
+                    gate_changed.wait(lock, [&] { return release_retry_writer; });
+                }
+
+                std::ofstream output(
+                    native_path_from_utf8(path),
+                    std::ios::out | std::ios::trunc | std::ios::binary);
+                output.write(
+                    contents.data(), static_cast<std::streamsize>(contents.size()));
+                output.close();
+                return output.good();
+            });
+    });
+
+    bool retry_entered = false;
+    {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        retry_entered = gate_changed.wait_for(
+            lock, std::chrono::seconds(5),
+            [&] { return retry_writer_entered; });
+    }
+    CHECK(retry_entered);
+    if (!retry_entered)
+    {
+        {
+            std::lock_guard<std::mutex> lock(gate_mutex);
+            release_retry_writer = true;
+        }
+        gate_changed.notify_all();
+        retry_thread.join();
+        std::filesystem::remove_all(root);
+        return;
+    }
+
+    std::thread save_thread([&]
+    {
+        {
+            std::lock_guard<std::mutex> lock(gate_mutex);
+            save_attempted = true;
+        }
+        gate_changed.notify_all();
+        newer_save_succeeded =
+            store.save_snapshot(target_utf8, "newer-direct-snapshot");
+    });
+
+    bool newer_save_started = false;
+    {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        newer_save_started = gate_changed.wait_for(
+            lock, std::chrono::seconds(5),
+            [&] { return save_attempted; });
+    }
+    CHECK(newer_save_started);
+    // Give the competing save a chance to enter its transaction before the
+    // older retry writer is released.
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    {
+        std::lock_guard<std::mutex> lock(gate_mutex);
+        release_retry_writer = true;
+    }
+    gate_changed.notify_all();
+
+    retry_thread.join();
+    save_thread.join();
+
+    CHECK_EQ(retry_saved, 1u);
+    CHECK(newer_save_succeeded);
+    CHECK_EQ(store.pending_snapshot_count(), 0u);
+
+    std::string final_snapshot;
+    CHECK(store.read_file(target_utf8, final_snapshot));
+    CHECK_EQ(final_snapshot, std::string("newer-direct-snapshot"));
+
+    std::filesystem::remove_all(root);
 }
 
 TEST_CASE(file_logger_buffers_info_flushes_warnings_rotates_and_flushes_on_close)
