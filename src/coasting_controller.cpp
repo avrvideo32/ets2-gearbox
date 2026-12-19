@@ -1012,7 +1012,7 @@ void CoastingController::on_restore_step_timeout(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    if (!restore_in_progress_ || requested_gear < 1)
+    if (!is_restore_in_progress() || requested_gear < 1)
         return;
 
     // The timed-out button may still have a scheduled release callback, but
@@ -1062,7 +1062,7 @@ bool CoastingController::accept_late_restore_step_acknowledgement(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    if (!restore_in_progress_ ||
+    if (!is_restore_in_progress() ||
         restore_pending_gear_ < 1 ||
         confirmed_gear != restore_pending_gear_ ||
         confirmed_gear > effective_max_gear)
@@ -1528,7 +1528,7 @@ bool CoastingController::accept_game_selected_restore_target(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    if (!restore_in_progress_ ||
+    if (!is_restore_in_progress() ||
         confirmed_gear != restore_target_gear_ ||
         confirmed_gear < 1 ||
         confirmed_gear > effective_max_gear ||
@@ -1652,7 +1652,7 @@ bool CoastingController::on_manual_override_during_restore(
     const Config& config,
     const std::function<void(const char*)>& logger)
 {
-    if (!restore_in_progress_)
+    if (!is_restore_in_progress())
     {
         on_manual_override(
             input, confirmed_gear, effective_max_gear, config, logger);
@@ -1746,15 +1746,11 @@ bool CoastingController::on_manual_override_during_restore(
 void CoastingController::on_manual_override(InputDevice& input, int confirmed_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger)
 {
     stop_gear_coasting();
-    restore_in_progress_ = false;
     restore_target_gear_ = 0;
     restore_wait_updates_ = 0;
-    post_neutral_recovery_ = false;
     remembered_cruise_speed_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
-    cruise_sailing_pending_ = false;
-    cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
@@ -1770,6 +1766,12 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
     automatic_gear_drive_requested_ = false;
     automatic_gear_drive_press_sequence_ = input.gear_drive_press_count();
     clear_cruise_sailing_ratio_snapshot();
+    if (sailing_phase_ != SailingPhase::idle &&
+        sailing_phase_ != SailingPhase::completed &&
+        sailing_phase_ != SailingPhase::aborted)
+    {
+        transition_sailing_phase(SailingPhase::aborted);
+    }
 
     if (confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
     {
@@ -1785,9 +1787,11 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
 
 void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
 {
+    const SailingPhase saved_phase = sailing_phase_;
     const bool preserve_handoff =
-        preserve_automatic_gearbox_handoff && automatic_gearbox_handoff_;
-    const bool preserve_restore = preserve_handoff && restore_in_progress_;
+        preserve_automatic_gearbox_handoff && is_automatic_gearbox_handoff();
+    const bool preserve_restore =
+        preserve_handoff && is_restore_in_progress();
     const int saved_remembered_gear = remembered_gear_;
     const int saved_restore_target = restore_target_gear_;
     const int saved_restore_minimum = restore_minimum_gear_;
@@ -1795,7 +1799,6 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const float saved_cruise_entry_hold = cruise_sailing_entry_hold_updates_;
     const float saved_neutral_entry_speed = neutral_entry_speed_;
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
-    const bool saved_cruise_sailing_active = cruise_sailing_active_;
     const bool saved_cruise_active_seen = cruise_active_seen_during_sailing_;
     const bool saved_resume_cruise = resume_cruise_after_restore_;
     const bool saved_cruise_resume_wait_logged = cruise_resume_wait_logged_;
@@ -1807,8 +1810,6 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         cruise_sailing_ratio_snapshot_valid_;
     const bool saved_ratio_fallback_logged =
         cruise_sailing_ratio_fallback_logged_;
-    const bool saved_post_neutral_recovery = post_neutral_recovery_;
-    const bool saved_return_pending = automatic_gearbox_return_pending_;
     const bool saved_drive_requested = automatic_gear_drive_requested_;
     const std::uint64_t saved_drive_press_sequence =
         automatic_gear_drive_press_sequence_;
@@ -1829,20 +1830,17 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     cruise_sailing_entry_hold_updates_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
-    cruise_sailing_pending_ = false;
-    cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
     clear_cruise_sailing_ratio_snapshot();
     stop_gear_coasting();
-    restore_in_progress_ = false;
+    sailing_phase_ = preserve_handoff ? saved_phase : SailingPhase::idle;
     restore_target_gear_ = 0;
     restore_minimum_gear_ = 0;
-    restore_wait_updates_ = 0;
-    restore_throttle_updates_ = 0;
-    effective_throttle_zero_updates_ = 0;
-    post_neutral_recovery_ = false;
+    restore_wait_updates_ = 0.0f;
+    restore_throttle_updates_ = 0.0f;
+    effective_throttle_zero_updates_ = 0.0f;
     effective_clutch_readback_ = 0.0f;
     clutch_sample_sequence_ = 0;
     restore_last_clutch_sample_sequence_ = 0;
@@ -1852,10 +1850,11 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     restore_pending_gear_ = 0;
     restore_retry_delay_updates_ = 0.0f;
 
-    // An input-inactivity/engine-stop reset must not forget that the game is
-    // already in Automatic. Preserve the whole recovery transaction, not just
-    // the mode flag, so the first selected gear can still complete it.
-    automatic_gearbox_handoff_ = preserve_handoff;
+    // Preserve the phase itself with its supporting transaction data. This
+    // matters when SCS deactivates while Automatic is already selected: the
+    // input queue is cleared, but the next fresh telemetry frame still needs
+    // to know whether it is waiting for Automatic selection or the return
+    // to Sequential. Input-device inactivity passes false and abandons it.
     automatic_gearbox_wait_logged_ = false;
     automatic_gearbox_rejected_gear_ =
         preserve_handoff ? saved_rejected_gear : 0;
@@ -1867,17 +1866,15 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         preserve_handoff ? saved_handoff_wait_updates : 0.0f;
     automatic_gearbox_diagnostic_updates_ =
         preserve_handoff ? saved_handoff_diagnostic_updates : 0.0f;
-    automatic_gearbox_toggle_sequence_ = preserve_handoff
-        ? saved_toggle_sequence
-        : 0;
-    automatic_gearbox_return_pending_ =
-        preserve_handoff && saved_return_pending;
+    automatic_gearbox_toggle_sequence_ =
+        preserve_handoff ? saved_toggle_sequence : 0;
     automatic_gear_drive_requested_ =
         preserve_handoff && saved_drive_requested;
     automatic_gear_drive_press_sequence_ =
         preserve_handoff ? saved_drive_press_sequence : 0;
     automatic_gearbox_return_toggle_sequence_ =
         preserve_handoff ? saved_return_toggle_sequence : 0;
+
     if (preserve_handoff)
     {
         remembered_gear_ = saved_remembered_gear;
@@ -1885,7 +1882,6 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         cruise_sailing_entry_hold_updates_ = saved_cruise_entry_hold;
         neutral_entry_speed_ = saved_neutral_entry_speed;
         neutral_entry_rpm_ = saved_neutral_entry_rpm;
-        cruise_sailing_active_ = saved_cruise_sailing_active;
         cruise_active_seen_during_sailing_ = saved_cruise_active_seen;
         resume_cruise_after_restore_ = saved_resume_cruise;
         cruise_resume_wait_logged_ = saved_cruise_resume_wait_logged;
@@ -1896,8 +1892,6 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
             saved_ratio_snapshot_valid;
         cruise_sailing_ratio_fallback_logged_ =
             saved_ratio_fallback_logged;
-        post_neutral_recovery_ = saved_post_neutral_recovery;
-        restore_in_progress_ = preserve_restore;
         restore_target_gear_ = preserve_restore ? saved_restore_target : 0;
         restore_minimum_gear_ = preserve_restore ? saved_restore_minimum : 0;
         restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
