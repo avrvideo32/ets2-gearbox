@@ -13933,6 +13933,15 @@ TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_gu
     for (int i = 0; i < 16; ++i) CHECK(catalog.record_shift_quality(card, poor));
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 25.0f, 0.001f);
 
+    // A sustained run of clean outcomes reduces a previously poor aggregate;
+    // the recommendation rolls back instead of remaining latched at +25 RPM.
+    ShiftQualityEvaluator::CompletedScore recovery = good;
+    recovery.from_gear = 3;
+    recovery.to_gear = 4;
+    for (int i = 0; i < 64; ++i) CHECK(catalog.record_shift_quality(card, recovery));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(qualified);
+
     // Load-downshift evidence must never tune a cruise upshift.
     poor.purpose = ShiftPurpose::load_downshift;
     poor.from_gear = 2; poor.to_gear = 3;
