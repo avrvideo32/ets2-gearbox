@@ -17,7 +17,8 @@ constexpr float MAX_METRIC_SAMPLE_SECONDS = 0.25f;
 
 }
 
-void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
+void TripTracker::on_rpm_sample(
+    float rpm, float speed, int gear, float dt, float map_scale)
 {
     if (!std::isfinite(dt) || dt <= 0.0f || !std::isfinite(speed))
         return;
@@ -25,19 +26,25 @@ void TripTracker::on_rpm_sample(float rpm, float speed, int gear, float dt)
     // A long rendering stall must not be interpreted as continuous travel
     // using one stale speed sample. Match the control loop's 250 ms resume cap.
     dt = std::min(dt, MAX_METRIC_SAMPLE_SECONDS);
+    // SCS local.scale converts real elapsed time to simulated map distance.
+    // Keep a safe 1:1 fallback for absent, stale-invalid or malformed values.
+    const float map_scale_factor =
+        std::isfinite(map_scale) && map_scale > 0.0f && map_scale <= 1000.0f
+            ? map_scale
+            : 1.0f;
     const float abs_speed = std::fabs(speed);
     auto update = [&](Metrics& metrics)
     {
         if (abs_speed > 0.1f)
-            metrics.distance_meters += abs_speed * dt;
+            metrics.distance_meters += abs_speed * dt * map_scale_factor;
 
         if (gear == 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
         {
-            metrics.coast_time_seconds += dt;
+            metrics.coast_time_seconds += dt * map_scale_factor;
         }
         else if (gear != 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
         {
-            metrics.drive_time_seconds += dt;
+            metrics.drive_time_seconds += dt * map_scale_factor;
             if (std::isfinite(rpm) && rpm >= 0.0f)
             {
                 metrics.rpm_sample_sum += rpm;

@@ -32,7 +32,9 @@ namespace ecodrive
 
         TripTracker() = default;
 
-        void on_rpm_sample(float rpm, float speed, int gear, float dt);
+        // map_scale is SCS local.scale; 1.0 is the 1:1 / unavailable fallback.
+        void on_rpm_sample(
+            float rpm, float speed, int gear, float dt, float map_scale = 1.0f);
         void on_fuel_sample(
             float fuel_amount,
             std::chrono::steady_clock::time_point sample_time =

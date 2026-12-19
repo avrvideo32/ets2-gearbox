@@ -1231,6 +1231,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
     // General low-RPM downshift during sustained power demand.
     if (g > 1 &&
+        !cruise && // Cruise torque demand is not evidence that the current ratio is too tall.
         !is_coasting &&
         !manual_brake_active &&
         !engine_brake_active &&

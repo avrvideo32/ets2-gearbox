@@ -69,7 +69,8 @@ void TelemetryFrameProcessor::process(
         shifter_.is_shift_in_progress(),
         frame.current_gear == previous_gear);
     trip_tracker_.on_rpm_sample(
-        frame.rpm, frame.speed, frame.current_gear, frame.dt_seconds);
+        frame.rpm, frame.speed, frame.current_gear, frame.dt_seconds,
+        frame.map_scale);
     trip_tracker_.on_fuel_sample(frame.fuel_litres, frame.sample_time);
 
     coasting_.on_throttle_sample(

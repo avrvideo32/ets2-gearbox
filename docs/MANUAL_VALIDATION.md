@@ -42,6 +42,13 @@ Run these checks with `grade_detection_enabled=false`. The telemetry snapshot la
 
 **Validation decision:** the default for new configurations is `true`, but G1–G6 are still required to establish whether the estimate is trustworthy on the user's truck/mod combination. Compare the explicitly disabled baseline with enabled runs on the same road sections. If the estimate has the wrong sign, is persistently offset, or follows suspension motion, explicitly keep `grade_detection_enabled=false` and investigate before relying on grade-based decisions.
 
+## Trip distance and map-scale correction
+
+| ID | Drive scenario | Expected behaviour | Actual result / notes |
+|---|---|---|---|
+| T1 | Drive a measured route with local.scale available; compare EcoDrive distance and L/100 km with the in-game trip computer. | EcoDrive applies the live SCS local.scale value to integrated distance and simulated drive/coast time. On a 1:1 map or when the optional channel is unavailable, it uses 1.0. Fuel consumption should be close to the game after enough distance and one-minute fuel checkpoints. | |
+| T2 | Cross a map-scale boundary during a trip. | Distance accumulation follows each fresh scale sample; it does not freeze a scale value at startup or hard-code 18. | |
+
 ## Gearbox and drive behaviour
 
 | ID | Drive scenario | Expected behaviour | Actual result / notes |

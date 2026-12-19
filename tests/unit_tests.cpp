@@ -455,6 +455,11 @@ struct TelemetryTestAccess
         return telemetry.fuel_.load(std::memory_order_relaxed);
     }
 
+    static float map_scale(const Telemetry& telemetry)
+    {
+        return telemetry.map_scale_.load(std::memory_order_relaxed);
+    }
+
     static bool borrowed_has_data(const Telemetry& telemetry)
     {
         return telemetry.borrowed_adaptive_prior_.has_data();
@@ -706,6 +711,21 @@ struct FakeSCSHost
         scs_value_t value{};
         value.type = SCS_VALUE_TYPE_s32;
         value.value_s32.value = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
+    bool emit_u32(const char* name, scs_u32_t sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_u32;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_u32;
+        value.value_u32.value = sample;
         it->callback(it->name.c_str(), it->index, &value, it->context);
         return true;
     }
@@ -1323,7 +1343,7 @@ TEST_CASE(telemetry_truck_swap_resets_optional_channel_freshness_until_new_sampl
     placement.orientation.pitch = std::atan(0.10f) / TWO_PI;
     CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
     CHECK(fixture.host.emit_bool("truck.brake.motor", true));
-    CHECK(fixture.host.emit_s32("truck.brake.retarder", 3));
+    CHECK(fixture.host.emit_u32("truck.brake.retarder", 3));
     CHECK(fixture.host.emit_float("truck.navigation.speed.limit", 22.0f));
     CHECK(fixture.host.emit_float("truck.fuel.amount", 875.0f));
 
@@ -1361,7 +1381,7 @@ TEST_CASE(telemetry_truck_swap_resets_optional_channel_freshness_until_new_sampl
     placement.orientation.pitch = 0.0f;
     CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
     CHECK(fixture.host.emit_bool("truck.brake.motor", false));
-    CHECK(fixture.host.emit_s32("truck.brake.retarder", 1));
+    CHECK(fixture.host.emit_u32("truck.brake.retarder", 1));
     CHECK(fixture.host.emit_float("truck.navigation.speed.limit", 18.0f));
     CHECK(fixture.host.emit_float("truck.fuel.amount", 860.0f));
 
@@ -1571,12 +1591,40 @@ TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_cha
     std::filesystem::remove(config_path);
 }
 
+TEST_CASE(local_scale_channel_registration_and_readback)
+{
+    TelemetryIntegrationFixture fixture;
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+    const auto channel = std::find_if(
+        fixture.host.channels.begin(), fixture.host.channels.end(),
+        [](const FakeSCSChannelSubscription& entry)
+        {
+            return entry.name == "local.scale";
+        });
+    CHECK(channel != fixture.host.channels.end());
+    if (channel != fixture.host.channels.end())
+        CHECK_EQ(channel->type, SCS_VALUE_TYPE_float);
+    CHECK(fixture.host.emit_float("local.scale", 18.0f));
+    CHECK_NEAR(TelemetryTestAccess::map_scale(fixture.telemetry), 18.0f, 0.001f);
+}
+
 TEST_CASE(retarder_channel_registration_availability_is_explicit)
 {
     {
         TelemetryIntegrationFixture fixture;
         CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
         CHECK(fixture.telemetry.retarder_channel_available());
+        const auto retarder_channel = std::find_if(
+            fixture.host.channels.begin(), fixture.host.channels.end(),
+            [](const FakeSCSChannelSubscription& channel)
+            {
+                return channel.name == "truck.brake.retarder";
+            });
+        CHECK(retarder_channel != fixture.host.channels.end());
+        if (retarder_channel != fixture.host.channels.end())
+            CHECK_EQ(retarder_channel->type, SCS_VALUE_TYPE_u32);
+        CHECK(fixture.host.emit_u32("truck.brake.retarder", 3u));
+        CHECK_EQ(TelemetryTestAccess::context(fixture.telemetry).retarder_level, 3);
     }
     {
         TelemetryIntegrationFixture fixture("truck.brake.retarder");
@@ -1645,12 +1693,12 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_ok);
-    CHECK_EQ(host.channels.size(), 15u);
+    CHECK_EQ(host.channels.size(), 16u);
     CHECK_EQ(host.events.size(), 2u);
     CHECK_EQ(
         scs_telemetry_init(SCS_TELEMETRY_VERSION_1_00, &telemetry_params),
         SCS_RESULT_already_registered);
-    CHECK_EQ(host.channels.size(), 15u);
+    CHECK_EQ(host.channels.size(), 16u);
     CHECK_EQ(host.events.size(), 2u);
 
     const auto emit_required = [&host](
@@ -1906,7 +1954,7 @@ TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sd
 {
     TelemetryIntegrationFixture fixture;
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 15u);
+    CHECK_EQ(fixture.host.channels.size(), 16u);
     CHECK_EQ(fixture.host.events.size(), 2u);
 
     fixture.emit_required_samples(
@@ -2020,7 +2068,7 @@ TEST_CASE(telemetry_optional_driver_throttle_failure_keeps_automatic_shifting_av
 {
     TelemetryIntegrationFixture fixture("truck.input.throttle");
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
-    CHECK_EQ(fixture.host.channels.size(), 14u);
+    CHECK_EQ(fixture.host.channels.size(), 15u);
 
     // Effective throttle remains a fresh control input even though the
     // separate physical-pedal channel could not be registered.
@@ -4359,6 +4407,27 @@ TEST_CASE(trip_tracker_counts_forward_reverse_drive_and_neutral_coast)
     CHECK_NEAR(session.drive_time_seconds, 0.5f, 0.001f);
     CHECK_NEAR(session.coast_time_seconds, 0.25f, 0.001f);
     CHECK_EQ(session.rpm_sample_count, 2ull);
+}
+
+TEST_CASE(trip_tracker_applies_live_map_scale_to_distance_and_simulated_time)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(1000.0f, 10.0f, 3, 0.5f, 18.0f);
+
+    // 250 ms is the existing maximum real-time integration interval:
+    // distance and simulated drive time both use the SCS 18x map scale.
+    CHECK_NEAR(tracker.metrics().distance_meters, 45.0f, 0.001f);
+    CHECK_NEAR(tracker.metrics().drive_time_seconds, 4.5f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().distance_meters, 45.0f, 0.001f);
+}
+
+TEST_CASE(trip_tracker_falls_back_to_one_to_one_for_invalid_map_scale)
+{
+    TripTracker tracker;
+    tracker.on_rpm_sample(
+        1000.0f, 10.0f, 3, 0.5f,
+        std::numeric_limits<float>::quiet_NaN());
+    CHECK_NEAR(tracker.metrics().distance_meters, 2.5f, 0.001f);
 }
 
 TEST_CASE(trip_tracker_ignores_invalid_sample_durations_and_non_finite_telemetry)
@@ -8811,6 +8880,40 @@ TEST_CASE(cruise_torque_demand_alone_does_not_trigger_load_downshift)
     shifter.update_automatic_shifter(
         input, 6, low_rpm, speed, 0.0f, 0.80f, 0.0f,
         true, cruise_target, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(cruise_stable_low_throttle_does_not_trigger_generic_low_rpm_downshift)
+{
+    Config config;
+    config.multi_upshift_enabled = false;
+    config.cruise_economy_enabled = false;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    constexpr float speed = 15.0f;
+    constexpr float low_rpm = 1000.0f;
+    constexpr float low_throttle = 0.09f;
+
+    // Reproduce ecodrive16: cruise is active, speed is steady, but the game
+    // reports a small effective throttle value that previously tripped LOW RPM.
+    for (int i = 0; i < 30; ++i)
+        shifter.on_speed_sample(
+            speed, 0.0f, low_throttle, speed, 6, low_rpm,
+            config, learner, quiet_log);
+
+    shifter.update_automatic_shifter(
+        input, 6, low_rpm, speed, 0.0f, low_throttle, 0.0f,
+        true, speed, false, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
     CHECK(!shifter.is_shift_in_progress());

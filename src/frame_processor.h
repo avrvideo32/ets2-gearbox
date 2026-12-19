@@ -40,6 +40,7 @@ struct TelemetryFrameInput
 
     float dt_seconds = 0.0f;
     float fuel_litres = -1.0f;
+    float map_scale = 1.0f;
     std::chrono::steady_clock::time_point sample_time{};
 };
 
