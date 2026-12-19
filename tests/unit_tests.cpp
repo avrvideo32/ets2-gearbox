@@ -9635,6 +9635,32 @@ TEST_CASE(shifter_high_throttle_upshift_allowance_is_opt_in_and_bounded)
     CHECK_EQ(at_shifter.requested_gear(), 4);
 }
 
+TEST_CASE(shifter_skip_upshift_rpm_setting_delays_burst_without_delaying_adjacent_shifts)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 7;
+    config.skip_upshift_rpm = 2100.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.1f, 0.95f
+    };
+
+    shifter.update_automatic_shifter(
+        input, 4, 1900.0f, 20.0f, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 7,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
+}
+
 TEST_CASE(shifter_skip_upshift_respects_cargo_limit_and_falls_back_to_adjacent)
 {
     Config config;
