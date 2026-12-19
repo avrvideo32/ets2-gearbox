@@ -1037,6 +1037,7 @@ bool TelemetryTraceReader::make_processor_frame(
     input.speed = trace_frame.speed_mps;
     input.speed_delta = trace_frame.speed_delta_mps;
     input.clutch = trace_frame.effective_clutch;
+    input.clutch_sample_sequence = trace_frame.clutch_sample_sequence;
     input.brake = trace_frame.brake;
     input.driver_throttle = trace_frame.driver_throttle;
     input.sim_throttle = trace_frame.effective_throttle;
