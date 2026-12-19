@@ -3,6 +3,7 @@
 #include "common/scssdk_telemetry_common_configs.h"
 #include "learning_storage.h"
 #include "telemetry_trace.h"
+#include "file_path_utils.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -11,7 +12,6 @@
 #include <sstream>
 #include <vector>
 #include <utility>
-#include <windows.h>
 
 #ifndef ECODRIVE_BUILD_ID
 #define ECODRIVE_BUILD_ID "unknown"
@@ -45,8 +45,6 @@ constexpr float ENGINE_RUNNING_RPM_THRESHOLD = 300.0f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 
-// Flush every message so shift/takeoff diagnostics are present even after a crash.
-constexpr unsigned FILE_LOG_FLUSH_INTERVAL = 1;
 // Verbose snapshots are a periodic overview, not a per-second trace.
 // Shift and safety events remain logged immediately when they occur.
 constexpr unsigned TELEMETRY_SNAPSHOT_LOG_INTERVAL = 300;
@@ -56,97 +54,6 @@ constexpr float MAX_ELAPSED_TIMER_SECONDS = 0.25f;
 constexpr float GRADE_EMA_TIME_CONSTANT_SECONDS = 0.1582f;
 constexpr std::int64_t REQUIRED_TELEMETRY_STALE_NS = 2000000000LL;
 
-std::string current_module_path()
-{
-    // Resolve the module containing this code rather than relying on the DLL
-    // filename. This continues to work if the user renames the plugin DLL.
-    static int module_anchor = 0;
-    HMODULE module = nullptr;
-    const DWORD flags =
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-    if (!GetModuleHandleExA(
-            flags, reinterpret_cast<LPCSTR>(&module_anchor), &module))
-        return {};
-
-    char buffer[32768]{};
-    const DWORD length = GetModuleFileNameA(
-        module, buffer, static_cast<DWORD>(sizeof(buffer)));
-    if (length == 0 || length >= sizeof(buffer))
-        return {};
-
-    return std::string(buffer, length);
-}
-
-std::string executable_module_path()
-{
-    char buffer[32768]{};
-    const DWORD length = GetModuleFileNameA(
-        nullptr, buffer, static_cast<DWORD>(sizeof(buffer)));
-    if (length == 0 || length >= sizeof(buffer))
-        return {};
-
-    return std::string(buffer, length);
-}
-
-std::string learning_path_for_id(const std::string& id)
-{
-    return learning_path_from_module_path(id, current_module_path());
-}
-
-std::string truck_knowledge_path()
-{
-    return truck_knowledge_path_from_module_path(current_module_path());
-}
-
-std::vector<std::string> legacy_learning_paths_for_id(const std::string& id)
-{
-    // These are read-only migration locations for files written by previous
-    // builds. New data always uses the canonical plugin-module path and the
-    // standard FNV-1a hash.
-    return legacy_learning_paths_from_module_paths(
-        id, current_module_path(), executable_module_path());
-}
-
-bool write_learning_snapshot_atomically(
-    const std::string& path, const std::string& contents)
-{
-    if (path.empty())
-        return false;
-
-    const std::string temporary_path = path + ".tmp";
-    {
-        std::ofstream output(
-            temporary_path,
-            std::ios::out | std::ios::trunc | std::ios::binary);
-        if (!output.is_open())
-        {
-            DeleteFileA(temporary_path.c_str());
-            return false;
-        }
-
-        output.write(
-            contents.data(), static_cast<std::streamsize>(contents.size()));
-        output.flush();
-        const bool write_succeeded = output.good();
-        output.close();
-        if (!write_succeeded || !output.good())
-        {
-            DeleteFileA(temporary_path.c_str());
-            return false;
-        }
-    }
-
-    if (!MoveFileExA(
-            temporary_path.c_str(), path.c_str(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    {
-        DeleteFileA(temporary_path.c_str());
-        return false;
-    }
-
-    return true;
-}
 
 } // namespace
 
@@ -316,7 +223,6 @@ void Telemetry::reset_runtime_state()
     throttle_active_updates_ = 0.0f;
     throttle_inactive_updates_ = 0.0f;
     telemetry_log_counter_ = 0;
-    file_log_flush_counter_ = 0;
     last_gear_observation_time_ = {};
     longitudinal_acceleration_.store(0.0f, std::memory_order_relaxed);
     last_acceleration_update_ns_.store(0, std::memory_order_relaxed);
@@ -454,7 +360,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 void Telemetry::shutdown()
 {
     if (!initialized_.load(std::memory_order_acquire) &&
-        registration_state_.empty() && !file_log_.is_open() &&
+        registration_state_.empty() && !file_logger_.is_open() &&
         !trace_recorder_.is_open())
         return;
 
@@ -1411,7 +1317,7 @@ void Telemetry::record_trace_frame(
         if (trace_recorder_.is_flushing())
             return;
 
-        const std::string module_path = current_module_path();
+        const std::string& module_path = persistence_store_.module_path();
         const std::size_t separator = module_path.find_last_of("\\/");
         if (separator == std::string::npos)
         {
@@ -2752,7 +2658,7 @@ void Telemetry::load_truck_knowledge_catalog()
     if (truck_knowledge_loaded_)
         return;
 
-    truck_knowledge_file_path_ = truck_knowledge_path();
+    truck_knowledge_file_path_ = persistence_store_.truck_knowledge_path();
     truck_knowledge_loaded_ = true;
     if (truck_knowledge_file_path_.empty())
     {
@@ -2914,69 +2820,47 @@ void Telemetry::save_truck_knowledge_catalog()
     persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
 }
 
-void Telemetry::log(const char* message)
+void Telemetry::log(const char* message, FileLogSeverity severity)
 {
-    if (log_) log_(SCS_LOG_TYPE_message, message);
-    write_file_log(message);
+    if (!message)
+        return;
+
+    if (log_)
+    {
+        if (severity == FileLogSeverity::info)
+            log_(SCS_LOG_TYPE_message, message);
+        else
+            log_(SCS_LOG_TYPE_warning, message);
+    }
+    file_logger_.write(message, severity);
 }
 
 void Telemetry::open_file_log()
 {
-    if (!config_.telemetry_logging && !config_.shift_logging) return;
-    std::lock_guard<std::mutex> lock(file_log_mutex_);
+    if (!config_.telemetry_logging && !config_.shift_logging)
+        return;
 
-    if (!file_log_.is_open())
+    constexpr std::uint64_t MAXIMUM_LOG_BYTES = 8ull * 1024ull * 1024ull;
+    const std::string path = persistence_store_.log_file_path();
+    if (path.empty())
     {
-        const std::string module_path = current_module_path();
-        const std::size_t separator = module_path.find_last_of("\\/");
-        if (separator != std::string::npos)
-            file_log_path_ =
-                module_path.substr(0, separator + 1) + "ecodrive.log";
+        if (log_)
+            log_(SCS_LOG_TYPE_warning,
+                 "EcoDrive: could not determine plugin DLL directory for ecodrive.log");
+        return;
+    }
 
-        if (!file_log_path_.empty())
-        {
-            file_log_.open(file_log_path_, std::ios::out | std::ios::app);
-            if (file_log_.is_open())
-            {
-                file_log_ << "=== EcoDrive Telemetry Log Initialized ===\n";
-                file_log_.flush();
-            }
-            else if (log_)
-            {
-                log_(SCS_LOG_TYPE_warning, "EcoDrive: failed to open ecodrive.log");
-            }
-        }
-        else if (log_)
-        {
-            log_(SCS_LOG_TYPE_warning, "EcoDrive: could not determine plugin DLL directory for ecodrive.log");
-        }
+    if (!file_logger_.open(path, MAXIMUM_LOG_BYTES) && log_)
+    {
+        const std::string error = file_logger_.last_error();
+        log_(SCS_LOG_TYPE_warning,
+             error.empty() ? "EcoDrive: failed to open ecodrive.log" : error.c_str());
     }
 }
 
 void Telemetry::close_file_log()
 {
-    std::lock_guard<std::mutex> lock(file_log_mutex_);
-    if (file_log_.is_open())
-    {
-        file_log_ << "=== EcoDrive Telemetry Log Closed ===\n";
-        file_log_.flush();
-        file_log_.close();
-    }
-}
-
-void Telemetry::write_file_log(const char* message)
-{
-    if (!message) return;
-    std::lock_guard<std::mutex> lock(file_log_mutex_);
-    if (file_log_.is_open())
-    {
-        file_log_ << message << "\n";
-        if (++file_log_flush_counter_ >= FILE_LOG_FLUSH_INTERVAL)
-        {
-            file_log_.flush();
-            file_log_flush_counter_ = 0;
-        }
-    }
+    file_logger_.close();
 }
 
 }
