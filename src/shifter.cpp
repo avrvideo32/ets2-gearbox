@@ -738,19 +738,19 @@ void Shifter::on_speed_sample(
         if (config.shift_logging && logger)
         {
             char message[320];
-        std::snprintf(
-            message, sizeof(message),
-            "EcoDrive: SHIFT QUALITY purpose=%d gear=%d->%d score=%.0f rpm=%.0f..%.0f speed_delta=%.2f flags=%s%s%s%s%s grade=%.1f%% cargo=%.0fkg",
-            static_cast<int>(quality_score.purpose),
-            quality_score.from_gear, quality_score.to_gear,
-            quality_score.score, quality_score.minimum_rpm,
-            quality_score.peak_rpm, quality_score.net_speed_change_mps,
-            quality_score.low_rpm ? "LOW_RPM " : "",
-            quality_score.high_rpm ? "HIGH_RPM " : "",
-            quality_score.speed_loss ? "SPEED_LOSS " : "",
-            quality_score.weak_acceleration ? "WEAK_ACCEL " : "",
-            quality_score.quick_reversal ? "QUICK_REVERSAL " : "",
-            quality_score.grade_percent, quality_score.cargo_mass_kg);
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: SHIFT QUALITY purpose=%d gear=%d->%d score=%.0f rpm=%.0f..%.0f speed_delta=%.2f flags=%s%s%s%s%s grade=%.1f%% cargo=%.0fkg",
+                static_cast<int>(quality_score.purpose),
+                quality_score.from_gear, quality_score.to_gear,
+                quality_score.score, quality_score.minimum_rpm,
+                quality_score.peak_rpm, quality_score.net_speed_change_mps,
+                quality_score.low_rpm ? "LOW_RPM " : "",
+                quality_score.high_rpm ? "HIGH_RPM " : "",
+                quality_score.speed_loss ? "SPEED_LOSS " : "",
+                quality_score.weak_acceleration ? "WEAK_ACCEL " : "",
+                quality_score.quick_reversal ? "QUICK_REVERSAL " : "",
+                quality_score.grade_percent, quality_score.cargo_mass_kg);
             logger(message);
         }
     }
