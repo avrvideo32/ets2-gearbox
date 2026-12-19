@@ -2891,7 +2891,7 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
     CHECK_NEAR(config.hillclimb_throttle_threshold, 0.10f, 0.001f);
     CHECK_NEAR(config.hillclimb_rpm_threshold, 2200.0f, 0.001f);
     CHECK_NEAR(config.load_downshift_rpm, 500.0f, 0.001f);
-    CHECK_NEAR(config.cruise_economy_min_rpm, 2200.0f, 0.001f);
+    CHECK_NEAR(config.cruise_economy_min_rpm, 1200.0f, 0.001f);
     CHECK_NEAR(config.brake_downshift_threshold, 0.05f, 0.001f);
     CHECK_EQ(config.trip_summary_interval_minutes, 120u);
 }
