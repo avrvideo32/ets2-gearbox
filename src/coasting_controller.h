@@ -118,7 +118,8 @@ public:
         const Config& config = Config{}, float elapsed_updates = 1.0f,
         bool brake_fresh = true, bool retarder_fresh = false,
         bool motor_brake_fresh = false, const char** exit_reason = nullptr,
-        bool* opt_in_safety_exit = nullptr);
+        bool* opt_in_safety_exit = nullptr,
+        bool speed_limit_fresh = false, float speed_delta = 0.0f);
     void observe_cruise_state(bool cruise_active);
     void on_cruise_target_sample(
         float previous_target_speed,
@@ -398,6 +399,7 @@ private:
     float neutral_sailing_overspeed_updates_ = 0.0f;
     float neutral_sailing_brake_updates_ = 0.0f;
     float neutral_sailing_retarder_updates_ = 0.0f;
+    float neutral_sailing_speed_limit_updates_ = 0.0f;
     float neutral_entry_speed_ = 0.0f;
     float neutral_entry_rpm_ = 0.0f;
 
