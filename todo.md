@@ -716,7 +716,7 @@ The earlier concern that `Telemetry::reset_runtime_state()` resetting its clutch
 - **PR #TBD:** fix the post-neutral recovery gate when the confirmed gear is already safe or is the effective top gear; keep the gate active when the current ratio is unknown or unsafe.
 - **PR #TBD:** accept ratio-verified lower forward gears at standstill during restore, bounded by the active restore/takeoff selection; reject gears above that ceiling and retain clutch hold on rejection.
 - **PR #TBD:** preserve the observed-cruise-active flag across a state-preserving reset so an explicit cruise cancellation cannot be mistaken for the game's expected Neutral-entry disable.
-- **Automated regression coverage:** safe-current-gear and top-gear recovery; missing-current-ratio retention (existing test); lower and dynamically bounded standstill takeovers; cancellation persistence and the no-active-observation case.
+- **Automated regression coverage:** safe-current-gear and top-gear recovery; missing-current-ratio retention (existing test); lower and dynamically bounded standstill takeovers; cancellation persistence and the no-active-observation case; complete/partial ratio gate; Automatic takeoff at 0.00/0.25/0.50 m/s and rejection above the crawl band.
 - **Manual validation still required:** loaded cruise-sailing recovery when already in the final safe gear; top-gear recovery; slow standstill takeover with configured takeoff gear 2 and a valid first-gear selection; and a telemetry pause/reset after cruise cancellation.
 
 - **Additional P0 implementation in this branch:** the cruise-sailing entry gate now requires complete forward ratios and logs once when withheld; mid-handoff ratio loss remains open pending a safe cached-ratio fallback.
