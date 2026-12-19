@@ -378,6 +378,11 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     std::string line;
     std::size_t line_number = 0;
     bool logging_level_set = false;
+    bool telemetry_logging_seen = false;
+    bool shift_logging_seen = false;
+    std::string requested_telemetry_logging;
+    std::string requested_shift_logging;
+    std::string effective_logging_level;
     bool legacy_neutral_coasting_seen = false;
     bool legacy_neutral_coasting_value = true;
     bool in_gear_coasting_setting_seen = false;
@@ -483,31 +488,40 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
                 telemetry_logging = false;
                 shift_logging = false;
                 logging_level_set = true;
+                effective_logging_level = level;
             }
             else if (level == "shifts")
             {
                 telemetry_logging = false;
                 shift_logging = true;
                 logging_level_set = true;
+                effective_logging_level = level;
             }
             else if (level == "verbose")
             {
                 telemetry_logging = true;
                 shift_logging = true;
                 logging_level_set = true;
+                effective_logging_level = level;
             }
             else
             {
                 parse_checked(false, key);
             }
         }
-        else if (key == "telemetry_logging" && !logging_level_set)
+        else if (key == "telemetry_logging")
         {
-            parse_checked(parse_bool(value, telemetry_logging), key);
+            telemetry_logging_seen = true;
+            requested_telemetry_logging = value;
+            if (!logging_level_set)
+                parse_checked(parse_bool(value, telemetry_logging), key);
         }
-        else if (key == "shift_logging" && !logging_level_set)
+        else if (key == "shift_logging")
         {
-            parse_checked(parse_bool(value, shift_logging), key);
+            shift_logging_seen = true;
+            requested_shift_logging = value;
+            if (!logging_level_set)
+                parse_checked(parse_bool(value, shift_logging), key);
         }
         else if (key != "telemetry_logging" && key != "shift_logging")
         {
@@ -531,8 +545,41 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     if (!in_gear_coasting_setting_seen && legacy_neutral_coasting_seen)
         in_gear_coasting_enabled = legacy_neutral_coasting_value;
 
-    upshift_rpm = std::clamp(upshift_rpm, 800.0f, 2500.0f);
-    downshift_rpm = std::clamp(downshift_rpm, 500.0f, 2000.0f);
+    const auto report_adjustment = [&](const char* key, double requested,
+                                        double effective, const char* reason)
+    {
+        if (requested == effective)
+            return;
+        char message[256]{};
+        std::snprintf(message, sizeof(message),
+            "EcoDrive config: %s requested %.3f, effective %.3f (%s).",
+            key, requested, effective, reason);
+        write_log(log, message);
+    };
+    const auto clamp_float = [&](const char* key, float& setting,
+                                 float minimum, float maximum)
+    {
+        const float requested = setting;
+        setting = std::clamp(setting, minimum, maximum);
+        report_adjustment(key, requested, setting, "outside supported range");
+    };
+    const auto clamp_int = [&](const char* key, int& setting,
+                               int minimum, int maximum)
+    {
+        const int requested = setting;
+        setting = std::clamp(setting, minimum, maximum);
+        report_adjustment(key, requested, setting, "outside supported range");
+    };
+    const auto clamp_unsigned = [&](const char* key, unsigned& setting,
+                                     unsigned minimum, unsigned maximum)
+    {
+        const unsigned requested = setting;
+        setting = std::clamp(setting, minimum, maximum);
+        report_adjustment(key, requested, setting, "outside supported range");
+    };
+
+    clamp_float("upshift_rpm", upshift_rpm, 800.0f, 2500.0f);
+    clamp_float("downshift_rpm", downshift_rpm, 500.0f, 2000.0f);
     const float clamped_downshift_rpm = downshift_rpm;
     if (downshift_rpm >= upshift_rpm - 100.0f)
     {
@@ -548,34 +595,48 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         }
     }
 
-    min_upshift_throttle = std::clamp(min_upshift_throttle, 0.01f, 1.0f);
-    high_throttle_upshift_throttle = std::clamp(high_throttle_upshift_throttle, 0.10f, 1.0f);
-    high_throttle_upshift_rpm = std::clamp(high_throttle_upshift_rpm, 1200.0f, 2000.0f);
-    skip_upshift_rpm = std::clamp(skip_upshift_rpm, 0.0f, 2200.0f);
-    skip_upshift_max_cargo_kg = std::clamp(skip_upshift_max_cargo_kg, 0.0f, 100000.0f);
-    restore_throttle = std::clamp(restore_throttle, 0.01f, 1.0f);
-    max_forward_gear = std::clamp(max_forward_gear, 1, 32);
-    takeoff_gear = std::clamp(takeoff_gear, 1, 8);
-    multi_upshift_max_gear = std::clamp(multi_upshift_max_gear, 1, 32);
-    coast_downshift_gears = std::clamp(coast_downshift_gears, 1u, 3u);
-    restore_wait_updates = std::clamp(restore_wait_updates, 1u, 100u);
-    coast_zero_throttle_delay_updates =
-        std::clamp(coast_zero_throttle_delay_updates, 5u, 300u);
-    automatic_shift_cooldown_ms =
-        std::clamp(automatic_shift_cooldown_ms, 50u, 5000u);
-    hillclimb_throttle_threshold =
-        std::clamp(hillclimb_throttle_threshold, 0.10f, 1.0f);
-    hillclimb_rpm_threshold =
-        std::clamp(hillclimb_rpm_threshold, 600.0f, 2200.0f);
-    load_downshift_rpm = std::clamp(load_downshift_rpm, 500.0f, 2000.0f);
-    cruise_economy_min_rpm =
-        std::clamp(cruise_economy_min_rpm, 600.0f, 2200.0f);
-    brake_downshift_threshold =
-        std::clamp(brake_downshift_threshold, 0.05f, 1.0f);
-    trip_summary_interval_minutes =
-        std::clamp(trip_summary_interval_minutes, 0u, 120u);
-    telemetry_trace_max_file_mb =
-        std::clamp(telemetry_trace_max_file_mb, 1u, 64u);
+    clamp_float("min_upshift_throttle", min_upshift_throttle, 0.01f, 1.0f);
+    clamp_float("high_throttle_upshift_throttle", high_throttle_upshift_throttle, 0.10f, 1.0f);
+    clamp_float("high_throttle_upshift_rpm", high_throttle_upshift_rpm, 1200.0f, 2000.0f);
+    clamp_float("skip_upshift_rpm", skip_upshift_rpm, 0.0f, 2200.0f);
+    clamp_float("skip_upshift_max_cargo_kg", skip_upshift_max_cargo_kg, 0.0f, 100000.0f);
+    clamp_float("restore_throttle", restore_throttle, 0.01f, 1.0f);
+    clamp_int("max_forward_gear", max_forward_gear, 1, 32);
+    clamp_int("takeoff_gear", takeoff_gear, 1, 8);
+    clamp_int("multi_upshift_max_gear", multi_upshift_max_gear, 1, 32);
+    clamp_unsigned("coast_downshift_gears", coast_downshift_gears, 1u, 3u);
+    clamp_unsigned("restore_wait_updates", restore_wait_updates, 1u, 100u);
+    clamp_unsigned("coast_zero_throttle_delay_updates", coast_zero_throttle_delay_updates, 5u, 300u);
+    clamp_unsigned("automatic_shift_cooldown_ms", automatic_shift_cooldown_ms, 50u, 5000u);
+    clamp_float("hillclimb_throttle_threshold", hillclimb_throttle_threshold, 0.10f, 1.0f);
+    clamp_float("hillclimb_rpm_threshold", hillclimb_rpm_threshold, 600.0f, 2200.0f);
+    clamp_float("load_downshift_rpm", load_downshift_rpm, 500.0f, 2000.0f);
+    clamp_float("cruise_economy_min_rpm", cruise_economy_min_rpm, 950.0f, 1200.0f);
+    clamp_float("brake_downshift_threshold", brake_downshift_threshold, 0.05f, 1.0f);
+    clamp_unsigned("trip_summary_interval_minutes", trip_summary_interval_minutes, 0u, 120u);
+    clamp_unsigned("telemetry_trace_max_file_mb", telemetry_trace_max_file_mb, 1u, 64u);
+
+    if (logging_level_set)
+    {
+        if (telemetry_logging_seen)
+        {
+            char message[256]{};
+            std::snprintf(message, sizeof(message),
+                "EcoDrive config: telemetry_logging requested '%s', effective %s (logging_level=%s takes precedence).",
+                requested_telemetry_logging.c_str(),
+                telemetry_logging ? "true" : "false", effective_logging_level.c_str());
+            write_log(log, message);
+        }
+        if (shift_logging_seen)
+        {
+            char message[256]{};
+            std::snprintf(message, sizeof(message),
+                "EcoDrive config: shift_logging requested '%s', effective %s (logging_level=%s takes precedence).",
+                requested_shift_logging.c_str(),
+                shift_logging ? "true" : "false", effective_logging_level.c_str());
+            write_log(log, message);
+        }
+    }
 
     char message[512]{};
     std::snprintf(

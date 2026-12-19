@@ -95,7 +95,7 @@ Cargo adaptation currently uses simple mass bands rather than a continuous engin
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
 | `cruise_economy_enabled` | `true` | Boolean | Enables economy upshifts while cruise control is active. |
-| `cruise_economy_min_rpm` | 1000 | 600–2200 RPM | Base cruise-economy RPM floor. The adaptive learner adjusts it in both directions within 950–1200 RPM, lowering it after consistently successful shifts and raising it after repeated failures. |
+| `cruise_economy_min_rpm` | 1000 | 950–1200 RPM | Base cruise-economy RPM floor. Values outside this working band are clamped and reported in the SCS log. The adaptive learner adjusts it in both directions within the same band, lowering it after consistently successful shifts and raising it after repeated failures. |
 | `adaptive_learning_enabled` | `true` | Boolean | Enables recording outcomes for cruise-economy upshifts and adjusting the RPM floor using those observations. |
 
 The local learner groups confirmed one-step cruise-economy shift outcomes by source/target gear, throttle band, and speed trend. It uses observed speed loss, RPM response, confidence and acknowledgement quality to adjust the next cruise-economy RPM floor. Its adaptive file is keyed by truck identity and transmission configuration; it is loaded for that exact profile and saved periodically, on configuration changes and at shutdown. The truck catalogue is stored separately in `ecodrive-trucks.dat` (schema v4).
