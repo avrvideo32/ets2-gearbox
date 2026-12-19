@@ -8,6 +8,8 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <cstdint>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -17,6 +19,47 @@ namespace ecodrive
 namespace
 {
 std::atomic<std::uint64_t> temporary_file_sequence{0};
+
+constexpr char PENDING_JOURNAL_MAGIC[] = "ECDPSJ01";
+constexpr std::uint32_t PENDING_JOURNAL_VERSION = 1;
+constexpr std::uint32_t MAX_PENDING_JOURNAL_ENTRIES = 256;
+constexpr std::size_t MAX_PENDING_JOURNAL_BYTES = 32u * 1024u * 1024u;
+constexpr std::size_t MAX_PENDING_PATH_BYTES = 32u * 1024u;
+constexpr std::size_t MAX_PENDING_SNAPSHOT_BYTES = 16u * 1024u * 1024u;
+
+void append_u32(std::string& output, std::uint32_t value)
+{
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        output.push_back(static_cast<char>((value >> shift) & 0xffu));
+}
+
+void append_u64(std::string& output, std::uint64_t value)
+{
+    for (unsigned shift = 0; shift < 64; shift += 8)
+        output.push_back(static_cast<char>((value >> shift) & 0xffu));
+}
+
+bool read_u32(const std::string& input, std::size_t& offset, std::uint32_t& value)
+{
+    if (offset > input.size() || input.size() - offset < 4)
+        return false;
+    value = 0;
+    for (unsigned byte = 0; byte < 4; ++byte)
+        value |= static_cast<std::uint32_t>(
+            static_cast<unsigned char>(input[offset++])) << (byte * 8);
+    return true;
+}
+
+bool read_u64(const std::string& input, std::size_t& offset, std::uint64_t& value)
+{
+    if (offset > input.size() || input.size() - offset < 8)
+        return false;
+    value = 0;
+    for (unsigned byte = 0; byte < 8; ++byte)
+        value |= static_cast<std::uint64_t>(
+            static_cast<unsigned char>(input[offset++])) << (byte * 8);
+    return true;
+}
 }
 
 PersistenceStore::PersistenceStore(
@@ -31,6 +74,7 @@ PersistenceStore::PersistenceStore(
               ? executable_module_path_utf8()
               : std::move(executable_path_override))
 {
+    load_pending_journal();
 }
 
 std::string PersistenceStore::log_file_path() const
@@ -48,6 +92,15 @@ std::string PersistenceStore::learning_path_for_id(const std::string& id) const
 std::string PersistenceStore::truck_knowledge_path() const
 {
     return truck_knowledge_path_from_module_path(module_path_);
+}
+
+std::string PersistenceStore::pending_journal_path() const
+{
+    const std::string directory =
+        learning_directory_from_module_path(module_path_);
+    return directory.empty()
+        ? std::string{}
+        : directory + "ecodrive-pending-saves.dat";
 }
 
 std::vector<std::string> PersistenceStore::legacy_learning_paths_for_id(
@@ -143,21 +196,211 @@ bool PersistenceStore::write_atomically_unlocked(
     return true;
 }
 
+
+bool PersistenceStore::is_managed_snapshot_path(const std::string& path) const
+{
+    if (path.empty())
+        return false;
+
+    const std::string directory =
+        learning_directory_from_module_path(module_path_);
+    if (directory.empty())
+        return false;
+
+    const std::filesystem::path destination =
+        native_path_from_utf8(path).lexically_normal();
+    const std::filesystem::path managed_directory =
+        native_path_from_utf8(directory).lexically_normal();
+    return destination.is_absolute() &&
+        managed_directory.is_absolute() &&
+        destination.parent_path() == managed_directory;
+}
+
+bool PersistenceStore::serialize_pending_journal_locked(
+    std::string& serialized) const
+{
+    serialized.clear();
+    if (pending_snapshots_.size() > MAX_PENDING_JOURNAL_ENTRIES)
+        return false;
+
+    serialized.append(
+        PENDING_JOURNAL_MAGIC, sizeof(PENDING_JOURNAL_MAGIC) - 1);
+    append_u32(serialized, PENDING_JOURNAL_VERSION);
+    append_u32(
+        serialized, static_cast<std::uint32_t>(pending_snapshots_.size()));
+
+    for (const auto& entry : pending_snapshots_)
+    {
+        const std::string& path = entry.first;
+        const std::string& contents = entry.second;
+        if (!is_managed_snapshot_path(path) ||
+            path.size() > MAX_PENDING_PATH_BYTES ||
+            contents.size() > MAX_PENDING_SNAPSHOT_BYTES)
+        {
+            serialized.clear();
+            return false;
+        }
+
+        const std::size_t required =
+            4u + 8u + path.size() + contents.size();
+        if (required > MAX_PENDING_JOURNAL_BYTES ||
+            serialized.size() > MAX_PENDING_JOURNAL_BYTES - required)
+        {
+            serialized.clear();
+            return false;
+        }
+
+        append_u32(serialized, static_cast<std::uint32_t>(path.size()));
+        append_u64(serialized, static_cast<std::uint64_t>(contents.size()));
+        serialized.append(path);
+        serialized.append(contents);
+    }
+
+    return serialized.size() <= MAX_PENDING_JOURNAL_BYTES;
+}
+
+bool PersistenceStore::deserialize_pending_journal(
+    const std::string& serialized,
+    std::map<std::string, std::string>& snapshots) const
+{
+    snapshots.clear();
+    if (serialized.size() < sizeof(PENDING_JOURNAL_MAGIC) - 1 + 8 ||
+        serialized.size() > MAX_PENDING_JOURNAL_BYTES ||
+        serialized.compare(
+            0, sizeof(PENDING_JOURNAL_MAGIC) - 1,
+            PENDING_JOURNAL_MAGIC) != 0)
+        return false;
+
+    std::size_t offset = sizeof(PENDING_JOURNAL_MAGIC) - 1;
+    std::uint32_t version = 0;
+    std::uint32_t entry_count = 0;
+    if (!read_u32(serialized, offset, version) ||
+        version != PENDING_JOURNAL_VERSION ||
+        !read_u32(serialized, offset, entry_count) ||
+        entry_count > MAX_PENDING_JOURNAL_ENTRIES)
+        return false;
+
+    for (std::uint32_t index = 0; index < entry_count; ++index)
+    {
+        std::uint32_t path_size = 0;
+        std::uint64_t contents_size = 0;
+        if (!read_u32(serialized, offset, path_size) ||
+            !read_u64(serialized, offset, contents_size) ||
+            path_size == 0 ||
+            path_size > MAX_PENDING_PATH_BYTES ||
+            contents_size > MAX_PENDING_SNAPSHOT_BYTES ||
+            offset > serialized.size() ||
+            static_cast<std::uint64_t>(serialized.size() - offset) <
+                static_cast<std::uint64_t>(path_size) + contents_size)
+        {
+            snapshots.clear();
+            return false;
+        }
+
+        std::string path(serialized.data() + offset, path_size);
+        offset += path_size;
+        std::string contents(
+            serialized.data() + offset,
+            static_cast<std::size_t>(contents_size));
+        offset += static_cast<std::size_t>(contents_size);
+
+        if (!is_managed_snapshot_path(path) ||
+            !snapshots.emplace(std::move(path), std::move(contents)).second)
+        {
+            snapshots.clear();
+            return false;
+        }
+    }
+
+    if (offset != serialized.size())
+    {
+        snapshots.clear();
+        return false;
+    }
+    return true;
+}
+
+bool PersistenceStore::persist_pending_journal_locked() const
+{
+    const std::string journal_path = pending_journal_path();
+    if (journal_path.empty())
+        return false;
+
+    if (pending_snapshots_.empty())
+    {
+        const std::filesystem::path native_journal =
+            native_path_from_utf8(journal_path);
+        if (DeleteFileW(native_journal.c_str()))
+            return true;
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
+
+    std::string serialized;
+    if (!serialize_pending_journal_locked(serialized))
+        return false;
+    return write_atomically_unlocked(journal_path, serialized);
+}
+
+void PersistenceStore::load_pending_journal()
+{
+    const std::string journal_path = pending_journal_path();
+    if (journal_path.empty())
+        return;
+
+    std::error_code file_size_error;
+    const std::uintmax_t file_size = std::filesystem::file_size(
+        native_path_from_utf8(journal_path), file_size_error);
+    if (file_size_error || file_size == 0 ||
+        file_size > MAX_PENDING_JOURNAL_BYTES)
+        return;
+
+    std::string serialized;
+    if (!read_file(journal_path, serialized))
+        return;
+
+    std::map<std::string, std::string> recovered;
+    if (!deserialize_pending_journal(serialized, recovered))
+        return;
+
+    std::lock_guard<std::mutex> lock(pending_mutex_);
+    pending_snapshots_ = std::move(recovered);
+}
+
 bool PersistenceStore::save_snapshot(
     const std::string& path,
     const std::string& contents)
 {
     std::lock_guard<std::mutex> transaction_lock(snapshot_write_mutex_);
-    if (path.empty())
+    if (path.empty() || !is_managed_snapshot_path(path) ||
+        contents.size() > MAX_PENDING_SNAPSHOT_BYTES)
         return false;
 
-    if (!write_atomically_unlocked(path, contents))
+    // Write-ahead ordering: the newest complete snapshot reaches the atomic
+    // journal before its destination is replaced. If the process is killed
+    // after a failed destination write, the next instance can retry it.
     {
-        remember_pending_snapshot(path, contents);
-        return false;
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_snapshots_[path] = contents;
+        if (!persist_pending_journal_locked())
+            return false;
     }
 
-    discard_pending_snapshot(path);
+    if (!write_atomically_unlocked(path, contents))
+        return false;
+
+    // If journal cleanup fails, retain the already-committed identical
+    // snapshot in memory. Replaying it after restart is idempotent and avoids
+    // ever leaving an older durable entry behind a newer destination write.
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_snapshots_.erase(path);
+        if (!persist_pending_journal_locked())
+        {
+            pending_snapshots_[path] = contents;
+            return false;
+        }
+    }
     return true;
 }
 
@@ -208,22 +451,38 @@ std::size_t PersistenceStore::retry_pending_snapshots(SnapshotWriter writer)
     std::lock_guard<std::mutex> transaction_lock(snapshot_write_mutex_);
     const bool use_atomic_writer = !writer;
     std::lock_guard<std::mutex> lock(pending_mutex_);
+
+    // Test writers deliberately operate on synthetic paths. Production retries
+    // must first prove the complete pending set is durably journalled.
+    if (use_atomic_writer && !persist_pending_journal_locked())
+        return 0;
+
     std::size_t saved = 0;
     for (auto current = pending_snapshots_.begin();
          current != pending_snapshots_.end();)
     {
+        const std::string path = current->first;
+        const std::string contents = current->second;
         const bool write_succeeded = use_atomic_writer
-            ? write_atomically_unlocked(current->first, current->second)
-            : writer(current->first, current->second);
-        if (write_succeeded)
-        {
-            current = pending_snapshots_.erase(current);
-            ++saved;
-        }
-        else
+            ? write_atomically_unlocked(path, contents)
+            : writer(path, contents);
+        if (!write_succeeded)
         {
             ++current;
+            continue;
         }
+
+        current = pending_snapshots_.erase(current);
+        if (use_atomic_writer && !persist_pending_journal_locked())
+        {
+            // The on-disk journal still contains this exact snapshot, which
+            // now also exists at its destination. Keep the memory copy until
+            // the journal can be atomically cleared.
+            current = pending_snapshots_.emplace(path, contents).first;
+            ++current;
+            continue;
+        }
+        ++saved;
     }
     return saved;
 }
