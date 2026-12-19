@@ -15537,3 +15537,205 @@ TEST_CASE(telemetry_input_shutdown_during_post_neutral_recovery_still_requires_m
     input.shutdown();
     g_fake_scs_input_host = nullptr;
 }
+
+
+TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persisted)
+{
+    InputDevice input;
+    Telemetry telemetry(input);
+
+    TruckKnowledgeDescriptor active;
+    active.identity = "admin-actions-active-" + std::to_string(GetCurrentProcessId());
+    active.brand = "Test";
+    active.name = "Active Test Truck";
+    active.forward_gears = 8;
+    active.differential_ratio = 3.20f;
+    active.rpm_limit = 2300.0f;
+    active.forward_ratios = {4.0f, 3.0f, 2.4f, 1.9f, 1.55f, 1.25f, 1.0f, 0.82f};
+    TruckKnowledgeDescriptor other = active;
+    other.identity += "-other";
+    other.name = "Other Test Truck";
+
+    TelemetryTestAccess::prepare_active_profile(telemetry, active, other);
+    const std::string catalogue_path =
+        TelemetryTestAccess::truck_knowledge_path(telemetry);
+    const std::string adaptive_path =
+        TelemetryTestAccess::learning_file_path(telemetry);
+    const std::string journal_path =
+        TelemetryTestAccess::pending_journal_path(telemetry);
+    const std::string export_root =
+        TelemetryTestAccess::export_directory_path(telemetry);
+    CHECK(!catalogue_path.empty());
+    CHECK(!adaptive_path.empty());
+    CHECK(!journal_path.empty());
+    CHECK(!export_root.empty());
+    if (catalogue_path.empty() || adaptive_path.empty() ||
+        journal_path.empty() || export_root.empty())
+        return;
+
+    struct Backup
+    {
+        std::string path;
+        bool existed = false;
+        std::string contents;
+
+        explicit Backup(std::string value) : path(std::move(value))
+        {
+            if (path.empty())
+                return;
+            std::ifstream input(path, std::ios::in | std::ios::binary);
+            if (input.is_open())
+            {
+                existed = true;
+                contents.assign(
+                    std::istreambuf_iterator<char>(input),
+                    std::istreambuf_iterator<char>());
+            }
+        }
+
+        void restore() const
+        {
+            if (path.empty())
+                return;
+            if (existed)
+            {
+                std::ofstream output(
+                    path, std::ios::out | std::ios::trunc | std::ios::binary);
+                output.write(
+                    contents.data(),
+                    static_cast<std::streamsize>(contents.size()));
+            }
+            else
+            {
+                std::error_code error;
+                std::filesystem::remove(
+                    native_path_from_utf8(path), error);
+            }
+        }
+    };
+
+    const std::string profile_key = learning_profile_key(
+        active.identity, active.forward_gears,
+        active.differential_ratio, active.forward_ratios);
+    const std::vector<std::string> legacy_paths =
+        legacy_learning_paths_from_module_paths(
+            profile_key,
+            TelemetryTestAccess::persistence_module_path(telemetry),
+            TelemetryTestAccess::persistence_executable_path(telemetry));
+    const std::string legacy_path =
+        legacy_paths.empty() ? std::string{} : legacy_paths.front();
+
+    Backup catalogue_backup(catalogue_path);
+    Backup adaptive_backup(adaptive_path);
+    Backup journal_backup(journal_path);
+    Backup legacy_backup(legacy_path);
+
+    const unsigned request =
+        3000000000u + static_cast<unsigned>(GetCurrentProcessId());
+    TelemetryTestAccess::set_profile_admin_baselines(telemetry, 0u, 0u);
+    TelemetryTestAccess::save_learning_for_current_truck(telemetry);
+    TelemetryTestAccess::save_catalogue(telemetry);
+
+    const std::string legacy_sentinel = "legacy-profile-must-remain-untouched";
+    if (!legacy_path.empty())
+    {
+        std::ofstream legacy(
+            native_path_from_utf8(legacy_path),
+            std::ios::out | std::ios::trunc | std::ios::binary);
+        legacy << legacy_sentinel;
+        CHECK(legacy.good());
+    }
+
+    TelemetryTestAccess::set_profile_admin_requests(
+        telemetry, request, request);
+    TelemetryTestAccess::process_profile_export(telemetry);
+
+    const std::string adaptive_filename =
+        native_path_from_utf8(adaptive_path).filename().u8string();
+    const std::string export_folder =
+        "request-" + std::to_string(request) + "-" +
+        adaptive_filename.substr(0, adaptive_filename.size() - 4u);
+    const std::string export_directory = export_root + export_folder + "\\";
+    const std::string exported_adaptive = export_directory + adaptive_filename;
+    const std::string exported_card =
+        export_directory + "ecodrive-truck-card.dat";
+    const std::string exported_manifest =
+        export_directory + "README.txt";
+
+    const std::string adaptive_export_contents =
+        TelemetryTestAccess::read_persistence_file(
+            telemetry, exported_adaptive);
+    const std::string card_export_contents =
+        TelemetryTestAccess::read_persistence_file(
+            telemetry, exported_card);
+    const std::string manifest_contents =
+        TelemetryTestAccess::read_persistence_file(
+            telemetry, exported_manifest);
+    CHECK(adaptive_export_contents.find("ECODRIVE_LEARNING 3") == 0);
+    CHECK(card_export_contents.find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
+    CHECK(manifest_contents.find(
+        "not a replacement for the live multi-truck") != std::string::npos);
+
+    TruckKnowledgeCatalog exported_catalogue;
+    std::istringstream exported_card_input(card_export_contents);
+    CHECK(exported_catalogue.load_from_stream(exported_card_input));
+    CHECK_EQ(exported_catalogue.cards().size(), 1u);
+    CHECK_EQ(exported_catalogue.cards()[0].descriptor.identity, active.identity);
+    CHECK_EQ(exported_catalogue.cards()[0].wheel_radius_samples, 20u);
+
+    // Both counters changed in this config transaction: export is processed
+    // before reset, so the archive retains the learned card and profile.
+    TelemetryTestAccess::process_profile_reset(telemetry);
+    CHECK_EQ(TelemetryTestAccess::active_card_index(telemetry), 0u);
+    const TruckKnowledgeCard reset_card =
+        TelemetryTestAccess::active_truck_card(telemetry);
+    CHECK_EQ(reset_card.descriptor.identity, active.identity);
+    CHECK_EQ(TruckKnowledgeCatalog::descriptor_fingerprint(reset_card.descriptor),
+        TruckKnowledgeCatalog::descriptor_fingerprint(active));
+    CHECK_EQ(reset_card.valid_driving_seconds, 0u);
+    CHECK_EQ(reset_card.wheel_radius_samples, 0u);
+    CHECK(reset_card.shift_quality.empty());
+    CHECK(reset_card.borrowed_source_identity.empty());
+    CHECK_EQ(TelemetryTestAccess::local_shift_observations(telemetry), 0u);
+    CHECK(!TelemetryTestAccess::local_recommendations_enabled(telemetry));
+
+    const PowertrainContext context = TelemetryTestAccess::context(telemetry);
+    CHECK(!context.wheel_radius_calibrated);
+    CHECK_NEAR(context.wheel_radius, 0.51f, 0.0001f);
+    CHECK_NEAR(context.learned_upshift_rpm_bias, 0.0f, 0.0001f);
+    CHECK_NEAR(context.borrowed_cruise_rpm_floor_nudge, 0.0f, 0.0001f);
+
+    const std::string saved_catalogue =
+        TelemetryTestAccess::read_persistence_file(
+            telemetry, catalogue_path);
+    TruckKnowledgeCatalog reloaded_catalogue;
+    std::istringstream reloaded_catalogue_input(saved_catalogue);
+    CHECK(reloaded_catalogue.load_from_stream(reloaded_catalogue_input));
+    CHECK_EQ(reloaded_catalogue.cards().size(), 2u);
+    CHECK_EQ(reloaded_catalogue.cards()[0].descriptor.identity, active.identity);
+    CHECK_EQ(reloaded_catalogue.cards()[0].valid_driving_seconds, 0u);
+    CHECK_EQ(reloaded_catalogue.cards()[1].descriptor.identity, other.identity);
+    CHECK_EQ(reloaded_catalogue.cards()[1].valid_driving_seconds, 120u);
+    CHECK_EQ(reloaded_catalogue.total_gear_observations(1), 1u);
+
+    const std::string saved_adaptive =
+        TelemetryTestAccess::read_persistence_file(
+            telemetry, adaptive_path);
+    AdaptiveLearner reloaded_adaptive;
+    std::istringstream reloaded_adaptive_input(saved_adaptive);
+    CHECK(reloaded_adaptive.load_from_stream(reloaded_adaptive_input));
+    CHECK(!reloaded_adaptive.has_data());
+
+    if (!legacy_path.empty())
+        CHECK_EQ(TelemetryTestAccess::read_persistence_file(
+            telemetry, legacy_path), legacy_sentinel);
+
+    std::error_code export_error;
+    std::filesystem::remove_all(
+        native_path_from_utf8(export_directory), export_error);
+    adaptive_backup.restore();
+    catalogue_backup.restore();
+    journal_backup.restore();
+    legacy_backup.restore();
+    input.shutdown();
+}
