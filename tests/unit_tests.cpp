@@ -2315,7 +2315,7 @@ TEST_CASE(powertrain_engine_rpm_uses_wheel_gear_and_differential_ratios)
     constexpr float wheel_rpm = (speed / 0.5f) * (60.0f / 6.2831853f);
     const float expected = wheel_rpm * 3.0f * 3.5f;
 
-    CHECK(context.has_exact_ratios());
+    CHECK(context.has_usable_ratio_data());
     CHECK_NEAR(context.calculate_engine_rpm(2, speed), expected, 0.1f);
 }
 
