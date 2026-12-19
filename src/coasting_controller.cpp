@@ -1866,6 +1866,14 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     cruise_resume_wait_logged_ = false;
     clear_cruise_sailing_ratio_snapshot();
     stop_gear_coasting();
+    if (!preserve_handoff && saved_phase != SailingPhase::idle)
+    {
+        last_sailing_phase_from_ = static_cast<int>(saved_phase);
+        last_sailing_phase_to_ = static_cast<int>(SailingPhase::idle);
+        last_sailing_transition_code_ =
+            "sailing.input_interruption.abandoned";
+        ++sailing_transition_sequence_;
+    }
     sailing_phase_ = preserve_handoff ? saved_phase : SailingPhase::idle;
     restore_target_gear_ = 0;
     restore_minimum_gear_ = 0;
