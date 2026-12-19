@@ -710,6 +710,21 @@ struct FakeSCSHost
         return true;
     }
 
+    bool emit_u32(const char* name, scs_u32_t sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_u32;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_u32;
+        value.value_u32.value = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
     bool emit_dplacement(const char* name, const scs_value_dplacement_t& sample)
     {
         const auto it = std::find_if(channels.begin(), channels.end(),
@@ -1577,6 +1592,17 @@ TEST_CASE(retarder_channel_registration_availability_is_explicit)
         TelemetryIntegrationFixture fixture;
         CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
         CHECK(fixture.telemetry.retarder_channel_available());
+        const auto retarder_channel = std::find_if(
+            fixture.host.channels.begin(), fixture.host.channels.end(),
+            [](const FakeSCSChannelSubscription& channel)
+            {
+                return channel.name == "truck.brake.retarder";
+            });
+        CHECK(retarder_channel != fixture.host.channels.end());
+        if (retarder_channel != fixture.host.channels.end())
+            CHECK_EQ(retarder_channel->type, SCS_VALUE_TYPE_u32);
+        CHECK(fixture.host.emit_u32("truck.brake.retarder", 3u));
+        CHECK_EQ(TelemetryTestAccess::context(fixture.telemetry).retarder_level, 3);
     }
     {
         TelemetryIntegrationFixture fixture("truck.brake.retarder");
