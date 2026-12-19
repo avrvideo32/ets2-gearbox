@@ -15345,8 +15345,8 @@ TEST_CASE(shifter_logs_quality_guidance_only_when_qualified_recommendation_chang
         return filtered;
     }();
     CHECK_EQ(guidance_messages.size(), 2u);
-    CHECK(guidance_messages[0].find("floor +25 RPM") != std::string::npos);
-    CHECK(guidance_messages[1].find("floor +0 RPM") != std::string::npos);
+    CHECK(guidance_messages[0].find("RPM-floor adjustment +25 RPM") != std::string::npos);
+    CHECK(guidance_messages[1].find("RPM-floor adjustment +0 RPM") != std::string::npos);
 }
 
 TEST_CASE(coasting_cruise_resume_wait_message_is_logged_only_once_after_input_shutdown)
