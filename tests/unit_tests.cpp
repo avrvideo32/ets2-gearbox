@@ -11505,6 +11505,138 @@ TEST_CASE(shifter_brake_downshift_setting_can_disable_brake_shifts)
     CHECK(!shifter.is_shift_in_progress());
 }
  
+
+TEST_CASE(adaptive_learning_running_statistics_keep_double_precision_and_round_trip)
+{
+    AdaptiveLearner learner;
+    double expected_mean = 0.0;
+    double expected_m2 = 0.0;
+    std::uint64_t count = 0;
+    for (int i = 0; i < 20000; ++i)
+    {
+        const float requested_loss = (i % 2 == 0) ? 0.123456f : 0.123457f;
+        const float observed_speed = 30.0f - requested_loss;
+        const double actual_loss =
+            static_cast<double>(30.0f - observed_speed);
+        ++count;
+        const double delta = actual_loss - expected_mean;
+        expected_mean += delta / static_cast<double>(count);
+        expected_m2 += delta * (actual_loss - expected_mean);
+
+        learner.start_observation(4, 5, 30.0f, 0.3f, 0.0f);
+        learner.finish_observation(
+            observed_speed, (i % 2 == 0) ? 1300.001f : 1300.002f,
+            false, false, {});
+    }
+
+    const auto& learned = learner.learning_for(4, 5, 0.3f, 0.0f);
+    CHECK_EQ(learned.attempts, 20000u);
+    CHECK_NEAR(learned.average_speed_loss, expected_mean, 1.0e-12);
+    CHECK_NEAR(learned.speed_loss_m2, expected_m2, 1.0e-12);
+
+    std::stringstream saved;
+    CHECK(learner.save_to_stream(saved));
+    AdaptiveLearner restored;
+    CHECK(restored.load_from_stream(saved));
+    const auto& round_trip = restored.learning_for(4, 5, 0.3f, 0.0f);
+    CHECK_NEAR(round_trip.average_speed_loss, expected_mean, 1.0e-12);
+    CHECK_NEAR(round_trip.speed_loss_m2, expected_m2, 1.0e-12);
+}
+
+TEST_CASE(adaptive_learning_rejects_unbounded_acknowledgement_failure_counts)
+{
+    AdaptiveLearner learner;
+    learner.start_observation(4, 5, 22.0f, 0.3f, 0.0f, 12000.0f);
+    learner.record_shift_acknowledgement_failure();
+    std::stringstream saved;
+    CHECK(learner.save_to_stream(saved));
+
+    std::istringstream input(saved.str());
+    std::string header;
+    std::string row;
+    CHECK(static_cast<bool>(std::getline(input, header)));
+    CHECK(static_cast<bool>(std::getline(input, row)));
+    std::istringstream fields(row);
+    std::vector<std::string> tokens;
+    std::string token;
+    while (fields >> token)
+        tokens.push_back(token);
+    CHECK_EQ(tokens.size(), 25u);
+    if (tokens.size() == 25u)
+    {
+        // The failure count is independent of completed attempts, but has its
+        // own persistence bound to reject corrupt or pathological values.
+        tokens[9] = "1000001";
+        std::ostringstream corrupt;
+        corrupt << header << '\\n';
+        for (std::size_t i = 0; i < tokens.size(); ++i)
+            corrupt << (i == 0 ? "" : " ") << tokens[i];
+        corrupt << '\\n';
+        AdaptiveLearner restored;
+        CHECK(!restored.load_from_stream(
+            *new std::istringstream(corrupt.str())));
+        CHECK_EQ(restored.last_load_report().rejected_records, 1u);
+    }
+}
+
+TEST_CASE(truck_knowledge_running_means_and_variance_use_double_precision)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "double-precision-learning";
+    descriptor.forward_gears = 2;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {3.0f, 1.0f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+
+    double expected_mean = 0.0;
+    double expected_m2 = 0.0;
+    std::uint64_t count = 0;
+    double expected_job_mean = 0.0;
+    for (int i = 0; i < 20000; ++i)
+    {
+        const float acceleration = (i % 2 == 0) ? 0.5000f : 0.5001f;
+        ++count;
+        const double delta = static_cast<double>(acceleration) - expected_mean;
+        expected_mean += delta / static_cast<double>(count);
+        expected_m2 += delta * (static_cast<double>(acceleration) - expected_mean);
+        CHECK(catalog.record_gear_observation(
+            card, 2, 12000.0f, acceleration, 1300.0f, 30.0f,
+            0.5f, 0.0f));
+
+        const float loss = (i % 2 == 0) ? 0.123456f : 0.123457f;
+        expected_job_mean +=
+            (static_cast<double>(loss) - expected_job_mean) /
+            static_cast<double>(i + 1);
+        CHECK(catalog.record_job(card, 12000.0f, loss, 1));
+    }
+
+    const auto& performance =
+        catalog.cards()[card].gear_performance[1][2][1];
+    CHECK_EQ(performance.quality_samples, 20000u);
+    CHECK_NEAR(performance.quality_mean_acceleration_mps2,
+               expected_mean, 1.0e-12);
+    CHECK_NEAR(performance.acceleration_variance,
+               expected_m2 / static_cast<double>(count - 1), 1.0e-12);
+    CHECK_NEAR(catalog.cards()[card].load_history[2].average_speed_loss,
+               expected_job_mean, 1.0e-12);
+
+    std::stringstream saved;
+    CHECK(catalog.save_to_stream(saved));
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(saved));
+    const auto& restored_performance =
+        restored.cards()[card].gear_performance[1][2][1];
+    CHECK_NEAR(restored_performance.quality_mean_acceleration_mps2,
+               expected_mean, 1.0e-12);
+    CHECK_NEAR(restored_performance.acceleration_variance,
+               expected_m2 / static_cast<double>(count - 1), 1.0e-12);
+    CHECK_NEAR(restored.cards()[card].load_history[2].average_speed_loss,
+               expected_job_mean, 1.0e-12);
+}
+
 int main()
 {
     return test::run_all();
