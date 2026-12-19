@@ -11602,6 +11602,118 @@ TEST_CASE(adaptive_learning_rejects_invalid_context_and_over_limit_intermediate_
 }
 
 
+TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_temporary)
+{
+    const auto make_prior = [](bool successful, float after_rpm = 1300.0f)
+    {
+        AdaptiveLearner learner;
+        AdaptiveLearner::ShiftContext context;
+        context.rpm_before = 1600.0f;
+        context.grade_percent = 2.0f;
+        context.cruise_target_mps = 22.0f;
+        context.brake = 0.0f;
+        context.clutch = 0.0f;
+        context.retarder_level = 0;
+        context.motor_brake_active = false;
+
+        for (int i = 0; i < 5; ++i)
+        {
+            learner.start_observation(
+                5, 6, 20.0f, 0.50f, 0.0f, 20000.0f, context);
+            learner.finish_observation(
+                successful ? 19.9f : 19.4f,
+                after_rpm, false, false, {}, 2600.0f);
+        }
+        return learner;
+    };
+
+    AdaptiveLearner successful = make_prior(true);
+    const auto& success = successful.learning_for(5, 6, 0.50f, 0.0f);
+    CHECK_EQ(success.attempts, 5u);
+    CHECK_EQ(success.successful, 5u);
+    CHECK(success.confidence >= 0.5f);
+    CHECK(success.sample_quality >= 0.5f);
+    const std::uint64_t now = success.last_updated_unix_seconds;
+    CHECK(now > 0);
+
+    const float lower_floor_nudge =
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, now);
+    CHECK(lower_floor_nudge < 0.0f);
+    CHECK(lower_floor_nudge >= -25.0f);
+
+    // Every context mismatch is a no-op, not an invitation to blend data.
+    CHECK_NEAR(
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 30000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, now),
+        0.0f, 0.001f);
+    CHECK_NEAR(
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, -2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, now),
+        0.0f, 0.001f);
+    CHECK_NEAR(
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.80f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, now),
+        0.0f, 0.001f);
+    CHECK_NEAR(
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 30.0f, 2300.0f,
+            0.90f, 0.0f, now),
+        0.0f, 0.001f);
+
+    // Local training progressively takes control; completed local warm-up
+    // disables the donor completely.
+    CHECK_NEAR(
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.50f, now),
+        lower_floor_nudge * 0.50f, 0.001f);
+    CHECK_NEAR(
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 1.0f, now),
+        0.0f, 0.001f);
+
+    // Low-confidence, stale, and weakly matching sources do not influence
+    // the destination even if their average result looks favourable.
+    CHECK_NEAR(
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.49f, 0.0f, now),
+        0.0f, 0.001f);
+    CHECK_NEAR(
+        successful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, now + 181ull * 24ull * 60ull * 60ull),
+        0.0f, 0.001f);
+
+    AdaptiveLearner unsuccessful = make_prior(false);
+    const auto& failure = unsuccessful.learning_for(5, 6, 0.50f, 0.0f);
+    CHECK_EQ(failure.successful, 0u);
+    const float higher_floor_nudge =
+        unsuccessful.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, failure.last_updated_unix_seconds);
+    CHECK(higher_floor_nudge > 0.0f);
+    CHECK(higher_floor_nudge <= 25.0f);
+
+    // A peak above the destination engine limit invalidates the borrowed
+    // bucket, even though its average RPM and success rate look safe.
+    AdaptiveLearner unsafe_peak = make_prior(true, 2350.0f);
+    const auto& unsafe = unsafe_peak.learning_for(5, 6, 0.50f, 0.0f);
+    CHECK(unsafe.average_rpm_after < 2300.0f == false);
+    CHECK(unsafe.peak_rpm_after > 2300.0f);
+    CHECK_NEAR(
+        unsafe_peak.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, unsafe.last_updated_unix_seconds),
+        0.0f, 0.001f);
+}
+
 TEST_CASE(adaptive_learning_confidence_requires_repeated_stable_evidence_and_decays)
 {
     AdaptiveLearner stable;
