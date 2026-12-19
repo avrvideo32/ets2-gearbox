@@ -9839,6 +9839,108 @@ TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
     CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 3);
 }
 
+TEST_CASE(shifter_standstill_neutral_stop_corrects_tall_first_gear_readback_toward_remembered_launch_gear)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    const auto update = [&](int gear, float speed)
+    {
+        shifter.update_automatic_shifter(
+            input, gear, 900.0f, speed, 0.0f, 0.0f, 1.0f,
+            false, 0.0f, false, 1, false, 6, config, coasting,
+            learner, quiet_log, context, 6.0f, 0.0f, 2);
+    };
+    const auto acknowledge = [&](int from, int to, float speed)
+    {
+        shifter.on_gear_update(
+            input, to, from, 6, config, coasting, learner, tracker,
+            quiet_log, 1.0f, speed, context);
+    };
+    const auto expect_down_pulse = [&](int from, int to)
+    {
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u);
+        CHECK_EQ(event.value_bool.value, 0);
+        acknowledge(from, to, 0.8f);
+    };
+
+    // ETS2 reports Neutral at the stop. This must preserve the stable-stop
+    // latch and the previously captured second-gear launch selection.
+    update(0, 0.20f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // The game selects fifth after the truck has started creeping. The
+    // physical clutch pedal is released even though effective clutch is 1.0.
+    update(5, 0.71f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    expect_down_pulse(5, 4);
+
+    update(4, 0.80f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 3);
+    expect_down_pulse(4, 3);
+
+    update(3, 0.90f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+    expect_down_pulse(3, 2);
+
+    update(2, 1.00f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_standstill_launch_grace_expires_once_vehicle_moves_away)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    shifter.update_automatic_shifter(
+        input, 0, 900.0f, 0.20f, 0.0f, 0.0f, 1.0f,
+        false, 0.0f, false, 1, false, 6, config, coasting,
+        learner, quiet_log, context, 6.0f, 0.0f, 2);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Above the bounded post-stop crawl window, the latch expires and normal
+    // Sequential-mode gear choice is respected again.
+    shifter.update_automatic_shifter(
+        input, 5, 900.0f, 2.01f, 0.0f, 0.0f, 1.0f,
+        false, 0.0f, false, 1, false, 6, config, coasting,
+        learner, quiet_log, context, 6.0f, 0.0f, 2);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_standstill_takeoff_respects_clutch_and_existing_shift_interlocks)
 {
     Config config; config.takeoff_gear = 2;

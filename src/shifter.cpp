@@ -50,6 +50,10 @@ constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
 // Require a short stable stop before correcting a tall gear. At 60 Hz this
 // is 100 ms; elapsed update-equivalents keep the debounce frame-rate neutral.
 constexpr float STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED = 6.0f;
+// Keep a confirmed stop actionable briefly after ETS2 reports Neutral and then
+// selects a tall launch gear while the truck has already begun to creep.
+constexpr float STANDSTILL_LAUNCH_GRACE_SPEED_MPS = 2.0f;
+constexpr float STANDSTILL_LAUNCH_GRACE_UPDATES = 180.0f;
 constexpr float POST_SHIFT_DRIVE_GRACE_UPDATES = 25.0f;
 constexpr float MULTI_UPSHIFT_STRONG_THROTTLE = 0.45f;
 constexpr float MULTI_UPSHIFT_MIN_SPEED_GAIN = 0.01f;
@@ -890,6 +894,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // Do not reopen ordinary shifting between the return-to-Sequential
         // keypress and successful queuing of the saved cruise-resume input.
         standstill_stable_updates_ = 0.0f;
+        standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
+        standstill_launch_gear_ = 0;
+        standstill_launch_grace_updates_ = 0.0f;
         return;
     }
 
@@ -902,37 +910,110 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             coasting.start_restore_if_needed(
                 input, g, s, t, cruise, true, shift_in_progress_,
                 minimum_gear, effective_max_gear, config, logger, context);
+        // A protected Neutral restore owns its own gear selection. If no
+        // restore was started, retain the stop latch for the game's first
+        // forward-gear readback (which may already be above crawl speed).
+        if (coasting.is_restore_in_progress())
+        {
+            standstill_launch_correction_pending_ = false;
+            standstill_neutral_seen_ = false;
+            standstill_launch_gear_ = 0;
+            standstill_launch_grace_updates_ = 0.0f;
+        }
         return;
     }
 
     if (coasting.is_restore_in_progress())
     {
         standstill_stable_updates_ = 0.0f;
+        standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
+        standstill_launch_gear_ = 0;
+        standstill_launch_grace_updates_ = 0.0f;
         return;
     }
 
-    // The telemetry layer already validates freshness; reject invalid gears
-    // locally too, so no stop correction can ever target Neutral or Reverse.
-    if (g < 1 || g > effective_max_gear)
+    // Neutral is a valid observation during a stop, not a reason to discard
+    // the stop debounce. Reverse and out-of-range gears remain hard interlocks.
+    if (g < 0 || g > effective_max_gear)
     {
         standstill_stable_updates_ = 0.0f;
+        standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
+        standstill_launch_gear_ = 0;
+        standstill_launch_grace_updates_ = 0.0f;
         return;
     }
 
+    const float safe_elapsed_updates =
+        std::isfinite(elapsed_updates)
+            ? std::clamp(elapsed_updates, 0.0f, 15.0f)
+            : 0.0f;
     const bool at_standstill =
         std::isfinite(s) && std::fabs(s) <= STANDSTILL_SPEED_THRESHOLD;
+    const int safe_maximum_gear = std::max(1, effective_max_gear);
+    const bool valid_start_gear =
+        selected_start_gear >= 1 && selected_start_gear <= safe_maximum_gear;
+
     if (at_standstill)
     {
-        const float safe_elapsed_updates =
-            std::isfinite(elapsed_updates)
-                ? std::clamp(elapsed_updates, 0.0f, 15.0f)
-                : 0.0f;
         standstill_stable_updates_ += safe_elapsed_updates;
+        if (g == 0)
+            standstill_neutral_seen_ = true;
+
+        // Only a stable stop that actually passed through Neutral gets the
+        // post-stop crawl grace. Ordinary forward-gear stops retain their
+        // historical one-step-at-a-time standstill behaviour.
+        if (standstill_neutral_seen_ && valid_start_gear &&
+            standstill_stable_updates_ >=
+                STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
+        {
+            const bool newly_latched =
+                !standstill_launch_correction_pending_ ||
+                standstill_launch_gear_ != selected_start_gear;
+            standstill_launch_correction_pending_ = true;
+            standstill_launch_gear_ = selected_start_gear;
+            standstill_launch_grace_updates_ =
+                STANDSTILL_LAUNCH_GRACE_UPDATES;
+
+            if (newly_latched && config.shift_logging && logger)
+            {
+                char message[192];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: confirmed stop latched launch gear %d for post-stop correction.",
+                    standstill_launch_gear_);
+                logger(message);
+            }
+        }
     }
     else
     {
         standstill_stable_updates_ = 0.0f;
+        if (standstill_launch_correction_pending_)
+        {
+            standstill_launch_grace_updates_ = std::max(
+                0.0f, standstill_launch_grace_updates_ - safe_elapsed_updates);
+            if (!std::isfinite(s) ||
+                std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS ||
+                standstill_launch_grace_updates_ <= 0.0f)
+            {
+                standstill_launch_correction_pending_ = false;
+                standstill_neutral_seen_ = false;
+                standstill_launch_gear_ = 0;
+                standstill_launch_grace_updates_ = 0.0f;
+            }
+        }
+        else
+        {
+            standstill_neutral_seen_ = false;
+        }
     }
+
+    // Neutral may latch a confirmed stop, but it is never a correction target.
+    // Wait for the game's first forward-gear readback before issuing a shift.
+    if (g == 0)
+        return;
 
     // A selected step must be acknowledged before another can be sent.
     if (shift_in_progress_)
@@ -941,56 +1022,83 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool is_coasting =
         !throttle_active && !effective_power_request && !manual_brake_active;
 
-    if (at_standstill)
+    // A stop can be followed by a Neutral sample and then a too-tall game
+    // takeoff selection just after the 0.50 m/s standstill boundary. Keep the
+    // remembered launch gear actionable for a short, low-speed grace window.
+    const bool post_stop_launch_grace =
+        standstill_launch_correction_pending_ &&
+        !at_standstill &&
+        std::isfinite(s) &&
+        std::fabs(s) <= STANDSTILL_LAUNCH_GRACE_SPEED_MPS &&
+        standstill_launch_grace_updates_ > 0.0f;
+    if (at_standstill || post_stop_launch_grace)
     {
-        const int safe_maximum_gear = std::max(1, effective_max_gear);
-        // The driver chooses the launch gear in-game before starting the
-        // engine. Use that captured selection; if none was observed, leave
-        // the game's current gear untouched instead of forcing first gear.
-        const int takeoff_gear =
-            selected_start_gear >= 1 &&
-                    selected_start_gear <= safe_maximum_gear
-                ? selected_start_gear
-                : g;
-        // Effective clutch can be released automatically by the game at a
-        // stop. Use the physical player-pedal channel for this one interlock;
-        // if it is unavailable/stale, fall back conservatively to effective clutch.
-        const float stop_clutch_input =
-            std::isfinite(driver_clutch_input) &&
-            driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
-                ? driver_clutch_input
-                : clutch;
-        if (stop_clutch_input > 0.10f ||
-            standstill_stable_updates_ <
-                STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
-            return;
+        const int takeoff_gear = standstill_launch_correction_pending_
+            ? std::clamp(standstill_launch_gear_, 1, safe_maximum_gear)
+            : (valid_start_gear ? selected_start_gear : g);
 
-        const int gear_direction =
-            g > takeoff_gear ? -1 : (g < takeoff_gear ? 1 : 0);
-        const auto command = gear_direction < 0
-            ? InputDevice::Command::gear_down
-            : InputDevice::Command::gear_up;
-        if (gear_direction != 0 && input.request_command(command))
+        if (g == takeoff_gear)
         {
-            shift_in_progress_ = true;
-            requested_gear_ = g + gear_direction;
-            shift_purpose_ = ShiftPurpose::automatic;
-            shift_wait_updates_ = 0.0f;
-            set_multi_shift_active(false, 0);
-
-            if (config.shift_logging && logger)
-            {
-                char message[208];
-                std::snprintf(
-                    message, sizeof(message),
-                    "EcoDrive: STANDSTILL TAKEOFF gear correction %d -> %d | startup-selected gear %d | stable stop %.0f updates",
-                    g, requested_gear_, takeoff_gear, standstill_stable_updates_);
-                logger(message);
-            }
+            standstill_launch_correction_pending_ = false;
+            standstill_neutral_seen_ = false;
+            standstill_launch_gear_ = 0;
+            standstill_launch_grace_updates_ = 0.0f;
+            // At a full stop, retain the old hold behaviour: normal shifting
+            // must not immediately undo the launch-gear decision.
+            if (at_standstill)
+                return;
         }
-        // Do not upshift from a stop or let ordinary logic undo the correction.
-        return;
+        else
+        {
+            // Effective clutch can be released automatically by the game at
+            // a stop. Use the physical player-pedal channel for this one
+            // interlock; if unavailable/stale, retain the conservative
+            // effective-clutch fallback.
+            const float stop_clutch_input =
+                std::isfinite(driver_clutch_input) &&
+                driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
+                    ? driver_clutch_input
+                    : clutch;
+            if (stop_clutch_input > 0.10f ||
+                (at_standstill &&
+                 standstill_stable_updates_ <
+                     STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED))
+                return;
+
+            const int gear_direction =
+                g > takeoff_gear ? -1 : (g < takeoff_gear ? 1 : 0);
+            const auto command = gear_direction < 0
+                ? InputDevice::Command::gear_down
+                : InputDevice::Command::gear_up;
+            if (gear_direction != 0 && input.request_command(command))
+            {
+                shift_in_progress_ = true;
+                requested_gear_ = g + gear_direction;
+                shift_purpose_ = ShiftPurpose::automatic;
+                shift_wait_updates_ = 0.0f;
+                set_multi_shift_active(false, 0);
+
+                if (config.shift_logging && logger)
+                {
+                    char message[224];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "EcoDrive: STANDSTILL TAKEOFF gear correction %d -> %d | launch gear %d | %s | %.0f grace updates",
+                        g, requested_gear_, takeoff_gear,
+                        post_stop_launch_grace ? "post-stop crawl recovery" : "stable standstill",
+                        standstill_launch_grace_updates_);
+                    logger(message);
+                }
+            }
+            // Keep the correction exclusive until the launch gear is reached
+            // or the short post-stop grace expires.
+            return;
+        }
     }
+
+    // Neutral is allowed to hold the stop latch but is never a gear target.
+    if (g < 1 || g > effective_max_gear)
+        return;
 
     if (minimum_gear_locked && minimum_gear >= 1 &&
         minimum_gear <= effective_max_gear &&
@@ -2405,6 +2513,10 @@ void Shifter::reset()
     shift_purpose_ = ShiftPurpose::none;
     shift_wait_updates_ = 0;
     standstill_stable_updates_ = 0.0f;
+    standstill_launch_correction_pending_ = false;
+    standstill_neutral_seen_ = false;
+    standstill_launch_gear_ = 0;
+    standstill_launch_grace_updates_ = 0.0f;
     set_multi_shift_active(false, 0);
     reset_multi_upshift_burst_state();
     multi_upshift_waiting_target_ = 0;
