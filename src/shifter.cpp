@@ -318,9 +318,14 @@ bool find_multi_upshift_plan(
             ? context.rpm_limit
             : 2300.0f;
     constexpr float MINIMUM_POWER_SHIFT_LANDING_RPM = 950.0f;
+    // The ecodrive16 New Actros ratios put 2->5 and 3->6 just below 950 RPM
+    // at the live-speed validation point. Permit only these low-gear,
+    // three-pulse power shifts a small 25 RPM relaxation; all other bursts
+    // retain the established 950 RPM floor.
+    constexpr float LOW_GEAR_THREE_STEP_LANDING_RPM = 925.0f;
     constexpr float ENGINE_RPM_SAFETY_MARGIN = 300.0f;
     const float landing_ceiling = rpm_limit - ENGINE_RPM_SAFETY_MARGIN;
-    if (landing_ceiling <= MINIMUM_POWER_SHIFT_LANDING_RPM)
+    if (landing_ceiling <= LOW_GEAR_THREE_STEP_LANDING_RPM)
     {
         rejection_reason = "engine RPM limit leaves no safe landing window";
         return false;
@@ -372,12 +377,21 @@ bool find_multi_upshift_plan(
             continue;
         }
 
+        // Only a three-pulse burst starting in gears 2 or 3 receives the
+        // narrowly relaxed floor. Two-pulse bursts and higher-gear three-step
+        // candidates retain the original 950 RPM power-shift minimum.
+        const float candidate_minimum_landing_rpm =
+            (current_gear >= 2 && current_gear <= 3 &&
+             candidate == current_gear + 3)
+                ? LOW_GEAR_THREE_STEP_LANDING_RPM
+                : MINIMUM_POWER_SHIFT_LANDING_RPM;
+
         // Derive a candidate-specific source RPM from the actual ratio step.
         // Never tie the power-shift landing floor to downshift_rpm.
         const float minimum_trigger_rpm = std::max(
             {upshift_rpm + 150.0f,
              config.skip_upshift_rpm,
-             MINIMUM_POWER_SHIFT_LANDING_RPM / ratio_factor});
+             candidate_minimum_landing_rpm / ratio_factor});
         const float maximum_trigger_rpm = std::min(
             landing_ceiling,
             landing_ceiling / ratio_factor);
@@ -392,7 +406,7 @@ bool find_multi_upshift_plan(
         const float predicted_landing =
             minimum_trigger_rpm * ratio_factor;
         if (!std::isfinite(predicted_landing) ||
-            predicted_landing < MINIMUM_POWER_SHIFT_LANDING_RPM ||
+            predicted_landing < candidate_minimum_landing_rpm ||
             predicted_landing > landing_ceiling)
         {
             saw_infeasible_window = true;
@@ -406,7 +420,7 @@ bool find_multi_upshift_plan(
             const float speed_landing =
                 context.calculate_engine_rpm(candidate, speed);
             if (!std::isfinite(speed_landing) ||
-                speed_landing < MINIMUM_POWER_SHIFT_LANDING_RPM ||
+                speed_landing < candidate_minimum_landing_rpm ||
                 speed_landing > landing_ceiling)
             {
                 saw_infeasible_window = true;
@@ -421,7 +435,7 @@ bool find_multi_upshift_plan(
 
         plan.target_gear = candidate;
         plan.trigger_rpm = minimum_trigger_rpm;
-        plan.minimum_landing_rpm = MINIMUM_POWER_SHIFT_LANDING_RPM;
+        plan.minimum_landing_rpm = candidate_minimum_landing_rpm;
         plan.maximum_landing_rpm = landing_ceiling;
         rejection_reason = nullptr;
         return true;
