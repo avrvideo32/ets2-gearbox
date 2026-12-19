@@ -11,6 +11,9 @@
 #include "telemetry.h"
 #include "telemetry_trace.h"
 #include "time_source.h"
+#include "file_logger.h"
+#include "file_path_utils.h"
+#include "persistence_store.h"
 #include "scssdk_input.h"
 #include "scssdk_telemetry.h"
 #include "common/scssdk_telemetry_common_configs.h"
@@ -2924,31 +2927,240 @@ TEST_CASE(learning_profile_key_separates_truck_and_transmission_configuration)
     CHECK(learning_profile_key("", 4, 3.2f, ratios).empty());
 }
 
-TEST_CASE(pending_learning_saves_keep_latest_snapshot_until_writer_succeeds)
+TEST_CASE(persistence_store_resolves_module_relative_paths_and_keeps_file_identities_separate)
 {
-    PendingLearningSaves pending;
-    pending.remember("truck-A.dat", "older snapshot");
-    pending.remember("truck-A.dat", "latest snapshot");
-    pending.remember("truck-B.dat", "truck B snapshot");
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_persistence_paths";
+    const std::filesystem::path plugins = root / "plugins";
+    const std::filesystem::path executable = root / "game" / "ets2.exe";
+    std::filesystem::create_directories(plugins);
+    std::filesystem::create_directories(executable.parent_path());
 
-    CHECK_EQ(pending.size(), 2u);
-    CHECK(pending.find("truck-A.dat") != nullptr);
-    CHECK_EQ(*pending.find("truck-A.dat"), std::string("latest snapshot"));
+    const std::string module_path = (plugins / "ecodrive.dll").u8string();
+    const std::string executable_path = executable.u8string();
+    const PersistenceStore store(module_path, executable_path);
 
-    const std::size_t first_saved = pending.retry(
-        [](const std::string& path, const std::string& contents) {
-            return path == "truck-B.dat" && contents == "truck B snapshot";
+    CHECK_EQ(
+        store.log_file_path(),
+        (plugins / "ecodrive.log").u8string());
+    CHECK_EQ(
+        store.truck_knowledge_path(),
+        (plugins / "ecodrive-trucks.dat").u8string());
+
+    const std::string profile_path =
+        store.learning_path_for_id("truck-A|gearbox=12-speed");
+    CHECK(!profile_path.empty());
+    CHECK(profile_path != store.truck_knowledge_path());
+    CHECK(profile_path.find("ecodrive-learning-") != std::string::npos);
+
+    const PersistenceStore renamed_module(
+        (plugins / "my-renamed-plugin.dll").u8string(), executable_path);
+    CHECK_EQ(
+        renamed_module.learning_path_for_id("truck-A|gearbox=12-speed"),
+        profile_path);
+    CHECK_EQ(renamed_module.log_file_path(), store.log_file_path());
+
+    const auto legacy = store.legacy_learning_paths_for_id("truck-A");
+    CHECK_EQ(legacy.size(), 2u);
+    CHECK_EQ(
+        legacy[0],
+        (plugins / legacy_learning_file_name_for_id("truck-A")).u8string());
+    CHECK_EQ(
+        legacy[1],
+        (executable.parent_path() /
+         learning_file_name_for_id("truck-A")).u8string());
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE(persistence_store_reads_and_atomically_writes_paths_longer_than_max_path)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_persistence_long_path";
+    std::filesystem::path long_directory = root;
+    for (int i = 0; i < 8; ++i)
+        long_directory /= "nested_path_component_" + std::string(30, 'x');
+
+    const std::string long_directory_utf8 = long_directory.u8string();
+    std::filesystem::create_directories(
+        native_path_from_utf8(long_directory_utf8));
+
+    const PersistenceStore store(
+        (long_directory / "renamed-eco-plugin.dll").u8string(),
+        (root / "ets2.exe").u8string());
+    const std::string path = store.learning_path_for_id("long-path-truck-profile");
+
+    CHECK(path.size() > 260u);
+    CHECK(store.write_atomically(path, "long-path-snapshot"));
+    std::string loaded;
+    CHECK(store.read_file(path, loaded));
+    CHECK_EQ(loaded, std::string("long-path-snapshot"));
+
+    std::filesystem::remove_all(native_path_from_utf8(root.u8string()));
+}
+
+TEST_CASE(persistence_store_atomic_failure_preserves_previous_file_and_retries_snapshot)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_persistence_atomic_failure";
+    std::filesystem::create_directories(root);
+    const std::filesystem::path target = root / "truck-profile.dat";
+    const std::string target_utf8 = target.u8string();
+    {
+        std::ofstream original(target, std::ios::binary);
+        original << "previous-valid-snapshot";
+    }
+
+    const PersistenceStore store(
+        (root / "renamed-plugin.dll").u8string(),
+        (root / "ets2.exe").u8string());
+
+    // Deny FILE_SHARE_DELETE so the final atomic replacement fails on Windows.
+    // The failed save must leave the complete prior file untouched.
+    const std::filesystem::path native_target =
+        native_path_from_utf8(target_utf8);
+    HANDLE lock = CreateFileW(
+        native_target.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE);
+
+    CHECK(!store.write_atomically(target_utf8, "replacement-snapshot"));
+    {
+        std::ifstream input(target, std::ios::binary);
+        const std::string unchanged(
+            (std::istreambuf_iterator<char>(input)),
+            std::istreambuf_iterator<char>());
+        CHECK_EQ(unchanged, std::string("previous-valid-snapshot"));
+    }
+
+    store.remember_pending_snapshot(target_utf8, "deferred-latest-snapshot");
+    CHECK_EQ(store.pending_snapshot_count(), 1u);
+    CHECK_EQ(store.retry_pending_snapshots(), 0u);
+    CHECK_EQ(store.pending_snapshot_count(), 1u);
+
+    if (lock != INVALID_HANDLE_VALUE)
+        CloseHandle(lock);
+
+    CHECK_EQ(store.retry_pending_snapshots(), 1u);
+    CHECK_EQ(store.pending_snapshot_count(), 0u);
+    std::string recovered;
+    CHECK(store.read_file(target_utf8, recovered));
+    CHECK_EQ(recovered, std::string("deferred-latest-snapshot"));
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE(persistence_store_retries_pending_snapshots_in_stable_path_order)
+{
+    PersistenceStore store("C:\\plugins\\renamed.dll", "C:\\ets2.exe");
+    store.remember_pending_snapshot("z-profile.dat", "older");
+    store.remember_pending_snapshot("a-profile.dat", "first");
+    store.remember_pending_snapshot("z-profile.dat", "latest");
+
+    std::string pending;
+    CHECK(store.read_pending_snapshot("z-profile.dat", pending));
+    CHECK_EQ(pending, std::string("latest"));
+    CHECK_EQ(store.pending_snapshot_count(), 2u);
+
+    std::vector<std::string> attempts;
+    const std::size_t saved = store.retry_pending_snapshots(
+        [&attempts](const std::string& path, const std::string&)
+        {
+            attempts.push_back(path);
+            return path == "z-profile.dat";
         });
-    CHECK_EQ(first_saved, 1u);
-    CHECK_EQ(pending.size(), 1u);
-    CHECK(pending.find("truck-B.dat") == nullptr);
-    CHECK(pending.find("truck-A.dat") != nullptr);
-    CHECK_EQ(*pending.find("truck-A.dat"), std::string("latest snapshot"));
+    CHECK_EQ(saved, 1u);
+    CHECK_EQ(attempts.size(), 2u);
+    CHECK_EQ(attempts[0], std::string("a-profile.dat"));
+    CHECK_EQ(attempts[1], std::string("z-profile.dat"));
+    CHECK_EQ(store.pending_snapshot_count(), 1u);
+    CHECK(!store.read_pending_snapshot("z-profile.dat", pending));
+    CHECK(store.read_pending_snapshot("a-profile.dat", pending));
+    CHECK_EQ(pending, std::string("first"));
+}
 
-    const std::size_t recovered = pending.retry(
-        [](const std::string&, const std::string&) { return true; });
-    CHECK_EQ(recovered, 1u);
-    CHECK(pending.empty());
+TEST_CASE(file_logger_buffers_info_flushes_warnings_rotates_and_flushes_on_close)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_file_logger_rotation";
+    std::filesystem::create_directories(root);
+    const std::filesystem::path path = root / "ecodrive.log";
+    const std::string path_utf8 = path.u8string();
+    const std::uint64_t maximum_bytes = 512;
+
+    FileLogger logger;
+    CHECK(logger.open(path_utf8, maximum_bytes));
+    CHECK(logger.is_open());
+    CHECK_EQ(logger.buffered_message_count(), 0u);
+
+    CHECK(logger.write("one informational record"));
+    CHECK_EQ(logger.buffered_message_count(), 1u);
+    CHECK(logger.write("urgent warning record", FileLogSeverity::warning));
+    CHECK_EQ(logger.buffered_message_count(), 0u);
+
+    for (int i = 0; i < 40; ++i)
+        CHECK(logger.write(
+            "repeated diagnostic record large enough to exercise bounded rotation"));
+
+    CHECK(std::filesystem::exists(path.string() + ".previous"));
+    CHECK(logger.bytes_written() <= maximum_bytes);
+    CHECK(std::filesystem::file_size(path) <= maximum_bytes);
+    CHECK(std::filesystem::file_size(path.string() + ".previous") <= maximum_bytes);
+
+    logger.close();
+    CHECK(!logger.is_open());
+
+    std::ifstream current_file(path, std::ios::binary);
+    const std::string current(
+        (std::istreambuf_iterator<char>(current_file)),
+        std::istreambuf_iterator<char>());
+    CHECK(current.find("Telemetry Log Closed") != std::string::npos);
+    CHECK(std::filesystem::file_size(path) <= maximum_bytes);
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE(file_logger_rotation_failure_preserves_active_log_and_previous_backup)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "ecodrive_file_logger_rotation_failure";
+    std::filesystem::create_directories(root);
+    const std::filesystem::path path = root / "ecodrive.log";
+    const std::filesystem::path previous = root / "ecodrive.log.previous";
+    const std::string current_contents(180, 'L');
+    {
+        std::ofstream current(path, std::ios::binary);
+        current << current_contents;
+    }
+    std::filesystem::create_directories(previous);
+    {
+        std::ofstream sentinel(previous / "sentinel.txt", std::ios::binary);
+        sentinel << "previous-backup-must-survive";
+    }
+
+    FileLogger logger;
+    CHECK(!logger.open(path.u8string(), 128));
+    // Rotation is rejected, but the active file is reopened for append; neither
+    // valid file is removed or truncated by the failed backup replacement.
+    CHECK(logger.is_open());
+    {
+        std::ifstream current(path, std::ios::binary);
+        const std::string actual(
+            (std::istreambuf_iterator<char>(current)),
+            std::istreambuf_iterator<char>());
+        CHECK_EQ(actual, current_contents);
+    }
+    {
+        std::ifstream sentinel(previous / "sentinel.txt", std::ios::binary);
+        const std::string actual(
+            (std::istreambuf_iterator<char>(sentinel)),
+            std::istreambuf_iterator<char>());
+        CHECK_EQ(actual, std::string("previous-backup-must-survive"));
+    }
+    CHECK(!logger.last_error().empty());
+    logger.close();
+
+    std::filesystem::remove_all(root);
 }
 
 TEST_CASE(adaptive_learner_observation_waits_for_the_target_gear)
