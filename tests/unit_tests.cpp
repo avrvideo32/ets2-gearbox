@@ -13746,7 +13746,6 @@ TEST_CASE(telemetry_gearbox_mode_resync_consumes_rejected_tokens_and_requires_a_
     CHECK(TelemetryTestAccess::process_resync_request(telemetry, 1, 0.0f));
     CHECK(!TelemetryTestAccess::resync_required(telemetry));
 
-    scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
