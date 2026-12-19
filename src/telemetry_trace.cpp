@@ -201,13 +201,13 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
     write_json_float(output, frame.speed_delta_mps);
     output << ",\"effective_throttle\":";
     write_json_float(output, frame.effective_throttle);
-    output << ",\"driver_throttle_available\":";
+    output << ",\"driver_throttle\":";
     write_json_float(output, frame.driver_throttle);
     output << ",\"brake\":";
     write_json_float(output, frame.brake);
     output << ",\"effective_clutch\":";
     write_json_float(output, frame.effective_clutch);
-    output << ",\"driver_clutch_available\":";
+    output << ",\"driver_clutch\":";
     write_json_float(output, frame.driver_clutch);
     output << ",\"cruise_target_mps\":";
     write_json_float(output, frame.cruise_target_mps);
@@ -227,8 +227,8 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
         << '}';
 
     output << ",\"availability\":{"
-        << "\"driver_throttle\":" << (frame.driver_throttle_available ? "true" : "false")
-        << ",\"driver_clutch\":" << (frame.driver_clutch_available ? "true" : "false")
+        << "\"driver_throttle_available\":" << (frame.driver_throttle_available ? "true" : "false")
+        << ",\"driver_clutch_available\":" << (frame.driver_clutch_available ? "true" : "false")
         << ",\"fuel_available\":" << (frame.fuel_available ? "true" : "false")
         << ",\"acceleration_available\":" << (frame.acceleration_available ? "true" : "false")
         << ",\"cruise_available\":" << (frame.cruise_available ? "true" : "false")
