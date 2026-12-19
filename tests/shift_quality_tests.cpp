@@ -13,6 +13,7 @@ bool run_observation(
     float end_speed,
     float rpm,
     float throttle,
+    int target_gear,
     float brake = 0.0f,
     int retarder = 0)
 {
