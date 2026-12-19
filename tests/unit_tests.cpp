@@ -13208,11 +13208,28 @@ TEST_CASE(cruise_sailing_phase_machine_distinguishes_abort_from_preserved_handof
     CHECK_EQ(
         coasting.sailing_phase(),
         ecodrive::SailingPhase::neutral_entry_pending);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 2u);
+    CHECK_EQ(event.value_bool.value, 0);
+
     coasting.on_shift_confirmed(
         input, ecodrive::ShiftPurpose::neutralize, 0, 6, config, quiet_log);
     CHECK_EQ(
         coasting.sailing_phase(),
         ecodrive::SailingPhase::neutral_sailing);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
 
     // A telemetry-only reset preserves the real Automatic handoff contract.
     coasting.reset();
