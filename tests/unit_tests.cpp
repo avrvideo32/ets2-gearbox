@@ -184,6 +184,14 @@ void quiet_log(const char*)
 {
 }
 
+std::vector<std::string> g_config_log_messages;
+
+SCSAPI_VOID capture_config_log(const scs_log_type_t, const scs_string_t message)
+{
+    if (message)
+        g_config_log_messages.emplace_back(message);
+}
+
 PowertrainContext standard_powertrain()
 {
     PowertrainContext context;
@@ -2454,6 +2462,49 @@ TEST_CASE(telemetry_registration_requires_unregister_functions_for_rollback_safe
 }
 
 
+
+TEST_CASE(config_reports_requested_and_effective_values_once_per_load)
+{
+    g_config_log_messages.clear();
+    Config config;
+    std::stringstream input(
+        "upshift_rpm=4000\\n"
+        "cruise_economy_min_rpm=800\\n"
+        "max_forward_gear=40\\n"
+        "telemetry_logging=true\\n"
+        "shift_logging=false\\n"
+        "logging_level=shifts\\n");
+    CHECK(config.load_from_stream(input, capture_config_log));
+
+    CHECK_NEAR(config.upshift_rpm, 2500.0f, 0.001f);
+    CHECK_NEAR(config.cruise_economy_min_rpm, 950.0f, 0.001f);
+    CHECK_EQ(config.max_forward_gear, 32);
+    CHECK(!config.telemetry_logging);
+    CHECK(config.shift_logging);
+
+    const auto count_matching = [](const std::string& needle)
+    {
+        return std::count_if(
+            g_config_log_messages.begin(), g_config_log_messages.end(),
+            [&](const std::string& message)
+            {
+                return message.find(needle) != std::string::npos;
+            });
+    };
+    CHECK_EQ(count_matching("upshift_rpm requested"), 1);
+    CHECK_EQ(count_matching("cruise_economy_min_rpm requested"), 1);
+    CHECK_EQ(count_matching("max_forward_gear requested"), 1);
+    CHECK_EQ(count_matching("telemetry_logging requested 'true', effective false"), 1);
+    CHECK_EQ(count_matching("shift_logging requested 'false', effective true"), 1);
+
+    g_config_log_messages.clear();
+    std::stringstream in_range(
+        "upshift_rpm=1200\\n"
+        "cruise_economy_min_rpm=1000\\n"
+        "max_forward_gear=16\\n");
+    CHECK(config.load_from_stream(in_range, capture_config_log));
+    CHECK_EQ(count_matching("requested"), 0);
+}
 
 TEST_CASE(config_load_from_stream_rolls_back_after_a_partial_read_failure)
 {
