@@ -861,8 +861,12 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     // Reaching the saved cruise speed is not an exit condition: the driver
     // remains in Neutral until a pedal/power request. Cruise may be resumed
     // only when the caller explicitly authorizes it for a forced safety exit.
+    // This flag is supplied only for a physical-pedal or cruise-torque-demand
+    // exit from managed cruise sailing. Keep the legacy resume behavior by
+    // default, but allow drivers to return to full manual control instead.
     const bool cruise_resume_requested =
-        force_restore && resume_cruise_on_forced_restore;
+        force_restore && resume_cruise_on_forced_restore &&
+        config.cruise_sailing_resume_cruise_after_demand;
     resume_cruise_after_restore_ =
         has_cruise_memory && !cruise_active && cruise_resume_requested;
     cruise_resume_wait_logged_ = false;
