@@ -623,7 +623,7 @@ public:
         {
             const double deviation = std::sqrt(std::max(
                 0.0, performance.acceleration_variance));
-            const float outlier_limit = std::max(0.75f, deviation * 4.0f);
+            const double outlier_limit = std::max(0.75, deviation * 4.0);
             if (std::fabs(
                     acceleration_mps2 -
                     performance.quality_mean_acceleration_mps2) > outlier_limit)
