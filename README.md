@@ -69,7 +69,7 @@ Gear-up/down and transmission-mode keys are optional for manual driving or manua
 
 Edit `ecodrive.cfg` beside the DLL. The plugin checks for file changes periodically and reloads settings while the game is running.
 
-The generated configuration is the authoritative list of defaults. For descriptions, clamping ranges, and feature conditions, see **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
+The generated configuration is the authoritative list of defaults. For descriptions, clamping ranges, and feature conditions, see **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**. If ETS2's actual gearbox mode may have diverged after an interrupted Automatic handoff, use the documented `gearbox_mode_resync_request` procedure only after stopping and manually confirming Sequential plus a forward gear; it is an acknowledgement, not a mode-toggle command.
 
 For optional diagnostic capture, set `telemetry_trace_enabled=true`. EcoDrive writes `ecodrive-trace.jsonl` beside the DLL, with the build identifier, truck/transmission data, telemetry freshness/availability, controller state, configuration snapshot, and semantic input events actually emitted to SCS. The default is off. `telemetry_trace_max_file_mb` controls the 1–64 MB cap (default 16 MB); each new capture rotates the previous file to `ecodrive-trace.jsonl.previous`. Frames are queued to a bounded background writer and flushed every 60 frames. If the file limit or the bounded queue is reached, recording stops and logs a warning rather than silently dropping trace frames. Disable and re-enable tracing to start a new capture.
 
