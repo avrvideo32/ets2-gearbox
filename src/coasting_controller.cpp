@@ -203,9 +203,15 @@ void CoastingController::set_restore_in_progress(bool v)
 void CoastingController::set_post_neutral_recovery(bool v)
 {
     if (v)
+    {
         transition_sailing_phase(SailingPhase::post_neutral_recovery);
-    else if (is_post_neutral_recovery())
+    }
+    else if (sailing_phase_ == SailingPhase::post_neutral_recovery)
+    {
         transition_sailing_phase(SailingPhase::completed);
+    }
+    // A caller clearing the post-neutral gate must not discard a cruise
+    // resume that is still waiting for the input device to accept its key.
 }
 
 void CoastingController::on_throttle_sample(float sim_throttle, float driver_throttle, int current_gear, bool shift_in_progress, const Config& config, float elapsed_updates)
