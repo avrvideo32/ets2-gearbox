@@ -2618,6 +2618,11 @@ TEST_CASE(config_reload_waits_for_file_size_and_timestamp_to_stabilize)
 TEST_CASE(config_defaults_match_the_documented_baseline)
 {
     Config config;
+    CHECK(!config.high_throttle_upshift_enabled);
+    CHECK_NEAR(config.high_throttle_upshift_throttle, 0.70f, 0.001f);
+    CHECK_NEAR(config.high_throttle_upshift_rpm, 1550.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_rpm, 0.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_max_cargo_kg, 50000.0f, 0.001f);
     CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
     CHECK_NEAR(config.downshift_rpm, 900.0f, 0.001f);
     CHECK_NEAR(config.min_upshift_throttle, 0.10f, 0.001f);
@@ -2684,6 +2689,11 @@ TEST_CASE(config_parser_rejects_malformed_and_non_finite_values)
         "upshift_rpm=nan\n"
         "downshift_rpm=900rpm\n"
         "min_upshift_throttle=inf\n"
+        "high_throttle_upshift_enabled=perhaps\n"
+        "high_throttle_upshift_throttle=nan\n"
+        "high_throttle_upshift_rpm=1550rpm\n"
+        "skip_upshift_rpm=inf\n"
+        "skip_upshift_max_cargo_kg=heavy\n"
         "automatic_shift_cooldown_ms=250ms\n"
         "multi_upshift_enabled=maybe\n"
         "restore_wait_updates=3xyz\n");
@@ -2692,6 +2702,11 @@ TEST_CASE(config_parser_rejects_malformed_and_non_finite_values)
     CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
     CHECK_NEAR(config.downshift_rpm, 900.0f, 0.001f);
     CHECK_NEAR(config.min_upshift_throttle, 0.10f, 0.001f);
+    CHECK(!config.high_throttle_upshift_enabled);
+    CHECK_NEAR(config.high_throttle_upshift_throttle, 0.70f, 0.001f);
+    CHECK_NEAR(config.high_throttle_upshift_rpm, 1550.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_rpm, 0.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_max_cargo_kg, 50000.0f, 0.001f);
     CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
     CHECK(config.multi_upshift_enabled);
     CHECK_EQ(config.restore_wait_updates, 2u);
@@ -2722,6 +2737,11 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
         "upshift_rpm=10000\n"
         "downshift_rpm=3000\n"
         "min_upshift_throttle=2\n"
+        "high_throttle_upshift_enabled=true\n"
+        "high_throttle_upshift_throttle=5\n"
+        "high_throttle_upshift_rpm=3000\n"
+        "skip_upshift_rpm=3000\n"
+        "skip_upshift_max_cargo_kg=200000\n"
         "restore_throttle=-1\n"
         "max_forward_gear=99\n"
         "takeoff_gear=0\n"
@@ -2741,6 +2761,11 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
     CHECK_NEAR(config.upshift_rpm, 2500.0f, 0.001f);
     CHECK_NEAR(config.downshift_rpm, 2000.0f, 0.001f);
     CHECK_NEAR(config.min_upshift_throttle, 1.0f, 0.001f);
+    CHECK(config.high_throttle_upshift_enabled);
+    CHECK_NEAR(config.high_throttle_upshift_throttle, 1.0f, 0.001f);
+    CHECK_NEAR(config.high_throttle_upshift_rpm, 2000.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_rpm, 2200.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_max_cargo_kg, 100000.0f, 0.001f);
     CHECK_NEAR(config.restore_throttle, 0.01f, 0.001f);
     CHECK_EQ(config.max_forward_gear, 32);
     CHECK_EQ(config.takeoff_gear, 1);
@@ -9577,6 +9602,90 @@ TEST_CASE(shifter_strong_acceleration_keeps_normal_upshift_in_the_economy_band)
         config, at_threshold_coasting, at_threshold_learner,
         quiet_log, context);
     CHECK(at_threshold_shifter.is_shift_in_progress());
+}
+
+TEST_CASE(shifter_high_throttle_upshift_allowance_is_opt_in_and_bounded)
+{
+    Config config;
+    config.multi_upshift_enabled = false;
+    config.high_throttle_upshift_enabled = true;
+    config.high_throttle_upshift_throttle = 0.70f;
+    config.high_throttle_upshift_rpm = 1550.0f;
+    const PowertrainContext context = standard_powertrain();
+
+    Shifter below_shifter;
+    InputDevice below_input;
+    CoastingController below_coasting;
+    AdaptiveLearner below_learner;
+    below_shifter.update_automatic_shifter(
+        below_input, 3, 1500.0f, 15.0f, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, below_coasting, below_learner, quiet_log, context);
+    CHECK(!below_shifter.is_shift_in_progress());
+
+    Shifter at_shifter;
+    InputDevice at_input;
+    CoastingController at_coasting;
+    AdaptiveLearner at_learner;
+    at_shifter.update_automatic_shifter(
+        at_input, 3, 1551.0f, 15.0f, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, at_coasting, at_learner, quiet_log, context);
+    CHECK(at_shifter.is_shift_in_progress());
+    CHECK_EQ(at_shifter.requested_gear(), 4);
+}
+
+TEST_CASE(shifter_skip_upshift_rpm_setting_delays_burst_without_delaying_adjacent_shifts)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 7;
+    config.skip_upshift_rpm = 2100.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.1f, 0.95f
+    };
+
+    shifter.update_automatic_shifter(
+        input, 4, 1900.0f, 20.0f, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 7,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
+}
+
+TEST_CASE(shifter_skip_upshift_respects_cargo_limit_and_falls_back_to_adjacent)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 7;
+    config.skip_upshift_max_cargo_kg = 15000.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {
+        4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.1f, 0.95f
+    };
+    context.cargo_mass_kg = 20991.0f;
+
+    shifter.update_automatic_shifter(
+        input, 4, 1900.0f, 20.0f, 0.10f, 0.80f, 0.0f,
+        false, 0.0f, true, 1, false, 7,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
 }
 
 TEST_CASE(shifter_caps_normal_upshift_threshold_at_1300_rpm)

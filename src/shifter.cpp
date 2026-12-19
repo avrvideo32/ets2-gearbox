@@ -275,6 +275,12 @@ bool find_multi_upshift_plan(
         rejection_reason = "strong-throttle gate not met";
         return false;
     }
+    if (std::isfinite(context.cargo_mass_kg) &&
+        context.cargo_mass_kg > config.skip_upshift_max_cargo_kg)
+    {
+        rejection_reason = "cargo mass exceeds skip-upshift limit";
+        return false;
+    }
     if (speed_delta < MULTI_UPSHIFT_MIN_SPEED_GAIN)
     {
         rejection_reason = "positive-speed-trend gate not met";
@@ -343,8 +349,9 @@ bool find_multi_upshift_plan(
         // Derive a candidate-specific source RPM from the actual ratio step.
         // Never tie the power-shift landing floor to downshift_rpm.
         const float minimum_trigger_rpm = std::max(
-            upshift_rpm + 150.0f,
-            MINIMUM_POWER_SHIFT_LANDING_RPM / ratio_factor);
+            {upshift_rpm + 150.0f,
+             config.skip_upshift_rpm,
+             MINIMUM_POWER_SHIFT_LANDING_RPM / ratio_factor});
         const float maximum_trigger_rpm = std::min(
             landing_ceiling,
             landing_ceiling / ratio_factor);
@@ -1294,6 +1301,14 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const float normal_upshift_rpm = std::clamp(
         config.upshift_rpm + cargo_rpm_bias + learned_upshift_rpm_bias,
         950.0f, 1300.0f);
+    // High-throttle RPM allowance is a separate opt-in policy. It never
+    // changes the ordinary economy threshold or the cruise-economy floor.
+    const bool high_throttle_upshift =
+        config.high_throttle_upshift_enabled &&
+        t >= config.high_throttle_upshift_throttle;
+    const float effective_normal_upshift_rpm = high_throttle_upshift
+        ? std::max(normal_upshift_rpm, config.high_throttle_upshift_rpm)
+        : normal_upshift_rpm;
     
     const bool exact_landing_ok =
         g >= effective_max_gear ||
@@ -1310,7 +1325,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         g < effective_max_gear &&
         load_downshift_upshift_block_updates_ == 0 &&
         elapsed_shift_ms >= static_cast<long long>(config.automatic_shift_cooldown_ms) &&
-        r >= normal_upshift_rpm &&
+        r >= effective_normal_upshift_rpm &&
         t >= config.min_upshift_throttle &&
         !manual_brake_active &&
         !engine_brake_active &&
@@ -1322,7 +1337,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         const char* rejection_reason = nullptr;
         const bool has_burst_plan = find_multi_upshift_plan(
             g, effective_max_gear, r, s, speed_delta, t,
-            normal_upshift_rpm, config, context, plan, rejection_reason);
+            effective_normal_upshift_rpm, config, context, plan, rejection_reason);
 
         if (has_burst_plan && plan.target_gear > g + 1)
         {

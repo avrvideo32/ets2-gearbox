@@ -93,11 +93,17 @@ void Config::set_defaults()
     upshift_rpm = 1200.0f;
     downshift_rpm = 900.0f;
     min_upshift_throttle = 0.10f;
+    high_throttle_upshift_enabled = false;
+    high_throttle_upshift_throttle = 0.70f;
+    high_throttle_upshift_rpm = 1550.0f;
     automatic_shift_cooldown_ms = 250;
     max_forward_gear = 16;
     takeoff_gear = 1;
     multi_upshift_enabled = true;
     multi_upshift_max_gear = 16;
+    // Zero preserves the existing ratio-derived skip-shift trigger.
+    skip_upshift_rpm = 0.0f;
+    skip_upshift_max_cargo_kg = 50000.0f;
     in_gear_coasting_enabled = true;
     cruise_sailing_enabled = true;
     coast_downshift_gears = 2;
@@ -139,11 +145,16 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "upshift_rpm=1200\n"
          << "downshift_rpm=900\n"
          << "min_upshift_throttle=0.10\n"
+         << "high_throttle_upshift_enabled=false\n"
+         << "high_throttle_upshift_throttle=0.70\n"
+         << "high_throttle_upshift_rpm=1550\n"
          << "automatic_shift_cooldown_ms=250\n\n"
          << "max_forward_gear=16\n"
          << "takeoff_gear=1\n"
          << "multi_upshift_enabled=true\n"
-         << "multi_upshift_max_gear=16\n\n"
+         << "multi_upshift_max_gear=16\n"
+         << "skip_upshift_rpm=0\n"
+         << "skip_upshift_max_cargo_kg=50000\n\n"
          << "in_gear_coasting_enabled=true\n"
          << "cruise_sailing_enabled=true\n"
          << "coast_downshift_gears=2\n"
@@ -424,11 +435,16 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         if (key == "upshift_rpm") parse_checked(parse_float(value, upshift_rpm), key);
         else if (key == "downshift_rpm") parse_checked(parse_float(value, downshift_rpm), key);
         else if (key == "min_upshift_throttle") parse_checked(parse_float(value, min_upshift_throttle), key);
+        else if (key == "high_throttle_upshift_enabled") parse_checked(parse_bool(value, high_throttle_upshift_enabled), key);
+        else if (key == "high_throttle_upshift_throttle") parse_checked(parse_float(value, high_throttle_upshift_throttle), key);
+        else if (key == "high_throttle_upshift_rpm") parse_checked(parse_float(value, high_throttle_upshift_rpm), key);
         else if (key == "automatic_shift_cooldown_ms") parse_checked(parse_unsigned(value, automatic_shift_cooldown_ms), key);
         else if (key == "max_forward_gear") parse_checked(parse_int(value, max_forward_gear), key);
         else if (key == "takeoff_gear") parse_checked(parse_int(value, takeoff_gear), key);
         else if (key == "multi_upshift_enabled") parse_checked(parse_bool(value, multi_upshift_enabled), key);
         else if (key == "multi_upshift_max_gear") parse_checked(parse_int(value, multi_upshift_max_gear), key);
+        else if (key == "skip_upshift_rpm") parse_checked(parse_float(value, skip_upshift_rpm), key);
+        else if (key == "skip_upshift_max_cargo_kg") parse_checked(parse_float(value, skip_upshift_max_cargo_kg), key);
         else if (key == "neutral_coasting_enabled")
         {
             const bool valid = parse_bool(value, legacy_neutral_coasting_value);
@@ -544,6 +560,10 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     }
 
     min_upshift_throttle = std::clamp(min_upshift_throttle, 0.01f, 1.0f);
+    high_throttle_upshift_throttle = std::clamp(high_throttle_upshift_throttle, 0.10f, 1.0f);
+    high_throttle_upshift_rpm = std::clamp(high_throttle_upshift_rpm, 1200.0f, 2000.0f);
+    skip_upshift_rpm = std::clamp(skip_upshift_rpm, 0.0f, 2200.0f);
+    skip_upshift_max_cargo_kg = std::clamp(skip_upshift_max_cargo_kg, 0.0f, 100000.0f);
     restore_throttle = std::clamp(restore_throttle, 0.01f, 1.0f);
     max_forward_gear = std::clamp(max_forward_gear, 1, 32);
     takeoff_gear = std::clamp(takeoff_gear, 1, 8);
