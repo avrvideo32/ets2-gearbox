@@ -1919,9 +1919,6 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const int saved_restore_minimum = restore_minimum_gear_;
     const float saved_cruise_speed = remembered_cruise_speed_;
     const float saved_cruise_entry_hold = cruise_sailing_entry_hold_updates_;
-    const float saved_sailing_overspeed_updates = neutral_sailing_overspeed_updates_;
-    const float saved_sailing_brake_updates = neutral_sailing_brake_updates_;
-    const float saved_sailing_retarder_updates = neutral_sailing_retarder_updates_;
     const float saved_neutral_entry_speed = neutral_entry_speed_;
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
     const bool saved_cruise_active_seen = cruise_active_seen_during_sailing_;
@@ -2016,9 +2013,6 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         remembered_gear_ = saved_remembered_gear;
         remembered_cruise_speed_ = saved_cruise_speed;
         cruise_sailing_entry_hold_updates_ = saved_cruise_entry_hold;
-        neutral_sailing_overspeed_updates_ = saved_sailing_overspeed_updates;
-        neutral_sailing_brake_updates_ = saved_sailing_brake_updates;
-        neutral_sailing_retarder_updates_ = saved_sailing_retarder_updates;
         neutral_entry_speed_ = saved_neutral_entry_speed;
         neutral_entry_rpm_ = saved_neutral_entry_rpm;
         cruise_active_seen_during_sailing_ = saved_cruise_active_seen;
