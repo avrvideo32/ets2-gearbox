@@ -86,6 +86,7 @@ struct TruckKnowledgeCard
     float borrowed_similarity_score = 0.0f;
     float borrowed_confidence = 0.0f;
     std::uint64_t borrowed_evidence_timestamp_unix_seconds = 0;
+    std::uint64_t borrowed_evidence_age_seconds = 0;
     std::array<TruckJobKnowledge, 6> load_history{};
     // Per-gear empirical behavior, separated by cargo and road-grade bands.
     // Grade bands: 0 downhill (< -1%), 1 approximately level, 2 uphill (> 1%).
@@ -840,8 +841,8 @@ public:
                        << std::quoted(card.borrowed_source_identity) << ' '
                        << card.borrowed_similarity_score << ' '
                        << card.borrowed_confidence << ' '
-                       << card.borrowed_evidence_timestamp_unix_seconds
-                       << '\n';
+                       << card.borrowed_evidence_timestamp_unix_seconds << ' '
+                       << card.borrowed_evidence_age_seconds << '\n';
             }
             for (std::size_t band = 0; band < card.load_history.size(); ++band)
             {
@@ -1078,13 +1079,13 @@ public:
                 float similarity_score = 0.0f;
                 float confidence = 0.0f;
                 std::uint64_t evidence_timestamp = 0;
+                std::uint64_t evidence_age = 0;
                 const bool valid =
                     static_cast<bool>(
                         row >> std::quoted(source_identity) >>
-                        similarity_score >> confidence >> evidence_timestamp) &&
+                        similarity_score >> confidence >> evidence_timestamp >>
+                        evidence_age) &&
                     !source_identity.empty() &&
-                    source_identity != loaded[
-                        source_to_loaded[source_card_index]].descriptor.identity &&
                     std::isfinite(similarity_score) &&
                     similarity_score >= 0.0f && similarity_score <= 1.0f &&
                     std::isfinite(confidence) &&
@@ -1111,6 +1112,7 @@ public:
                 card.borrowed_confidence = confidence;
                 card.borrowed_evidence_timestamp_unix_seconds =
                     evidence_timestamp;
+                card.borrowed_evidence_age_seconds = evidence_age;
                 ++last_load_report_.retained_records;
             }
             else if (type == "GEAR" && has_gear_performance)

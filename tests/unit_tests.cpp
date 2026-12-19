@@ -11013,6 +11013,7 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
     catalog.cards()[card].borrowed_confidence = 0.625f;
     catalog.cards()[card].borrowed_evidence_timestamp_unix_seconds =
         1900000000ULL;
+    catalog.cards()[card].borrowed_evidence_age_seconds = 86400ULL;
 
     std::stringstream saved;
     CHECK(catalog.save_to_stream(saved));
@@ -11029,6 +11030,7 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
     CHECK_EQ(
         recovered.borrowed_evidence_timestamp_unix_seconds,
         1900000000ULL);
+    CHECK_EQ(recovered.borrowed_evidence_age_seconds, 86400ULL);
     CHECK_EQ(recovered.valid_driving_seconds, 120u);
     CHECK_EQ(recovered.accepted_observations, 12u);
     CHECK_EQ(catalog.total_gear_observations(card), 0u);
