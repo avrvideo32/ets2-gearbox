@@ -503,7 +503,8 @@ float AdaptiveLearner::calculate_borrowed_cruise_rpm_floor_nudge(
     float maximum_rpm,
     float source_confidence,
     float local_training_progress,
-    std::uint64_t now_unix_seconds) const
+    std::uint64_t now_unix_seconds,
+    float destination_rpm_scale) const
 {
     constexpr float MAX_BORROWED_NUDGE_RPM = 25.0f;
     constexpr float MIN_PRIOR_CONFIDENCE = 0.50f;
@@ -529,6 +530,8 @@ float AdaptiveLearner::calculate_borrowed_cruise_rpm_floor_nudge(
         source_confidence > 1.0f ||
         !std::isfinite(local_training_progress) ||
         local_training_progress < 0.0f || local_training_progress >= 1.0f ||
+        !std::isfinite(destination_rpm_scale) ||
+        destination_rpm_scale < 0.90f || destination_rpm_scale > 1.10f ||
         now_unix_seconds == 0)
         return 0.0f;
 
@@ -539,9 +542,12 @@ float AdaptiveLearner::calculate_borrowed_cruise_rpm_floor_nudge(
         learning.successful > learning.attempts ||
         learning.last_updated_unix_seconds == 0 ||
         learning.last_updated_unix_seconds > now_unix_seconds ||
-        learning.peak_rpm_after > maximum_rpm ||
-        learning.average_rpm_after > maximum_rpm ||
-        learning.minimum_rpm_after < 500.0f ||
+        !std::isfinite(learning.peak_rpm_after) ||
+        !std::isfinite(learning.average_rpm_after) ||
+        !std::isfinite(learning.minimum_rpm_after) ||
+        learning.peak_rpm_after * destination_rpm_scale > maximum_rpm ||
+        learning.average_rpm_after * destination_rpm_scale > maximum_rpm ||
+        learning.minimum_rpm_after * destination_rpm_scale < 500.0f ||
         !std::isfinite(learning.sample_quality) ||
         learning.sample_quality < MIN_PRIOR_CONFIDENCE ||
         !std::isfinite(learning.average_speed_loss) ||

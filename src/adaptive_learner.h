@@ -123,7 +123,8 @@ public:
         float maximum_rpm,
         float source_confidence,
         float local_training_progress,
-        std::uint64_t now_unix_seconds) const;
+        std::uint64_t now_unix_seconds,
+        float destination_rpm_scale = 1.0f) const;
 
     bool is_observation_pending() const
     {

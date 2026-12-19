@@ -12055,6 +12055,24 @@ TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_te
             5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
             0.90f, 0.0f, unsafe.last_updated_unix_seconds),
         0.0f, 0.001f);
+
+    AdaptiveLearner ratio_scaled = make_prior(true, 2200.0f);
+    const auto& scaled_evidence =
+        ratio_scaled.learning_for(5, 6, 0.50f, 0.0f);
+    CHECK(scaled_evidence.average_rpm_after < 2300.0f);
+    CHECK(scaled_evidence.peak_rpm_after < 2300.0f);
+    CHECK_NEAR(
+        ratio_scaled.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, scaled_evidence.last_updated_unix_seconds,
+            1.06f),
+        0.0f, 0.001f);
+    CHECK_NEAR(
+        ratio_scaled.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, scaled_evidence.last_updated_unix_seconds,
+            1.005f),
+        -25.0f * 0.90f * 0.625f, 0.1f);
 }
 
 TEST_CASE(adaptive_learning_confidence_requires_repeated_stable_evidence_and_decays)

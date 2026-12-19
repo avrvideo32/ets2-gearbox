@@ -173,6 +173,8 @@ private:
     AdaptiveLearner adaptive_learner_;
     // Read-only donor evidence. Never saved as the active truck's learner.
     AdaptiveLearner borrowed_adaptive_prior_;
+    std::size_t borrowed_prior_card_index_ =
+        TruckKnowledgeCatalog::invalid_index();
     CoastingController coasting_;
     Shifter shifter_;
 

@@ -1013,10 +1013,14 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                     // Retain the donor provenance as history, but stop applying
                     // its hint once destination-local training has completed.
                     borrowed_adaptive_prior_.reset();
+                    borrowed_prior_card_index_ =
+                        TruckKnowledgeCatalog::invalid_index();
                 }
                 else if (!keep_loaded_prior)
                 {
                     borrowed_adaptive_prior_.reset();
+                    borrowed_prior_card_index_ =
+                        TruckKnowledgeCatalog::invalid_index();
                     TruckKnowledgeCard& destination =
                         truck_knowledge_catalog_.cards()[active_truck_card_index_];
                     destination.borrowed_source_identity.clear();
@@ -1953,6 +1957,36 @@ void Telemetry::on_frame_end()
                 0.0f, 1.0f);
             const float local_progress =
                 std::min(time_progress, sample_progress);
+            float destination_rpm_scale = 1.0f;
+            if (borrowed_prior_card_index_ <
+                    truck_knowledge_catalog_.cards().size())
+            {
+                const auto& source_descriptor =
+                    truck_knowledge_catalog_.cards()[
+                        borrowed_prior_card_index_].descriptor;
+                const auto& destination_descriptor =
+                    destination.descriptor;
+                const std::size_t ratio_index =
+                    static_cast<std::size_t>(current_gear);
+                if (ratio_index < source_descriptor.forward_ratios.size() &&
+                    ratio_index < destination_descriptor.forward_ratios.size())
+                {
+                    const float source_overall_ratio =
+                        source_descriptor.differential_ratio *
+                        source_descriptor.forward_ratios[ratio_index];
+                    const float destination_overall_ratio =
+                        destination_descriptor.differential_ratio *
+                        destination_descriptor.forward_ratios[ratio_index];
+                    if (std::isfinite(source_overall_ratio) &&
+                        std::isfinite(destination_overall_ratio) &&
+                        source_overall_ratio > 0.001f &&
+                        destination_overall_ratio > 0.001f)
+                    {
+                        destination_rpm_scale =
+                            destination_overall_ratio / source_overall_ratio;
+                    }
+                }
+            }
             const auto now_wall = time_source_->wall_now().time_since_epoch();
             const std::uint64_t now_unix_seconds =
                 static_cast<std::uint64_t>(
@@ -1966,7 +2000,8 @@ void Telemetry::on_frame_end()
                     context.cargo_mass_kg, context.grade_percent,
                     cruise, context.rpm_limit,
                     destination.borrowed_confidence,
-                    local_progress, now_unix_seconds);
+                    local_progress, now_unix_seconds,
+                    destination_rpm_scale);
         }
     }
 
@@ -2573,6 +2608,7 @@ void Telemetry::load_borrowed_prior_for_card(
 {
     borrowed_adaptive_prior_.reset();
     borrowed_adaptive_prior_.set_time_source(time_source_);
+    borrowed_prior_card_index_ = TruckKnowledgeCatalog::invalid_index();
 
     if (destination_card >= truck_knowledge_catalog_.cards().size() ||
         selection.match != TruckKnowledgeMatch::similar ||
@@ -2681,6 +2717,7 @@ void Telemetry::load_borrowed_prior_for_card(
         selection.evidence_timestamp_unix_seconds;
     destination.borrowed_evidence_age_seconds =
         selection.evidence_age_seconds;
+    borrowed_prior_card_index_ = selection.card_index;
 
     char message[256];
     std::snprintf(
