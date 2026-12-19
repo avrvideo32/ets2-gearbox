@@ -596,6 +596,7 @@ bool parse_frame(
 #define READ_TRUCK_FLOAT(key) if (!read_float(*truck, #key, frame.key, error)) return false
 #define READ_TRUCK_BOOL(key) if (!read_bool(*truck, #key, frame.key, error)) return false
 #define READ_TRUCK_INT(key, minv, maxv) if (!read_integer(*truck, #key, minv, maxv, frame.key, error)) return false
+#define READ_TRUCK_UINT(key) if (!read_unsigned(*truck, #key, frame.key, error)) return false
     READ_TRUCK_FLOAT(differential_ratio);
     READ_TRUCK_FLOAT(rpm_limit);
     READ_TRUCK_FLOAT(wheel_radius);
@@ -611,11 +612,12 @@ bool parse_frame(
     READ_TRUCK_FLOAT(learned_load_downshift_rpm_bias);
     READ_TRUCK_FLOAT(learned_upshift_confidence);
     READ_TRUCK_FLOAT(learned_downshift_confidence);
-    READ_TRUCK_INT(learned_upshift_samples, 0, std::numeric_limits<int>::max());
-    READ_TRUCK_INT(learned_downshift_samples, 0, std::numeric_limits<int>::max());
+    READ_TRUCK_UINT(learned_upshift_samples);
+    READ_TRUCK_UINT(learned_downshift_samples);
 #undef READ_TRUCK_FLOAT
 #undef READ_TRUCK_BOOL
 #undef READ_TRUCK_INT
+#undef READ_TRUCK_UINT
 
     const JsonValue* telemetry = nullptr;
     if (!read_object(root, "telemetry", telemetry, error))
