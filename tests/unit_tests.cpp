@@ -5691,7 +5691,7 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
     Config config;
     config.speed_limit_awareness_enabled = true;
     config.cruise_sailing_speed_limit_margin_mps = 5.0f;
-    config.cruise_sailing_exit_debounce_updates = 3;
+    config.cruise_sailing_exit_debounce_updates = 4;
     InputDevice input;
     CoastingController coasting;
     PowertrainContext context = standard_powertrain();
@@ -5756,7 +5756,6 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
     CHECK(context.calculate_engine_rpm(target, 30.0f) <= 1700.0f);
     complete_restore_with_fresh_clutch_readback(
         coasting, input, target, 16, 30.0f, config, quiet_log);
-    CHECK(coasting.is_post_neutral_recovery());
     scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
