@@ -31,6 +31,8 @@ public:
     int multi_upshift_max_gear;
 
     // In-gear coasting & neutral recovery
+    // Monotonic operator acknowledgement counter; never changes the game mode itself.
+    unsigned gearbox_mode_resync_request;
     bool in_gear_coasting_enabled;
     bool cruise_sailing_enabled;
     unsigned coast_downshift_gears;
