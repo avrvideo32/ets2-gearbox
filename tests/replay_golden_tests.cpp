@@ -258,8 +258,18 @@ ReplayOutput run_multi_upshift_burst()
         "multi-upshift burst intent changed");
     const std::vector<std::string> expected{
         "4+", "0+", "0-", "0+", "0-", "4-"};
-    require(replay.output.edges == expected,
-        "multi-upshift clutch/gear pulse sequence changed");
+    if (replay.output.edges != expected)
+    {
+        std::ostringstream actual;
+        for (std::size_t i = 0; i < replay.output.edges.size(); ++i)
+        {
+            if (i != 0) actual << ',';
+            actual << replay.output.edges[i];
+        }
+        throw std::runtime_error(
+            "multi-upshift clutch/gear pulse sequence changed; actual=[" +
+            actual.str() + "]");
+    }
     return replay.output;
 }
 
