@@ -1153,7 +1153,8 @@ void Telemetry::stop_trace_recording()
 
 void Telemetry::record_trace_frame(
     const char* status,
-    float elapsed_updates)
+    float elapsed_updates,
+    const PowertrainContext* frame_context)
 {
     if (!config_.telemetry_trace_enabled || trace_suppressed_until_disabled_)
         return;
@@ -1294,6 +1295,12 @@ void Telemetry::record_trace_frame(
     TelemetryTraceFrame frame;
     frame.frame_index = ++trace_frame_index_;
     frame.elapsed_updates = elapsed_updates;
+    frame.dt_seconds = trace_dt_seconds_;
+    frame.previous_cruise_target_mps = trace_previous_cruise_target_mps_;
+    frame.throttle_active = throttle_active_;
+    frame.minimum_gear_locked =
+        minimum_gear_locked_.load(std::memory_order_relaxed);
+    frame.selected_start_gear = selected_start_gear_;
     frame.status = status ? status : "unknown";
 
     PowertrainContext context;
@@ -1304,7 +1311,7 @@ void Telemetry::record_trace_frame(
         grade_fresh =
             grade_stamp > 0 && now_ns >= grade_stamp &&
             now_ns - grade_stamp <= REQUIRED_TELEMETRY_STALE_NS;
-        context = powertrain_context_;
+        context = frame_context ? *frame_context : powertrain_context_;
         frame.truck_brand = truck_brand_;
         frame.truck_name = truck_name_;
         frame.truck_id = truck_id_;
@@ -1325,6 +1332,13 @@ void Telemetry::record_trace_frame(
     frame.motor_brake_active = context.motor_brake_active;
     frame.retarder_level = context.retarder_level;
     frame.speed_limit_mps = context.speed_limit_mps;
+    frame.learned_upshift_rpm_bias = context.learned_upshift_rpm_bias;
+    frame.borrowed_cruise_rpm_floor_nudge = context.borrowed_cruise_rpm_floor_nudge;
+    frame.learned_load_downshift_rpm_bias = context.learned_load_downshift_rpm_bias;
+    frame.learned_upshift_confidence = context.learned_upshift_confidence;
+    frame.learned_downshift_confidence = context.learned_downshift_confidence;
+    frame.learned_upshift_samples = context.learned_upshift_samples;
+    frame.learned_downshift_samples = context.learned_downshift_samples;
 
     const float sim_throttle = throttle_.load(std::memory_order_relaxed);
     frame.rpm = rpm_.load(std::memory_order_relaxed);
@@ -1345,7 +1359,7 @@ void Telemetry::record_trace_frame(
         ? longitudinal_acceleration_.load(std::memory_order_relaxed)
         : 0.0f;
     frame.gear = gear_.load(std::memory_order_relaxed);
-    frame.previous_gear = previous_gear_;
+    frame.previous_gear = trace_previous_gear_;
     frame.minimum_gear = minimum_gear_.load(std::memory_order_relaxed);
     frame.maximum_gear = effective_max_gear();
     frame.throttle_active_updates = throttle_active_updates_;
@@ -1464,6 +1478,9 @@ void Telemetry::on_frame_end()
     if (last_frame_time_.time_since_epoch().count() > 0)
         dt = std::chrono::duration<float>(now - last_frame_time_).count();
     last_frame_time_ = now;
+    trace_dt_seconds_ = dt;
+    trace_previous_gear_ = previous_gear_;
+    trace_previous_cruise_target_mps_ = previous_cruise_;
     // Legacy tuning thresholds are expressed in 60 Hz update-equivalents.
     // Scale them using actual frame time so behavior remains stable at other
     // frame rates; cap long pauses to avoid timers expiring on resume.
@@ -2178,7 +2195,7 @@ void Telemetry::on_frame_end()
         log(b);
     }
 
-    record_trace_frame("active", elapsed_updates);
+    record_trace_frame("active", elapsed_updates, &context);
 }
 
 bool Telemetry::cruise_active() const
