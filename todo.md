@@ -730,6 +730,13 @@ The earlier concern that `Telemetry::reset_runtime_state()` resetting its clutch
 
 The earlier 2026-12-17 deferral is superseded by the user's explicit request on 2026-12-19 to revisit multi-upshifts. This is a new implementation task; the existing paced multi-step code is not proof that true burst shifting works. Do not change neutral sailing, coasting downshifts, or the learned single-step controller as part of this task.
 
+
+### Follow-up: permit the observed low-gear three-pulse candidates conservatively
+
+- [x] Lower the minimum landing floor from 950 to 925 RPM only for a three-pulse burst starting in gear 2 or 3 (the New Actros 2→5 and 3→6 cases seen in ecodrive16.log). Keep 950 RPM for two-pulse bursts and every three-pulse candidate starting above gear 3.
+- [x] Keep the live speed-derived landing RPM check, 300 RPM engine-limit margin, verified contiguous ratio path, strong-throttle and positive-speed-trend gates, cargo limit, and three-pulse maximum unchanged. A landing below 925 RPM must reject the longer candidate and allow a shorter safe burst or normal adjacent shift.
+- [ ] Validate in-game with a comparable New Actros and load: confirm 2→5 and 3→6 when acceleration and landing RPM permit; confirm fallback to 2→4 / 3→5 when the live landing is below 925 RPM; verify no extra pulses, missed gear acknowledgements, or clutch-release issues. Do not mark the three-pulse feature fully validated until this drive test passes.
+
 ### P1 — Implement clutch-held gear-up bursts with safe sequential fallback
 
 **Implementation complete:** PR #63 is merged into `main` (commit `83bcfd1f2eb46c8e6c46d8087693afc5c4c79fc5`). Windows Debug/Release builds and both CTest configurations passed in workflow [#691](https://github.com/avrvideo32/ets2-gearbox/actions/runs/50467722061), and the Release DLL artifact was uploaded. Live ETS2 clutch/gear pulse ordering, burst reliability and sequential fallback still require the M1 in-game check.
