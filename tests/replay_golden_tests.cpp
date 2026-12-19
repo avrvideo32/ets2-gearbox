@@ -132,13 +132,13 @@ public:
         learner.set_time_source(clock);
     }
 
-    void run(const TelemetryTraceFrame& frame)
+    bool try_run(const TelemetryTraceFrame& frame, std::string& error)
     {
         clock->advance_frame();
-        std::string error;
-        require(reader.process_frame(
-            frame, processor, clock->monotonic_now(),
-            [](const char*) {}, error), error.c_str());
+        if (!reader.process_frame(
+                frame, processor, clock->monotonic_now(),
+                [](const char*) {}, error))
+            return false;
 
         InputCommandIntentRecord intents[16]{};
         std::uint64_t dropped_intents = 0;
@@ -173,9 +173,44 @@ public:
             require(expected == frame_edges[i], "emitted-event edge order changed");
         }
         output.edges.insert(output.edges.end(), frame_edges.begin(), frame_edges.end());
+        error.clear();
+        return true;
+    }
+
+    void run(const TelemetryTraceFrame& frame)
+    {
+        std::string error;
+        require(try_run(frame, error), error.c_str());
     }
 
     SailingPhase phase() const { return coasting.sailing_phase(); }
+    bool restore_active() const { return coasting.is_restore_in_progress(); }
+    bool clutch_held() const { return input.is_clutch_held(); }
+
+    void prepare_standstill_restore_for_manual_takeover()
+    {
+        Config config;
+        config.takeoff_gear = 2;
+        PowertrainContext context;
+        context.differential_ratio = 2.85f;
+        context.forward_ratios = {12.0f, 8.0f, 6.0f, 4.5f, 3.5f, 2.7f};
+        context.wheel_radius = 0.51f;
+        context.rpm_limit = 2300.0f;
+
+        coasting.set_remembered_cruise_speed(22.0f);
+        coasting.start_restore_if_needed(
+            input, 0, 0.0f, 0.0f, false, true, false,
+            1, 6, config, [](const char*) {}, context, true, false);
+        require(coasting.is_restore_in_progress() && input.is_clutch_held(),
+            "standstill replay did not establish the protected restore/clutch hold");
+
+        // Model the pending sequential restore step. The game will select
+        // first gear instead of the requested second gear on the next frame.
+        shifter.set_shift_in_progress(true);
+        shifter.set_requested_gear(2);
+        shifter.set_shift_purpose(ShiftPurpose::restore);
+        shifter.set_shift_wait_updates(1.0f);
+    }
 
     ReplayOutput output;
 
@@ -297,7 +332,7 @@ ReplayOutput run_cruise_sailing()
 }
 
 
-ReplayOutput run_neutral_automatic_recovery()
+ReplayOutput run_neutral_automatic_recovery(float recovery_speed = 15.0f, int selected_gear = 6)
 {
     ReplayHarness replay;
     auto entry = make_frame(5, 1250.0f, 15.0f, 0.0f, 14.5f, 14.5f);
@@ -324,7 +359,7 @@ ReplayOutput run_neutral_automatic_recovery()
     require(replay.phase() == SailingPhase::neutral_sailing,
         "Automatic selection phase changed before a recovery request");
 
-    auto pedal = make_frame(0, 0.0f, 15.0f, 0.10f, 0.0f, 0.0f);
+    auto pedal = make_frame(0, 0.0f, recovery_speed, 0.10f, 0.0f, 0.0f);
     pedal.forward_ratios[5] = 2.1f;
     pedal.throttle_active = true;
     pedal.clutch_sample_sequence = 4;
@@ -332,7 +367,7 @@ ReplayOutput run_neutral_automatic_recovery()
     require(replay.phase() == SailingPhase::automatic_selection_pending,
         "pedal exit did not transfer ownership to Automatic recovery");
 
-    auto waiting = make_frame(0, 0.0f, 15.0f, 0.0f, 0.0f, 0.0f);
+    auto waiting = make_frame(0, 0.0f, recovery_speed, 0.0f, 0.0f, 0.0f);
     waiting.forward_ratios[5] = 2.1f;
     waiting.clutch_sample_sequence = 5;
     replay.run(waiting); // Drive RELEASE; no gear readback yet
@@ -340,7 +375,9 @@ ReplayOutput run_neutral_automatic_recovery()
     require(replay.phase() == SailingPhase::automatic_selection_pending,
         "recovery left Automatic while ETS2 was still reporting Neutral");
 
-    auto selected = make_frame(6, 1675.0f, 15.0f, 0.0f, 0.0f, 0.0f);
+    auto selected = make_frame(
+        selected_gear, selected_gear == 1 ? 800.0f : 1675.0f,
+        recovery_speed, 0.0f, 0.0f, 0.0f);
     selected.previous_gear = 0;
     selected.forward_ratios[5] = 2.1f;
     selected.clutch_sample_sequence = 6;
@@ -348,8 +385,10 @@ ReplayOutput run_neutral_automatic_recovery()
     require(replay.phase() == SailingPhase::sequential_return_pending,
         "safe game-selected gear did not queue the Sequential return");
 
-    auto cruising = make_frame(6, 1675.0f, 15.0f, 0.0f, 0.0f, 0.0f);
-    cruising.previous_gear = 6;
+    auto cruising = make_frame(
+        selected_gear, selected_gear == 1 ? 800.0f : 1675.0f,
+        recovery_speed, 0.0f, 0.0f, 0.0f);
+    cruising.previous_gear = selected_gear;
     cruising.forward_ratios[5] = 2.1f;
     cruising.clutch_sample_sequence = 7;
     replay.run(cruising); // return toggle RELEASE; queue cruise resume
@@ -383,25 +422,118 @@ ReplayOutput run_neutral_automatic_recovery()
             "Neutral/Automatic recovery input-edge order changed; actual=[" +
             actual.str() + "]");
     }
-    // Continue the same recovery at the effective top gear. The cruise
-    // target remains active; once the short post-shift grace expires, the
-    // current top gear must release the recovery gate without another shift.
-    const std::size_t intents_before_top_gear_check = replay.output.intents.size();
-    const std::size_t edges_before_top_gear_check = replay.output.edges.size();
-    auto top_gear_cruise = make_frame(6, 1675.0f, 15.0f, 0.0f, 14.5f, 14.5f);
-    top_gear_cruise.previous_gear = 6;
-    top_gear_cruise.forward_ratios[5] = 2.1f;
-    top_gear_cruise.clutch_sample_sequence = 8;
-    for (int i = 0; i < 40 &&
-         replay.phase() == SailingPhase::post_neutral_recovery; ++i)
-        replay.run(top_gear_cruise);
+    if (selected_gear == 6)
+    {
+        // Continue the same recovery at the effective top gear. The cruise
+        // target remains active; once the short post-shift grace expires, the
+        // current top gear must release the recovery gate without another shift.
+        const std::size_t intents_before_top_gear_check = replay.output.intents.size();
+        const std::size_t edges_before_top_gear_check = replay.output.edges.size();
+        auto top_gear_cruise = make_frame(6, 1675.0f, 15.0f, 0.0f, 14.5f, 14.5f);
+        top_gear_cruise.previous_gear = 6;
+        top_gear_cruise.forward_ratios[5] = 2.1f;
+        top_gear_cruise.clutch_sample_sequence = 8;
+        for (int i = 0; i < 40 &&
+             replay.phase() == SailingPhase::post_neutral_recovery; ++i)
+            replay.run(top_gear_cruise);
 
-    require(replay.phase() == SailingPhase::completed,
-        "top-gear cruise recovery did not release the post-neutral gate");
-    require(replay.output.intents.size() == intents_before_top_gear_check &&
-            replay.output.edges.size() == edges_before_top_gear_check,
-        "top-gear cruise recovery emitted an unnecessary gear/input command");
+        require(replay.phase() == SailingPhase::completed,
+            "top-gear cruise recovery did not release the post-neutral gate");
+        require(replay.output.intents.size() == intents_before_top_gear_check &&
+                replay.output.edges.size() == edges_before_top_gear_check,
+            "top-gear cruise recovery emitted an unnecessary gear/input command");
+    }
     return replay.output;
+}
+
+std::string run_standstill_manual_takeover_replay()
+{
+    ReplayHarness replay;
+    replay.prepare_standstill_restore_for_manual_takeover();
+
+    auto selected = make_frame(1, 800.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    selected.previous_gear = 0;
+    selected.config.takeoff_gear = 2;
+    selected.clutch_sample_sequence = 2;
+    replay.run(selected);
+
+    require(!replay.restore_active(),
+        "safe first-gear standstill takeover did not end neutral restoration");
+    require(!replay.clutch_held(),
+        "safe first-gear standstill takeover left the virtual clutch held");
+    return replay.output.serialize();
+}
+
+std::string run_missing_ratio_replay()
+{
+    ReplayHarness replay;
+    auto incomplete = make_frame(5, 1250.0f, 20.8f, 0.0f, 20.0f, 20.0f);
+    incomplete.config.cruise_sailing_enabled = true;
+    incomplete.forward_ratios[2] = 0.0f;
+    replay.run(incomplete);
+
+    require(replay.phase() == SailingPhase::idle,
+        "missing-ratio truck entered cruise sailing");
+    require(replay.output.intents.empty() && replay.output.edges.empty(),
+        "missing-ratio truck emitted a Neutral/input command");
+    return replay.output.serialize() + ";phase=" +
+        std::to_string(static_cast<int>(replay.phase()));
+}
+
+std::string run_neutral_sailing_telemetry_stall_replay()
+{
+    ReplayHarness replay;
+    auto entry = make_frame(5, 1250.0f, 20.8f, 0.0f, 20.0f, 20.0f);
+    entry.config.cruise_sailing_enabled = true;
+    replay.run(entry);
+    require(replay.phase() == SailingPhase::neutral_entry_pending,
+        "telemetry-stall fixture did not enter pending Neutral");
+
+    const std::size_t intents_before_stall = replay.output.intents.size();
+    const std::size_t edges_before_stall = replay.output.edges.size();
+    auto stalled = entry;
+    stalled.status = "stale";
+    stalled.elapsed_updates = 126.0f;
+    stalled.dt_seconds = 2.1f;
+    std::string error;
+    require(!replay.try_run(stalled, error),
+        "telemetry stall longer than two seconds was accepted for control replay");
+    require(error.find("only active telemetry frames") != std::string::npos,
+        "telemetry-stall rejection reason changed");
+    require(replay.phase() == SailingPhase::neutral_entry_pending,
+        "stale telemetry advanced the Neutral-sailing state");
+    require(replay.output.intents.size() == intents_before_stall &&
+            replay.output.edges.size() == edges_before_stall,
+        "stale telemetry emitted an input edge");
+    return error + ";" + replay.output.serialize() + ";phase=" +
+        std::to_string(static_cast<int>(replay.phase()));
+}
+
+std::string run_dropped_burst_pulse_replay()
+{
+    ReplayHarness replay;
+    auto burst = make_frame(3, 2000.0f, 7.7f, 0.80f, 0.0f, 0.0f);
+    burst.config.multi_upshift_enabled = true;
+    burst.config.multi_upshift_max_gear = 5;
+    burst.config.skip_upshift_max_cargo_kg = 50000.0f;
+    burst.forward_ratios[5] = 2.9f;
+    replay.run(burst); // clutch PRESS
+    replay.run(burst); // clutch settle
+    replay.run(burst); // first gear-up PRESS
+
+    const std::size_t intents_before_drop = replay.output.intents.size();
+    const std::size_t edges_before_drop = replay.output.edges.size();
+    auto dropped = burst;
+    dropped.dropped_input_events = 1;
+    std::string error;
+    require(!replay.try_run(dropped, error),
+        "replay accepted a burst frame with a dropped input pulse");
+    require(error.find("lost emitted input events") != std::string::npos,
+        "dropped-pulse rejection reason changed");
+    require(replay.output.intents.size() == intents_before_drop &&
+            replay.output.edges.size() == edges_before_drop,
+        "dropped-pulse frame changed the deterministic input journal");
+    return error + ";" + replay.output.serialize();
 }
 
 void verify_lifecycle_rejections()
@@ -452,10 +584,36 @@ int main()
         require(recovery_a.serialize() == recovery_b.serialize(),
             "Neutral/Automatic recovery replay was not deterministic");
 
+        const auto crawl_a = run_neutral_automatic_recovery(0.20f, 1);
+        const auto crawl_b = run_neutral_automatic_recovery(0.20f, 1);
+        require(crawl_a.serialize() == crawl_b.serialize(),
+            "crawl-speed Neutral/Automatic recovery replay was not deterministic");
+
+        const auto standstill_a = run_standstill_manual_takeover_replay();
+        const auto standstill_b = run_standstill_manual_takeover_replay();
+        require(standstill_a == standstill_b,
+            "standstill manual-takeover replay was not deterministic");
+
+        const auto missing_ratio_a = run_missing_ratio_replay();
+        const auto missing_ratio_b = run_missing_ratio_replay();
+        require(missing_ratio_a == missing_ratio_b,
+            "missing-ratio replay was not deterministic");
+
+        const auto stall_a = run_neutral_sailing_telemetry_stall_replay();
+        const auto stall_b = run_neutral_sailing_telemetry_stall_replay();
+        require(stall_a == stall_b,
+            "Neutral-sailing telemetry-stall replay was not deterministic");
+
+        const auto dropped_pulse_a = run_dropped_burst_pulse_replay();
+        const auto dropped_pulse_b = run_dropped_burst_pulse_replay();
+        require(dropped_pulse_a == dropped_pulse_b,
+            "dropped-burst-pulse replay was not deterministic");
+
         verify_lifecycle_rejections();
         std::cout << "[replay-golden] normal shift, multi-upshift burst, in-gear coast, "
-                     "cruise sailing, Neutral/Automatic and top-gear recovery, stale telemetry and "
-                     "input inactivity passed\n";
+                     "cruise sailing, Neutral/Automatic, top-gear and crawl-speed recovery, "
+                     "missing-ratio rejection, telemetry-stall and dropped-pulse rejection, "
+                     "stale telemetry and input inactivity passed\n";
         return 0;
     }
     catch (const std::exception& error)
