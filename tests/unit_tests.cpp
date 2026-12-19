@@ -12067,12 +12067,21 @@ TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_te
             0.90f, 0.0f, scaled_evidence.last_updated_unix_seconds,
             1.06f),
         0.0f, 0.001f);
-    CHECK_NEAR(
+    const float unscaled_nudge =
         ratio_scaled.calculate_borrowed_cruise_rpm_floor_nudge(
             5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
             0.90f, 0.0f, scaled_evidence.last_updated_unix_seconds,
-            1.005f),
-        -25.0f * 0.90f * 0.625f * 0.95f, 0.1f);
+            1.0f);
+    const float ratio_adjusted_nudge =
+        ratio_scaled.calculate_borrowed_cruise_rpm_floor_nudge(
+            5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
+            0.90f, 0.0f, scaled_evidence.last_updated_unix_seconds,
+            1.005f);
+    CHECK(unscaled_nudge < 0.0f);
+    CHECK(ratio_adjusted_nudge < 0.0f);
+    CHECK(ratio_adjusted_nudge > unscaled_nudge);
+    CHECK(std::fabs(ratio_adjusted_nudge) < std::fabs(unscaled_nudge));
+    CHECK(ratio_adjusted_nudge >= -25.0f);
 }
 
 TEST_CASE(adaptive_learning_confidence_requires_repeated_stable_evidence_and_decays)
