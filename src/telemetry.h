@@ -8,6 +8,7 @@
 #include "coasting_controller.h"
 #include "shifter.h"
 #include "telemetry_trace.h"
+#include "frame_processor.h"
 #include "time_source.h"
 #include "file_logger.h"
 #include "persistence_store.h"
@@ -113,31 +114,6 @@ private:
 
     void on_frame_end();
 
-    // One frame of validated inputs for the single shift-priority arbiter.
-    // Telemetry owns sampling; this boundary owns choosing which controller may act.
-    struct ShiftFrame
-    {
-        int current_gear = 0;
-        float rpm = 0.0f;
-        float speed = 0.0f;
-        float speed_delta = 0.0f;
-        float clutch = 0.0f;
-        float driver_throttle = 0.0f;
-        float sim_throttle = 0.0f;
-        bool driver_throttle_available = false;
-        bool throttle_active = false;
-        bool minimum_gear_locked = false;
-        float cruise = 0.0f;
-        int min_gear = 1;
-        int max_gear = 1;
-        float elapsed_updates = 0.0f;
-        float player_clutch_input = -1.0f;
-        int selected_start_gear = 0;
-        PowertrainContext context{};
-    };
-
-    void update_shift_control(const ShiftFrame& frame);
-
     void reset_runtime_state();
     void reset_control_state_after_input_inactivity();
     void require_gearbox_mode_resync_after_input_interruption();
@@ -182,6 +158,7 @@ private:
         TruckKnowledgeCatalog::invalid_index();
     CoastingController coasting_;
     Shifter shifter_;
+    TelemetryFrameProcessor frame_processor_;
 
     scs_telemetry_unregister_from_channel_t unregister_from_channel_ = nullptr;
     scs_telemetry_unregister_from_event_t unregister_from_event_ = nullptr;
@@ -277,7 +254,6 @@ private:
     bool gearbox_mode_resync_block_logged_ = false;
     bool gearbox_mode_resync_token_initialized_ = false;
     unsigned last_processed_gearbox_mode_resync_request_ = 0;
-    bool cruise_sailing_ratio_warning_active_ = false;
     std::uint64_t handled_input_inactivity_generation_ = 0;
 
     std::atomic<int> minimum_gear_{0};
