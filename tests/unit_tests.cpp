@@ -13909,12 +13909,16 @@ TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_gu
     for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, good));
 
     bool qualified = false;
-    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -15.0f, 0.001f);
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -5.0f, 0.001f);
     CHECK(qualified);
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 5.0f, 18000.0f, &qualified), 0.0f, 0.001f);
     CHECK(!qualified);
     CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 45000.0f, &qualified), 0.0f, 0.001f);
     CHECK(!qualified);
+    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, good));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -10.0f, 0.001f);
+    for (int i = 0; i < 16; ++i) CHECK(catalog.record_shift_quality(card, good));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -15.0f, 0.001f);
 
     ShiftQualityEvaluator::CompletedScore poor = good;
     poor.from_gear = 3; poor.to_gear = 4; poor.score = 45.0f;
@@ -13922,8 +13926,12 @@ TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_gu
     poor.net_speed_change_mps = -0.40f;
     poor.low_rpm = true; poor.speed_loss = true; poor.weak_acceleration = true;
     for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, poor));
-    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 25.0f, 0.001f);
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 10.0f, 0.001f);
     CHECK(qualified);
+    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 15.0f, 0.001f);
+    for (int i = 0; i < 16; ++i) CHECK(catalog.record_shift_quality(card, poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 25.0f, 0.001f);
 
     // Load-downshift evidence must never tune a cruise upshift.
     poor.purpose = ShiftPurpose::load_downshift;
