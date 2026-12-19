@@ -248,13 +248,15 @@ public:
     // position-aligned gearbox geometry; descriptive names are never used.
     TruckKnowledgeSelection find_compatible_prior(
         const TruckKnowledgeDescriptor& descriptor,
-        std::uint64_t now_unix_seconds) const
+        std::uint64_t now_unix_seconds,
+        bool exact_match_precedence = true) const
     {
         if (!valid_descriptor(descriptor) || now_unix_seconds == 0)
             return {};
 
         const TruckKnowledgeSelection exact = find(descriptor);
-        if (exact.match == TruckKnowledgeMatch::exact)
+        if (exact_match_precedence &&
+            exact.match == TruckKnowledgeMatch::exact)
             return exact;
 
         constexpr std::uint64_t MAX_EVIDENCE_AGE_SECONDS =
@@ -894,7 +896,8 @@ public:
         last_load_report_.header_valid = true;
         const bool has_gear_performance =
             header == "ECODRIVE_TRUCK_KNOWLEDGE 2" ||
-            header == "ECODRIVE_TRUCK_KNOWLEDGE 3";
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 3" ||
+            header == "ECODRIVE_TRUCK_KNOWLEDGE 4";
         const bool has_quality_statistics =
             header == "ECODRIVE_TRUCK_KNOWLEDGE 3" ||
             header == "ECODRIVE_TRUCK_KNOWLEDGE 4";
