@@ -45,6 +45,7 @@ public:
     bool cruise_sailing_exit_on_brake;
     bool cruise_sailing_exit_on_retarder;
     unsigned cruise_sailing_exit_debounce_updates;
+    bool cruise_sailing_resume_cruise_after_demand;
     unsigned coast_downshift_gears;
     unsigned coast_zero_throttle_delay_updates;
     float restore_throttle;
