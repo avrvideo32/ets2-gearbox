@@ -140,7 +140,10 @@ private:
     void load_truck_knowledge_catalog();
     void save_truck_knowledge_catalog();
     void flush_active_truck_card();
-    void record_trace_frame(const char* status, float elapsed_updates);
+    void record_trace_frame(
+        const char* status,
+        float elapsed_updates,
+        const PowertrainContext* frame_context = nullptr);
     void stop_trace_recording();
 
     InputDevice& input_device_;
@@ -170,6 +173,9 @@ private:
     FileLogger file_logger_;
     PersistenceStore persistence_store_;
     std::uint64_t trace_frame_index_ = 0;
+    float trace_dt_seconds_ = 0.0f;
+    int trace_previous_gear_ = 0;
+    float trace_previous_cruise_target_mps_ = 0.0f;
     bool trace_suppressed_until_disabled_ = false;
     bool trace_restart_authorized_ = false;
     bool trace_start_warning_logged_ = false;
