@@ -86,7 +86,8 @@ namespace ecodrive
         std::lock_guard<std::mutex> lock(event_mutex_);
         if (shutdown_.load(std::memory_order_acquire) ||
             (active_state_known_.load(std::memory_order_acquire) &&
-             !active_.load(std::memory_order_acquire)))
+             !active_.load(std::memory_order_acquire)) ||
+            gear_burst_active_.load(std::memory_order_acquire))
         {
             return false;
         }
@@ -148,7 +149,8 @@ namespace ecodrive
         std::lock_guard<std::mutex> lock(event_mutex_);
         if (shutdown_.load(std::memory_order_acquire) ||
             (active_state_known_.load(std::memory_order_acquire) &&
-             !active_.load(std::memory_order_acquire)))
+             !active_.load(std::memory_order_acquire)) ||
+            gear_burst_active_.load(std::memory_order_acquire))
         {
             return false;
         }
@@ -164,6 +166,93 @@ namespace ecodrive
             expected,
             static_cast<int>(command),
             std::memory_order_acq_rel);
+    }
+
+    bool InputDevice::request_gear_burst(Command command, unsigned steps)
+    {
+        if (command != Command::gear_up ||
+            steps < 2 ||
+            steps > MAX_GEAR_BURST_STEPS)
+        {
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        if (shutdown_.load(std::memory_order_acquire) ||
+            (active_state_known_.load(std::memory_order_acquire) &&
+             !active_.load(std::memory_order_acquire)) ||
+            gear_burst_active_.load(std::memory_order_acquire) ||
+            clutch_hold_.load(std::memory_order_acquire) ||
+            clutch_applied_ ||
+            release_pending_ ||
+            pending_command_.load(std::memory_order_acquire) !=
+                static_cast<int>(Command::none) ||
+            priority_gear_command_.load(std::memory_order_acquire) !=
+                static_cast<int>(Command::none) ||
+            cruise_resume_pending_.load(std::memory_order_acquire) ||
+            cruise_resume_attempts_left_.load(std::memory_order_acquire) > 0 ||
+            gearbox_mode_toggle_pending_.load(std::memory_order_acquire) ||
+            gear_drive_pending_.load(std::memory_order_acquire))
+        {
+            return false;
+        }
+
+        // Claim the clutch atomically with burst ownership. Because this is
+        // inside event_mutex_, SCS cannot emit an ordinary event between
+        // the clutch request and activation of the burst state.
+        clutch_hold_.store(true, std::memory_order_release);
+        gear_burst_steps_remaining_.store(steps, std::memory_order_release);
+        gear_burst_pulses_complete_.store(false, std::memory_order_release);
+        gear_burst_next_action_ns_ = 0;
+        gear_burst_stage_ = GearBurstStage::waiting_for_clutch;
+        gear_burst_active_.store(true, std::memory_order_release);
+        return true;
+    }
+
+    bool InputDevice::gear_commands_idle() const
+    {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        return !shutdown_.load(std::memory_order_acquire) &&
+            (!active_state_known_.load(std::memory_order_acquire) ||
+             active_.load(std::memory_order_acquire)) &&
+            !gear_burst_active_.load(std::memory_order_acquire) &&
+            !release_pending_ &&
+            !clutch_hold_.load(std::memory_order_acquire) &&
+            !clutch_applied_ &&
+            pending_command_.load(std::memory_order_acquire) ==
+                static_cast<int>(Command::none) &&
+            priority_gear_command_.load(std::memory_order_acquire) ==
+                static_cast<int>(Command::none) &&
+            !cruise_resume_pending_.load(std::memory_order_acquire) &&
+            cruise_resume_attempts_left_.load(std::memory_order_acquire) == 0 &&
+            !gearbox_mode_toggle_pending_.load(std::memory_order_acquire) &&
+            !gear_drive_pending_.load(std::memory_order_acquire);
+    }
+
+    void InputDevice::reset_gear_burst_locked()
+    {
+        gear_burst_active_.store(false, std::memory_order_release);
+        gear_burst_pulses_complete_.store(false, std::memory_order_release);
+        gear_burst_steps_remaining_.store(0, std::memory_order_release);
+        gear_burst_next_action_ns_ = 0;
+        gear_burst_stage_ = GearBurstStage::idle;
+    }
+
+    void InputDevice::complete_gear_burst()
+    {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        // Do not clear release_pending_: any gear-up PRESS already delivered
+        // to SCS still requires its next-frame RELEASE even when the shifter
+        // completes early after receiving the target-gear readback.
+        reset_gear_burst_locked();
+    }
+
+    void InputDevice::cancel_gear_burst()
+    {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        // Cancellation abandons future pulses but preserves an already
+        // emitted button press's normal next-frame release.
+        reset_gear_burst_locked();
     }
 
     void InputDevice::cancel_gear_command()
@@ -186,6 +275,7 @@ namespace ecodrive
 
         priority_gear_command_.store(
             static_cast<int>(Command::none), std::memory_order_release);
+        reset_gear_burst_locked();
     }
 
     void InputDevice::cancel_gear_drive_command()
@@ -226,6 +316,7 @@ namespace ecodrive
         pending_command_.store(static_cast<int>(Command::none), std::memory_order_release);
         priority_gear_command_.store(
             static_cast<int>(Command::none), std::memory_order_release);
+        reset_gear_burst_locked();
         cruise_resume_pending_.store(false, std::memory_order_release);
         cruise_resume_attempts_left_.store(0, std::memory_order_release);
         cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
@@ -303,6 +394,7 @@ namespace ecodrive
             cruise_resume_next_attempt_ns_.store(0, std::memory_order_release);
             gearbox_mode_toggle_pending_.store(false, std::memory_order_release);
             gear_drive_pending_.store(false, std::memory_order_release);
+            reset_gear_burst_locked();
             clutch_hold_.store(false, std::memory_order_release);
 
             // The SDK removes the device before scs_input_shutdown. There is
@@ -433,6 +525,33 @@ namespace ecodrive
             event_info->value_bool.value = 0;
             release_pending_ = false;
             log_input_event(release_input_index_, false);
+            if (release_input_index_ == INPUT_GEAR_UP &&
+                gear_burst_active_.load(std::memory_order_acquire) &&
+                gear_burst_stage_ == GearBurstStage::waiting_for_pulse_release)
+            {
+                log_message("EcoDrive: MULTI UPSHIFT BURST gear_up -> RELEASE");
+            }
+
+            // Start the inter-pulse gap only after the previous gear-up
+            // RELEASE has actually been delivered to SCS.
+            if (release_input_index_ == INPUT_GEAR_UP &&
+                gear_burst_active_.load(std::memory_order_acquire) &&
+                gear_burst_stage_ == GearBurstStage::waiting_for_pulse_release)
+            {
+                if (gear_burst_steps_remaining_.load(std::memory_order_acquire) > 0)
+                {
+                    gear_burst_stage_ = GearBurstStage::waiting_for_gap;
+                    gear_burst_next_action_ns_ =
+                        monotonic_time_ns(*time_source_) +
+                        GEAR_BURST_INTER_PULSE_GAP_NS;
+                }
+                else
+                {
+                    gear_burst_stage_ = GearBurstStage::pulses_complete;
+                    gear_burst_next_action_ns_ = 0;
+                    gear_burst_pulses_complete_.store(true, std::memory_order_release);
+                }
+            }
 
             if (release_input_index_ == INPUT_CRUISE_RESUME)
                 log_message("EcoDrive: INPUT cruiectrlres -> RELEASE");
@@ -440,14 +559,72 @@ namespace ecodrive
             return SCS_RESULT_ok;
         }
 
-        const bool desired_clutch = clutch_hold_.load(std::memory_order_relaxed);
+        const bool desired_clutch = clutch_hold_.load(std::memory_order_acquire);
         if (desired_clutch != clutch_applied_)
         {
             clutch_applied_ = desired_clutch;
             event_info->input_index = static_cast<scs_u32_t>(INPUT_CLUTCH);
             event_info->value_bool.value = desired_clutch ? 1 : 0;
             log_input_event(INPUT_CLUTCH, desired_clutch);
+
+            // Begin clutch settle timing only after SCS receives the PRESS.
+            if (desired_clutch &&
+                gear_burst_active_.load(std::memory_order_acquire) &&
+                gear_burst_stage_ == GearBurstStage::waiting_for_clutch)
+            {
+                gear_burst_stage_ = GearBurstStage::waiting_for_settle;
+                gear_burst_next_action_ns_ =
+                    monotonic_time_ns(*time_source_) +
+                    GEAR_BURST_CLUTCH_SETTLE_NS;
+            }
             return SCS_RESULT_ok;
+        }
+
+        // A gear-up burst owns the event stream until Shifter completes or
+        // cancels it. All non-burst commands are blocked during settle/gap
+        // waits and after the last pulse until gear telemetry is resolved.
+        if (gear_burst_active_.load(std::memory_order_acquire))
+        {
+            if (gear_burst_stage_ == GearBurstStage::waiting_for_settle ||
+                gear_burst_stage_ == GearBurstStage::waiting_for_gap)
+            {
+                const std::int64_t now_ns = monotonic_time_ns(*time_source_);
+                if (gear_burst_next_action_ns_ <= 0 ||
+                    now_ns < gear_burst_next_action_ns_)
+                {
+                    return SCS_RESULT_not_found;
+                }
+
+                const unsigned remaining =
+                    gear_burst_steps_remaining_.load(std::memory_order_acquire);
+                if (remaining == 0)
+                {
+                    gear_burst_stage_ = GearBurstStage::pulses_complete;
+                    gear_burst_pulses_complete_.store(true, std::memory_order_release);
+                    return SCS_RESULT_not_found;
+                }
+
+                event_info->input_index = static_cast<scs_u32_t>(INPUT_GEAR_UP);
+                event_info->value_bool.value = 1;
+                release_input_index_ = INPUT_GEAR_UP;
+                release_pending_ = true;
+                gear_burst_steps_remaining_.store(remaining - 1, std::memory_order_release);
+                gear_burst_emitted_press_count_.fetch_add(1, std::memory_order_acq_rel);
+                gear_burst_stage_ = GearBurstStage::waiting_for_pulse_release;
+                gear_burst_next_action_ns_ = 0;
+                log_input_event(INPUT_GEAR_UP, true);
+                char message[128];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: MULTI UPSHIFT BURST gear_up -> PRESS (%u remaining)",
+                    remaining - 1);
+                log_message(message);
+                return SCS_RESULT_ok;
+            }
+
+            // waiting_for_clutch, waiting_for_pulse_release and
+            // pulses_complete all deliberately block lower-priority events.
+            return SCS_RESULT_not_found;
         }
 
         // Post-neutral cruise recovery can send one priority gear step. The

@@ -61,7 +61,7 @@ jobs:
             **Included**
             - Automatic low-RPM and load-aware downshifting.
             - Brake and retarder/engine-brake downshifting with landing-RPM safety checks.
-            - Ratio-aware multi-gear upshifts with input pulses paced across game frames.
+            - Ratio-aware, clutch-held multi-gear upshift bursts with telemetry-confirmed sequential fallback.
             - Cruise economy shifting, neutral coasting, and recovery.
 
             **Installation**

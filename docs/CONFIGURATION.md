@@ -38,9 +38,9 @@ The effective normal upshift threshold includes cargo and truck-specific learned
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | ---: | --- |
 | `multi_upshift_enabled` | `true` | Boolean | Enables multi-gear upshifts during strong acceleration. |
-| `multi_upshift_max_gear` | 7 | 1–32 | Highest gear that may be selected as the destination of a multi-gear upshift. Set to `1` to effectively disable multi-gear upshifts. |
+| `multi_upshift_max_gear` | 16 | 1–32 | Highest gear that may be selected as the destination of a multi-gear upshift. Set to `1` to effectively disable multi-gear upshifts. |
 
-Multi-upshifts require valid gearbox and differential ratios so EcoDrive can calculate the landing RPM. They are considered only at 45% throttle or higher while speed is increasing. The destination is limited by both the truck's detected forward-gear count and `multi_upshift_max_gear`. Without usable ratio data, EcoDrive falls back to one-gear-at-a-time shifting. Each input pulse is paced across a separate game frame; intermediate gear changes are tracked until the requested destination is reached.
+Multi-upshifts require a complete verified ratio path, at least 45% throttle, and positive speed trend. The destination is limited by both the truck's detected forward-gear count and `multi_upshift_max_gear`; the planner initially sends at most three steps although the input-layer hard limit is four. The candidate-specific trigger is calculated from the current and destination ratios so predicted landing RPM is at least 950 and no higher than the engine RPM limit minus a 300 RPM safety margin. A 25 ms clutch-settle interval starts after the clutch PRESS reaches SCS; each gear-up PRESS is released on the next game frame, and the next 25 ms inter-pulse gap starts only after that RELEASE reaches SCS. The burst owns the input stream until completion/cancellation. If the final destination is not confirmed after the full pulse sequence drains and a 45-update telemetry grace period expires, EcoDrive finishes with acknowledged adjacent shifts from the last confirmed gear. Missing/partial ratio data or an infeasible RPM window falls back to an ordinary adjacent upshift; downshifts remain telemetry-acknowledged one gear at a time.
 
 ## Cruise sailing, in-gear coasting, and neutral recovery
 

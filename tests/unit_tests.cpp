@@ -1128,35 +1128,50 @@ TEST_CASE(telemetry_grade_estimate_uses_world_pitch_and_ignores_invalid_samples)
 }
 
 
-void begin_multi_upshift_for_test(
+std::shared_ptr<ManualTimeSource> begin_multi_upshift_for_test(
     Shifter& shifter,
     InputDevice& input,
     const Config& config,
     CoastingController& coasting,
     AdaptiveLearner& learner)
 {
+    const auto clock = std::make_shared<ManualTimeSource>();
+    input.set_time_source(clock);
+    shifter.set_time_source(clock);
     shifter.update_automatic_shifter(
         input, 3, 1900.0f, 15.0f, 0.10f, 0.8f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         config, coasting, learner, quiet_log, standard_powertrain());
+    return clock;
 }
 
-void consume_gear_up_pulse_for_test(InputDevice& input)
+void emit_burst_pulses_for_test(
+    InputDevice& input,
+    const std::shared_ptr<ManualTimeSource>& clock,
+    unsigned steps)
 {
     scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
-    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
 
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
-    CHECK_EQ(event.value_bool.value, 0);
+    for (unsigned step = 0; step < steps; ++step)
+    {
+        clock->advance(std::chrono::milliseconds(25));
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 1);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 0);
+    }
 }
-
 
 TEST_CASE(telemetry_frame_end_orchestration_issues_automatic_shift_from_fresh_sdk_callbacks)
 {
@@ -8635,51 +8650,79 @@ TEST_CASE(shifter_speed_limit_toggle_controls_upshift_hold)
     CHECK_EQ(unrestricted_shifter.requested_gear(), 5);
 }
 
-TEST_CASE(shifter_multi_upshift_selects_safe_destination_and_sends_one_initial_pulse)
+TEST_CASE(shifter_multi_upshift_waits_for_the_ratio_derived_trigger_and_clutch_settle)
 {
     Config config;
     config.multi_upshift_enabled = true;
     config.multi_upshift_max_gear = 5;
-
+    const auto clock = std::make_shared<ManualTimeSource>();
     Shifter shifter;
     InputDevice input;
+    input.set_time_source(clock);
+    shifter.set_time_source(clock);
     CoastingController coasting;
     AdaptiveLearner learner;
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
 
+    // The ordinary threshold has been crossed, but the ratio-derived burst
+    // trigger has not. Do not send an adjacent shift pulse or engage clutch.
     shifter.update_automatic_shifter(
-        input, 3, 1900.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        input, 3, 1500.0f, 15.0f, 0.10f, 0.8f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         config, coasting, learner, quiet_log, context);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
 
+    shifter.update_automatic_shifter(
+        input, 3, 1650.0f, 15.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK(input.gear_burst_active());
+    CHECK_EQ(input.gear_burst_steps_remaining(), 2u);
+
+    // Clutch press is the first SCS event. The gear-up pulse cannot precede
+    // the 25 ms settle period measured from that emitted edge.
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
+    clock->advance(std::chrono::milliseconds(24));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found);
+    clock->advance(std::chrono::milliseconds(1));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 1u);
 }
 
-TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven)
+TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_caps_the_burst_at_three_steps)
 {
     Config config;
     config.multi_upshift_enabled = true;
     config.multi_upshift_max_gear = 7;
 
+    const auto clock = std::make_shared<ManualTimeSource>();
     Shifter shifter;
     InputDevice input;
+    input.set_time_source(clock);
+    shifter.set_time_source(clock);
     CoastingController coasting;
     AdaptiveLearner learner;
     PowertrainContext context = standard_powertrain();
     context.forward_ratios = {
         4.0f, 3.0f, 2.2f, 1.8f, 1.5f, 1.1f, 0.95f
     };
+    context.cargo_mass_kg = 20991.0f;
 
-    // The latest driving log regularly shows about 50% throttle, not 75%.
-    // At 20 m/s the verified seventh-gear ratio gives a safe landing RPM.
+    // Around 50% throttle is sufficient. The planner selects a safe three-step
+    // landing, but does not expand beyond the configured destination ceiling.
     shifter.update_automatic_shifter(
         input, 4, 1900.0f, 20.0f, 0.10f, 0.50f, 0.0f,
         false, 0.0f, true, 1, false, 7,
@@ -8687,19 +8730,14 @@ TEST_CASE(shifter_multi_upshift_uses_log_level_throttle_and_can_reach_gear_seven
 
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 7);
-
-    scs_input_event_t event{};
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 0u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    CHECK(input.gear_burst_active());
+    CHECK_EQ(input.gear_burst_steps_remaining(), 3u);
 }
 
 TEST_CASE(shifter_strong_acceleration_keeps_normal_upshift_in_the_economy_band)
 {
     Config config;
+    config.multi_upshift_enabled = false;
     const PowertrainContext context = standard_powertrain();
 
     Shifter below_threshold_shifter;
@@ -8816,7 +8854,9 @@ TEST_CASE(shifter_default_multi_upshift_reaches_high_truck_gears)
 
     CHECK(shifter.is_shift_in_progress());
     CHECK(shifter.requested_gear() > 8);
-    CHECK(shifter.requested_gear() <= 16);
+    CHECK(shifter.requested_gear() <= 10);
+    CHECK(input.gear_burst_active());
+    CHECK_EQ(input.gear_burst_steps_remaining(), 3u);
 }
 
 TEST_CASE(shifter_mild_cruise_speed_loss_does_not_trigger_hill_downshift)
@@ -8850,6 +8890,32 @@ TEST_CASE(shifter_mild_cruise_speed_loss_does_not_trigger_hill_downshift)
     CHECK(!shifter.is_shift_in_progress());
 }
 
+TEST_CASE(shifter_multi_upshift_uses_adjacent_shift_when_no_safe_burst_window_exists)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.rpm_limit = 1500.0f;
+
+    // This speed gives an ordinary fourth-gear landing above the minimum,
+    // but no ratio-derived skip trigger can fit below the 1,200 RPM safety
+    // ceiling (engine limit minus the 300 RPM margin).
+    shifter.update_automatic_shifter(
+        input, 3, 1300.0f, 9.0f, 0.10f, 0.8f, 0.0f,
+        false, 0.0f, true, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
+}
+
 TEST_CASE(shifter_multi_upshift_below_throttle_gate_falls_back_to_one_step)
 {
     Config config;
@@ -8871,6 +8937,8 @@ TEST_CASE(shifter_multi_upshift_below_throttle_gate_falls_back_to_one_step)
 
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
 }
 
 TEST_CASE(shifter_partial_ratios_allow_one_step_upshift_without_skipping_unknown_gears)
@@ -8895,6 +8963,8 @@ TEST_CASE(shifter_partial_ratios_allow_one_step_upshift_without_skipping_unknown
     // nor may it authorize a multi-step jump over the unknown fourth gear.
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
 
     scs_input_event_t event{};
     CHECK_EQ(
@@ -9466,7 +9536,7 @@ TEST_CASE(coasting_reset_clears_post_neutral_recovery_after_engine_stop)
         SCS_RESULT_not_found);
 }
 
-TEST_CASE(shifter_multi_step_upshift_accepts_delayed_acknowledgements_and_resets_each_step_timer)
+TEST_CASE(shifter_multi_upshift_completes_only_after_final_gear_acknowledgement)
 {
     Config config;
     config.multi_upshift_enabled = true;
@@ -9476,161 +9546,380 @@ TEST_CASE(shifter_multi_step_upshift_accepts_delayed_acknowledgements_and_resets
     CoastingController coasting;
     AdaptiveLearner learner;
     TripTracker tracker;
-
-    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
+    const auto clock = begin_multi_upshift_for_test(
+        shifter, input, config, coasting, learner);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
-    consume_gear_up_pulse_for_test(input);
-    scs_input_event_t event{};
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 
-    // An acknowledgement at update 119 is late, but still inside the
-    // two-second window. It must schedule exactly one next step and restart
-    // that step's own acknowledgement timer.
-    for (int i = 0; i < 119; ++i)
-        shifter.on_gear_update(
-            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch PRESS
+    clock->advance(std::chrono::milliseconds(25));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u); // first gear-up PRESS
+
+    // An intermediate telemetry acknowledgement advances progress only. It
+    // must not queue another pulse before the input scheduler releases/gaps.
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 15.0f, standard_powertrain());
     CHECK(shifter.is_shift_in_progress());
-    CHECK_NEAR(shifter.shift_wait_updates(), 119.0f, 0.001f);
+    CHECK(input.gear_burst_active());
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 1u);
+
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0); // first gear-up RELEASE
+    clock->advance(std::chrono::milliseconds(25));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u); // second gear-up PRESS
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0); // second gear-up RELEASE
+    CHECK(input.gear_burst_pulses_complete());
+    CHECK(input.gear_burst_active()); // held until final telemetry acknowledgement
 
     shifter.on_gear_update(
-        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 5);
-    CHECK_NEAR(shifter.shift_wait_updates(), 0.0f, 0.001f);
-    consume_gear_up_pulse_for_test(input);
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 15.0f, standard_powertrain());
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0); // burst-owned clutch RELEASE
+}
 
-    for (int i = 0; i < 119; ++i)
+TEST_CASE(shifter_multi_upshift_waits_for_delayed_telemetry_then_falls_back_from_last_confirmed_gear)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const auto clock = begin_multi_upshift_for_test(
+        shifter, input, config, coasting, learner);
+    emit_burst_pulses_for_test(input, clock, 2);
+    CHECK(input.gear_burst_pulses_complete());
+
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 15.0f, standard_powertrain());
+    CHECK(shifter.is_shift_in_progress());
+    for (int i = 0; i < 44; ++i)
         shifter.on_gear_update(
             input, 4, 4, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_NEAR(shifter.shift_wait_updates(), 119.0f, 0.001f);
+    CHECK(input.gear_burst_active());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
 
+    // The grace boundary relinquishes burst ownership. The burst-owned
+    // clutch must reach SCS as RELEASE before any fallback gear input is queued.
     shifter.on_gear_update(
-        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(tracker.metrics().total_shifts, 2u);
-    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-}
-
-TEST_CASE(shifter_multi_step_upshift_aborts_after_an_ignored_pulse)
-{
-    Config config;
-    Shifter shifter;
-    InputDevice input;
-    CoastingController coasting;
-    AdaptiveLearner learner;
-    TripTracker tracker;
-
-    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
-    consume_gear_up_pulse_for_test(input);
-
-    // The game ignored the pulse: gear telemetry stays unchanged for the
-    // entire acknowledgement window.
-    for (int i = 0; i < 120; ++i)
-        shifter.on_gear_update(
-            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
-
-    CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
-    CHECK_EQ(tracker.metrics().total_shifts, 0u);
-
-    scs_input_event_t event{};
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-}
-
-TEST_CASE(shifter_multi_step_timeout_cancels_unpolled_pulse_and_ignores_late_gear_ack)
-{
-    Config config;
-    Shifter shifter;
-    InputDevice input;
-    CoastingController coasting;
-    AdaptiveLearner learner;
-    TripTracker tracker;
-
-    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
-    CHECK(shifter.is_shift_in_progress());
-
-    // Leave the first pulse queued as though the SCS input callback has not
-    // polled it yet. Timeout must remove it rather than deliver stale input.
-    for (int i = 0; i < 120; ++i)
-        shifter.on_gear_update(
-            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
-
-    CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 0);
-    scs_input_event_t event{};
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-
-    // A delayed game-side gear change after timeout is now external telemetry;
-    // it must not resurrect the abandoned multi-step sequence.
-    shifter.on_gear_update(
-        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(tracker.metrics().total_shifts, 0u);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-}
-
-TEST_CASE(shifter_multi_step_upshift_accepts_final_gear_when_intermediate_sample_is_skipped)
-{
-    Config config;
-    Shifter shifter;
-    InputDevice input;
-    CoastingController coasting;
-    AdaptiveLearner learner;
-    TripTracker tracker;
-
-    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
-    consume_gear_up_pulse_for_test(input);
-
-    // The telemetry channel may report the final selected gear after more
-    // than one gearbox change occurred between frame-end callbacks. Reaching
-    // the requested target completes the burst without another blind pulse.
-    shifter.on_gear_update(
-        input, 5, 3, 6, config, coasting, learner, tracker, quiet_log);
-
-    CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(tracker.metrics().total_shifts, 2u);
-    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
-
-    scs_input_event_t event{};
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-}
-
-TEST_CASE(shifter_opposite_direction_manual_change_cancels_queued_next_burst_step)
-{
-    Config config;
-    Shifter shifter;
-    InputDevice input;
-    CoastingController coasting;
-    AdaptiveLearner learner;
-    TripTracker tracker;
-
-    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
-    consume_gear_up_pulse_for_test(input);
-
-    // First step is acknowledged and the second gear-up pulse is queued.
-    shifter.on_gear_update(
-        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log);
+        input, 4, 4, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+    CHECK(!input.gear_commands_idle());
 
-    // The driver then shifts down before that queued pulse reaches SCS.
-    // The opposite-direction telemetry change must cancel the rest of the
-    // automatic burst and remember the driver's actual gear.
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0); // burst clutch RELEASE
+    CHECK(input.gear_commands_idle());
+
     shifter.on_gear_update(
-        input, 3, 4, 6, config, coasting, learner, tracker, quiet_log);
+        input, 4, 4, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 15.0f, standard_powertrain());
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
+}
+
+TEST_CASE(shifter_multi_upshift_zero_progress_fallback_uses_acknowledged_single_steps)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const auto clock = begin_multi_upshift_for_test(
+        shifter, input, config, coasting, learner);
+    emit_burst_pulses_for_test(input, clock, 2);
+
+    for (int i = 0; i < 44; ++i)
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(input.gear_burst_active());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+
+    shifter.on_gear_update(
+        input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!input.gear_burst_active());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+    CHECK(!input.gear_commands_idle());
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0); // burst clutch RELEASE
+    shifter.on_gear_update(
+        input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // First adjacent acknowledgement schedules one, and only one, next step.
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 15.0f, standard_powertrain());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
+    CHECK(shifter.is_shift_in_progress());
+
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    shifter.on_gear_update(
+        input, 5, 4, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 15.0f, standard_powertrain());
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(tracker.metrics().total_shifts, 2u);
+    CHECK_EQ(tracker.metrics().automatic_upshifts, 2u);
+}
+
+TEST_CASE(shifter_multi_upshift_rejects_unprompted_intermediate_gear_readback_as_manual_override)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK(input.gear_burst_active());
+    CHECK(input.is_clutch_held());
+
+    // No clutch or gear-up event has reached SCS. An unrelated/manual
+    // intermediate readback cannot be claimed as progress on a pulse that
+    // EcoDrive has not emitted.
+    shifter.on_gear_update(
+        input, 4, 3, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 15.0f, standard_powertrain());
 
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(coasting.remembered_gear(), 3);
-    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_gear(), 4);
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_not_found); // never emitted an unrequested gear pulse
+}
+
+TEST_CASE(shifter_reset_after_input_cancellation_abandons_a_clutch_held_burst)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const auto clock = begin_multi_upshift_for_test(
+        shifter, input, config, coasting, learner);
 
     scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch PRESS
+    clock->advance(std::chrono::milliseconds(25));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u); // gear-up PRESS remains outstanding
+
+    // Production Telemetry reset paths cancel InputDevice first, then reset
+    // Shifter. This order must abandon future pulses and preserve this RELEASE.
+    input.cancel_pending_commands(false, false);
+    shifter.reset();
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
+
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0); // outstanding gear-up RELEASE
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0); // clutch RELEASE
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_multi_upshift_fallback_preserves_a_competing_priority_command)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const auto clock = begin_multi_upshift_for_test(
+        shifter, input, config, coasting, learner);
+    emit_burst_pulses_for_test(input, clock, 2);
+
+    // End the burst grace period. Clutch release is still pending, so the
+    // gear fallback must not queue until that ownership transition completes.
+    for (int i = 0; i < 45; ++i)
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!input.gear_burst_active());
+    CHECK(shifter.is_shift_in_progress());
+    CHECK(!input.gear_commands_idle());
+
+    // These independent command slots are not covered by the ordinary gear
+    // queue. The fallback must treat either one as occupied and leave them
+    // untouched instead of queueing gear-up beside them.
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+    CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
+
+    for (int i = 0; i < 120; ++i)
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+    CHECK(input.is_gear_drive_pending());
+    CHECK(input.is_gearbox_mode_toggle_pending());
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // burst clutch RELEASE first
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u); // mode toggle preserved
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u); // mode toggle RELEASE
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u); // Drive selection preserved
+}
+
+TEST_CASE(shifter_multi_upshift_aborts_if_input_pulses_do_not_drain)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    begin_multi_upshift_for_test(shifter, input, config, coasting, learner);
+
+    // Neither clutch nor gear-up event is polled. The scheduler cannot drain,
+    // so the controller cancels safely rather than starting fallback pulses.
+    for (int i = 0; i < 120; ++i)
+        shifter.on_gear_update(
+            input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!input.gear_burst_active());
+    CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(tracker.metrics().total_shifts, 0u);
+}
+
+TEST_CASE(shifter_multi_upshift_manual_override_cancels_burst_but_preserves_button_release)
+{
+    Config config;
+    config.multi_upshift_enabled = true;
+    config.multi_upshift_max_gear = 5;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const auto clock = begin_multi_upshift_for_test(
+        shifter, input, config, coasting, learner);
+
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    clock->advance(std::chrono::milliseconds(25));
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u); // gear-up PRESS awaits RELEASE
+
+    shifter.on_gear_update(
+        input, 2, 3, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 15.0f, standard_powertrain());
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(coasting.remembered_gear(), 2);
+
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0); // outstanding release is never discarded
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 }
 
@@ -11028,6 +11317,147 @@ TEST_CASE(adaptive_learning_failed_acknowledgements_reduce_confidence)
         1100.0f, 0.001f);
 }
 
+
+TEST_CASE(input_device_gear_burst_validates_steps_and_serializes_clutch_press_gap_and_release)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    InputDevice input;
+    input.set_time_source(clock);
+    CHECK(!input.request_gear_burst(InputDevice::Command::gear_up, 0));
+    CHECK(!input.request_gear_burst(InputDevice::Command::gear_up, 1));
+    CHECK(!input.request_gear_burst(InputDevice::Command::gear_up, 5));
+    CHECK(!input.request_gear_burst(InputDevice::Command::gear_down, 2));
+
+    CHECK(input.request_gear_burst(InputDevice::Command::gear_up, 4));
+    CHECK(input.is_clutch_held());
+    CHECK(input.gear_burst_active());
+    CHECK(!input.gear_commands_idle());
+    CHECK_EQ(input.gear_burst_steps_remaining(), 4u);
+    CHECK(!input.request_gear_burst(InputDevice::Command::gear_up, 2));
+    CHECK(!input.request_command(InputDevice::Command::neutral));
+    CHECK(!input.request_priority_gear_step(InputDevice::Command::gear_up));
+    CHECK(!input.request_command(InputDevice::Command::cruise_resume));
+    CHECK(!input.request_command(InputDevice::Command::gearbox_mode_toggle));
+    CHECK(!input.request_command(InputDevice::Command::gear_drive));
+
+    scs_input_event_t event{};
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 1);
+    clock->advance(std::chrono::milliseconds(24));
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_not_found);
+    clock->advance(std::chrono::milliseconds(1));
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 1u);
+    CHECK_EQ(input.gear_burst_steps_remaining(), 3u);
+
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+    clock->advance(std::chrono::milliseconds(24));
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_not_found);
+    clock->advance(std::chrono::milliseconds(1));
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    for (unsigned pulse = 2; pulse < 4; ++pulse)
+    {
+        clock->advance(std::chrono::milliseconds(25));
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 1);
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 0);
+    }
+
+    CHECK(input.gear_burst_pulses_complete());
+    CHECK(input.gear_burst_active());
+    CHECK_EQ(input.gear_burst_steps_remaining(), 0u);
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 4u);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_not_found);
+
+    input.complete_gear_burst();
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.gear_commands_idle()); // clutch is still burst-owned
+    input.set_clutch_hold(false);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(input.gear_commands_idle());
+}
+
+TEST_CASE(input_device_gear_burst_cancellation_preserves_an_emitted_gear_button_release)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    InputDevice input;
+    input.set_time_source(clock);
+    CHECK(input.request_gear_burst(InputDevice::Command::gear_up, 3));
+    CHECK(input.is_clutch_held());
+
+    scs_input_event_t event{};
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    clock->advance(std::chrono::milliseconds(25));
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 1);
+
+    input.cancel_gear_command();
+    input.set_clutch_hold(false);
+    CHECK(!input.gear_burst_active());
+    CHECK(!input.gear_commands_idle());
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 1u);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(input.gear_commands_idle());
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(input_device_gear_burst_lifecycle_cancellation_clears_future_pulses_but_keeps_release)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    InputDevice input;
+    input.set_time_source(clock);
+    CHECK(input.request_gear_burst(InputDevice::Command::gear_up, 3));
+    CHECK(input.is_clutch_held());
+
+    scs_input_event_t event{};
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch PRESS
+    clock->advance(std::chrono::milliseconds(25));
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u); // gear-up PRESS
+    CHECK_EQ(event.value_bool.value, 1);
+
+    // Telemetry/input lifecycle reset abandons future burst pulses and desired
+    // clutch ownership, while the already delivered button still gets RELEASE.
+    input.cancel_pending_commands(false, false);
+    CHECK(!input.gear_burst_active());
+    CHECK_EQ(input.gear_burst_steps_remaining(), 0u);
+    CHECK(!input.is_clutch_held());
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(input.gear_commands_idle());
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
 
 TEST_CASE(input_device_cruise_resume_retry_uses_injected_monotonic_clock)
 {
