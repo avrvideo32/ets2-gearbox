@@ -535,19 +535,14 @@ The following useful features are already tracked in **Future improvements — s
   - The separate late-log braking sequence (`8 -> 5` request followed by a Neutral readback and protected restore) is not changed by this PR and remains a separate investigation.
 
 ### Current execution order
-1. Merge PR #49 for grade-aware shifting and the game-selected launch gear after its CI checks pass.
-2. Merge the condition-aware gear-learning PR after its Debug/Release builds and CTest pass.
-3. Validate learned single-step shifting with light and heavy cargo on level, uphill and downhill roads. Confirm exact truck-profile isolation and confidence-gated fallback.
-4. Review the first five-minute learning profile and check that acceleration, RPM, cargo and grade samples are plausible.
-5. Complete deterministic trace replay so future shift regressions can be reproduced without SCS runtime APIs.
-6. Improve per-gear quality/outlier handling further only if in-game evidence calls for it; reconcile README, architecture, configuration and manual-validation documentation.
-7. Keep neutral sailing unchanged; predictive map shifting remains deferred. Handle the reopened burst-based multi-upshift work as its own isolated task, not as part of learned single-step shifting.1. Review and merge the RPM / post-neutral load-downshift regression PR after Windows Debug/Release CI and CTest pass.
-2. Retest a loaded uphill cruise-sailing recovery; verify a protective downshift occurs before engine speed collapses and that the recovery gate still blocks unsafe upshifts.
-3. Retest downhill strong-acceleration cruise shifts; verify the effective upshift threshold stays at or below 1,550 RPM and landing RPM is at or above the adaptive floor, with no additional 75 RPM reserve.
-4. Complete the deterministic trace reader/replay driver on top of the merged trace recorder and injectable clock.
-5. Preserve and compare requested command intents, actually emitted input edges, and telemetry gear acknowledgements as separate replay outputs.
-6. Add deterministic golden traces for normal shifting, multi-shift, coasting, cruise sailing/recovery, stale telemetry and input-device inactivity.
-7. Perform the outstanding M14/M22–M26 in-game validation, improve per-gear observation quality/outlier handling, and reconcile documentation before returning to the already-tracked learning and fuel-comparison features.
+
+1. Merge PR #61 after Windows Debug/Release builds and both CTest configurations pass.
+2. Implement and test a safe cached-ratio snapshot or equivalent validation fallback for ratio loss during an active Automatic neutral-sailing handoff. Do not add a timer-based return to Sequential while the truck is Neutral.
+3. Complete the remaining PR #59 in-game recovery checks, especially top-gear/loaded recovery, standstill manual takeover, and telemetry pause/reset after cruise cancellation.
+4. Keep neutral sailing unchanged unless new reproduction evidence requires a separate fix; predictive map shifting remains deferred.
+5. Implement the reopened Option B burst-based multishift design as an isolated task, after the design and landing-RPM feasibility rules are settled.
+6. Complete the deterministic trace reader/replay driver and preserve requested commands, emitted input edges and game gear acknowledgements as distinct outputs.
+7. Continue per-gear quality/outlier handling and documentation reconciliation; only extend fuel comparisons after the existing fuel accounting is validated.
 
 ### Latest log follow-up: `ecodrive13.log` — high RPM during gears 9–11 cruise acceleration
 
@@ -593,18 +588,17 @@ The following backlog items are transcribed and grouped from the additional stat
 
 ### P1 — controller state, learning and configuration correctness
 
-- [ ] **P1 — Reset event-channel freshness timestamps on truck configuration changes.** In `Telemetry::handle_configuration()`, reset the last-update timestamps for motor brake, retarder, speed limit, world placement and fuel whenever the associated values are cleared for a new truck. Otherwise stale timestamps can make cleared values appear fresh across a configuration boundary.
-  - **Automated proof:** change truck configuration after valid event-driven channel samples; verify cleared values are stale until fresh events arrive and fuel does not temporarily expose a fresh `-1.0` value.
+- [ ] **P1 — Reset event-channel freshness timestamps on truck configuration changes.** PR #61 resets the motor-brake, retarder, speed-limit, world-placement and fuel timestamps alongside the associated values when a new truck configuration is applied. Keep this item open until the integration regression test proves each cleared channel is stale until a new event sample arrives.
+  - **Automated proof still required:** change truck configuration after valid event-driven channel samples; verify cleared values are stale until fresh events arrive and fuel does not temporarily expose a fresh `-1.0` value.
 
-- [ ] **P1 — Apply the adaptive cruise-economy RPM floor bounds consistently when adaptive learning is disabled.** The current runtime applies the `[950, 1200]` clamp only when `adaptive_learning_enabled=true`; disabling the learner changes the effective bounds even though the same `cruise_economy_min_rpm` setting is in use. Decide whether the base floor must remain within the documented 950–1,200 RPM band in both modes, then enforce or explicitly document that contract.
-  - Keep `upshift_rpm` separate: the effective normal-upshift clamp of 950–1,300 RPM is intentional and documented in `docs/CONFIGURATION.md`, even though the parser accepts a wider input range. A load-time warning for values outside the effective range is optional UX work, not a confirmed shift-logic defect.
-  - **Automated proof:** configured floor values below, inside and above the effective band with adaptive learning both enabled and disabled; verify the generated config and runtime behavior agree.
+- [x] **P1 — Apply the adaptive cruise-economy RPM floor bounds consistently when adaptive learning is disabled.** PR #61 clamps the configured baseline to `[950, 1200]` before either the fixed or adaptive path; learned bias is then applied within the same band. The normal `upshift_rpm` clamp remains separate at 950–1,300 RPM.
+  - **Automated proof added in PR #61:** configured floors below and above the band are tested with adaptive learning both enabled and disabled; next-gear landing RPM proves the lower and upper clamps are active.
 
-- [ ] **P1 — Correct the first-frame speed/RPM sample in `AdaptiveLearner::on_speed_update()`.** Seed `learning_last_observed_speed_` and `learning_last_observed_rpm_` from the first telemetry frame actually observed in the target gear. Begin accumulating per-frame deltas only from the next target-gear frame, so the entire shift-duration speed change is not divided by a single frame's elapsed updates.
-  - **Automated proof:** a multi-frame shift with a known speed change must produce a per-frame average independent of the number of frames spent shifting.
+- [x] **P1 — Correct the first-frame speed/RPM sample in `AdaptiveLearner::on_speed_update()`.** PR #61 seeds speed, RPM, minimum RPM and peak RPM from the first telemetry frame actually observed in the target gear. Per-frame rate accumulation and the observation duration begin on the following target-gear frame, excluding the full shift-duration speed change.
+  - **Automated proof added in PR #61:** a 1 m/s shift-duration speed drop is excluded from the post-shift average; target-gear RPM min/peak start from the first target-frame sample. Updated duration tests account for the baseline frame.
 
-- [ ] **P1 — Recheck the cruise target before accepting a cruise-upshift observation.** In `Shifter::on_speed_sample()`, apply the same `CRUISE_TARGET_SPEED_TOLERANCE` comparison against `cruise_shift_start_target_speed_` used by the downshift path. A small user set-speed decrease during an observation must not be misclassified as a failed upshift, penalize the learner or trigger an uphill upshift hold.
-  - **Automated proof:** small target decreases within tolerance, larger target changes, and unchanged-target genuine speed loss.
+- [x] **P1 — Recheck the cruise target before accepting a cruise-upshift observation.** PR #61 requires the current cruise target to remain within `CRUISE_TARGET_SPEED_TOLERANCE` of the target captured at the shift. A materially changed setpoint cannot turn its accompanying speed change into a failed-gear observation or uphill cooldown.
+  - **Automated proof added in PR #61:** a 0.10 m/s set-speed reduction during the observation does not log or apply a failed-upshift result; the existing unchanged-target loss regression remains.
 
 ### P2 — robustness, diagnostics and build hygiene
 
@@ -642,13 +636,11 @@ These items are based on the second source review on 2026-12-19. The referenced 
 
 ### P1 — grade feature switch and cruise-resume logging
 
-- [ ] **P1 — Make `grade_detection_enabled=false` disable every pitch-derived shift effect.** Current `Telemetry::handle_channel()` continues populating `powertrain_context_.grade_percent` from `truck.world.placement` regardless of the setting. Three shifter consumers also use this value without checking `config.grade_detection_enabled`: `Shifter::on_speed_sample()` can latch the five-second bad-upshift hold, the `begin_downshift` lambda can latch the same hold after a load downshift, and `update_automatic_shifter()` can raise the required cruise load-speed loss from the normal threshold to the mild-grade threshold at 0.5–1.5% grade.
-  - The stronger `uphill_power_demand` path is already gated by `grade_detection_enabled`; preserve that guard and bring the other pitch-derived consumers into the same contract. Either gate every shift-decision consumer or stop publishing an effective grade when disabled (clearing stale grade state on disable). Do not let a disabled experiment continue changing cooldowns or load-downshift decisions.
-  - **Automated proof:** with grade detection disabled, feed positive/negative pitch samples and verify no grade-derived cooldown, mild-grade speed-loss threshold, uphill hold, or grade-based shifting bias is applied. Repeat with the setting enabled to retain the experimental behavior.
+- [x] **P1 — Make `grade_detection_enabled=false` disable every pitch-derived shift effect.** PR #61 gates all three uncovered decision consumers: failed-cruise-upshift cooldown, the cooldown applied after a sustained-load downshift, and the mild-grade cruise speed-loss threshold. Existing grade-derived RPM/throttle biases and uphill power-demand decisions remain behind the setting as before. Telemetry may continue retaining grade for diagnostics and learning; it no longer influences shift decisions when disabled.
+  - **Automated proof added in PR #61:** with a 1% grade, disabling grade detection uses the ordinary 0.15 m/s cruise load-loss threshold instead of the 0.25 m/s mild-grade threshold; a 4% grade cannot latch the failed-upshift cooldown when the setting is disabled.
 
-- [ ] **P1 — Guard the paused cruise-resume retry log against per-frame spam.** In `CoastingController::update_automatic_gearbox_mode()`, the failed `request_command(Command::cruise_resume)` branch logs on every telemetry update while the semantic input device is inactive. The adjacent Automatic-mode wait messages are one-time/rate guarded, but this final retry branch is not.
-  - Add a dedicated one-time log guard (or safely reuse the existing handoff wait guard) and reset it only when the cruise-resume command is successfully queued or the retry state is abandoned.
-  - **Automated proof:** hold the semantic input device inactive across hundreds of frames and verify one wait message; reactivate it, verify cruise resume is queued and a later independent wait episode can log once again.
+- [x] **P1 — Guard the paused cruise-resume retry log against per-frame spam.** PR #61 adds a dedicated one-time guard for the delayed cruise-resume retry. The guard is reset when a new resume episode starts, the command is successfully queued, or the recovery state is abandoned; it survives a state-preserving reset.
+  - **Automated proof added in PR #61:** after the Automatic gear and return-to-Sequential keypresses are confirmed, a shut-down/unavailable input device is held across 300 controller updates and only one wait message is logged. A full inactive/reactivated SCS-device cycle remains a useful follow-up check.
 
 ### P2 — resolve configuration and documentation drift
 
