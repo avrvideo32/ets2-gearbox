@@ -86,7 +86,7 @@ int main()
         ShiftPurpose::automatic, 9, 10, 30.0f, 0.0f, 12000.0f, 2300.0f);
     evaluator.on_sample(30.0f, 1500.0f, 10, 0.0f, 0.0f, 0.0f,
                         0, false, 1.0f);
-    for (int i = 0; i < 120; ++i)
+    for (int i = 0; i <= 120; ++i)
     {
         const bool mid_window_braking = i >= 30 && i < 60;
         const float speed = 30.0f - 0.01f * static_cast<float>(i + 1);
@@ -106,7 +106,7 @@ int main()
     evaluator.on_sample(30.0f, 1600.0f, 11, 0.7f, 0.0f, 0.0f,
                         0, false, 1.0f);
     bool peak_throttle_completed = false;
-    for (int i = 0; i < 120; ++i)
+    for (int i = 0; i <= 120; ++i)
     {
         const float throttle = i < 60 ? 0.7f : 0.0f;
         peak_throttle_completed = evaluator.on_sample(
