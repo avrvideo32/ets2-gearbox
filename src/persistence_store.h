@@ -31,6 +31,7 @@ public:
     std::string log_file_path() const;
     std::string learning_path_for_id(const std::string& id) const;
     std::string truck_knowledge_path() const;
+    std::string pending_journal_path() const;
     std::vector<std::string> legacy_learning_paths_for_id(
         const std::string& id) const;
 
@@ -61,6 +62,14 @@ public:
     std::size_t retry_pending_snapshots(SnapshotWriter writer = {});
 
 private:
+    bool is_managed_snapshot_path(const std::string& path) const;
+    bool serialize_pending_journal_locked(std::string& serialized) const;
+    bool deserialize_pending_journal(
+        const std::string& serialized,
+        std::map<std::string, std::string>& snapshots) const;
+    bool persist_pending_journal_locked() const;
+    void load_pending_journal();
+
     bool write_atomically_unlocked(
         const std::string& path,
         const std::string& contents) const;
@@ -69,6 +78,7 @@ private:
     std::string executable_path_;
 
     // Lock order: snapshot_write_mutex_ before pending_mutex_. This keeps
+    // the in-memory retry set and its write-ahead journal in the same order.
     // direct saves and deferred retries in one total write order.
     mutable std::mutex snapshot_write_mutex_;
     mutable std::mutex pending_mutex_;
