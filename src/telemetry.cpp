@@ -1281,7 +1281,9 @@ void Telemetry::update_shift_control(const ShiftFrame& frame)
             min_gear, minimum_gear_locked,
             max_gear, config_, coasting_, adaptive_learner_, logger,
             context, elapsed_updates, player_clutch_input,
-            frame.selected_start_gear);
+            frame.selected_start_gear,
+            frame.driver_throttle, frame.driver_throttle_available &&
+                frame.driver_throttle_fresh);
     }
 }
 

@@ -7650,7 +7650,11 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
     CoastingController coasting;
     AdaptiveLearner learner;
     TripTracker tracker;
-    const PowertrainContext context = standard_powertrain();
+    PowertrainContext context = standard_powertrain();
+    context.grade_percent = 4.5f;
+    context.cargo_mass_kg = 28500.0f;
+    context.retarder_level = 2;
+    context.motor_brake_active = true;
     std::vector<std::string> messages;
     const auto logger = [&messages](const char* message)
     {
@@ -7662,7 +7666,8 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
     shifter.update_automatic_shifter(
         input, 4, rpm, 20.0f, 0.0f, 0.20f, 0.0f,
         true, 20.0f, true, 1, false, 6,
-        config, coasting, learner, logger, context);
+        config, coasting, learner, logger, context,
+        1.0f, -1.0f, 0, 0.12f, true);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::cruise_economy);
     CHECK_EQ(shifter.requested_gear(), 5);
@@ -7690,7 +7695,12 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
     {
         CHECK(diagnostic->find("start 20.00") != std::string::npos);
         CHECK(diagnostic->find("loss 0.20 m/s") != std::string::npos);
-        CHECK(diagnostic->find("throttle at shift 0.20") != std::string::npos);
+        CHECK(diagnostic->find("throttle sim 0.20 / pedal 0.12") != std::string::npos);
+        CHECK(diagnostic->find("RPM ") != std::string::npos);
+        CHECK(diagnostic->find("grade 4.5%") != std::string::npos);
+        CHECK(diagnostic->find("cargo 28500 kg") != std::string::npos);
+        CHECK(diagnostic->find("retarder 2") != std::string::npos);
+        CHECK(diagnostic->find("motor brake ON") != std::string::npos);
         CHECK(diagnostic->find("cruise target 20.00 -> 20.00 m/s") != std::string::npos);
         CHECK(diagnostic->find("retry block 240") != std::string::npos);
     }
