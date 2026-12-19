@@ -2477,10 +2477,11 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
 
     // A previous write may have failed just before switching away from this
     // truck. Prefer that newer in-memory snapshot over the older disk copy.
-    if (const std::string* pending =
-            pending_learning_saves_.find(learning_file_path_))
+    std::string pending_learning_snapshot;
+    if (persistence_store_.read_pending_snapshot(
+            learning_file_path_, pending_learning_snapshot))
     {
-        std::istringstream input(*pending);
+        std::istringstream input(pending_learning_snapshot);
         if (adaptive_learner_.load_from_stream(input))
         {
             discard_out_of_range_learning();
@@ -2496,7 +2497,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
             return;
         }
         invalid_file_found = true;
-        pending_learning_saves_.discard(learning_file_path_);
+        persistence_store_.discard_pending_snapshot(learning_file_path_);
         adaptive_learner_.reset();
     }
 
@@ -2508,9 +2509,10 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
         if (path.empty())
             return false;
 
-        std::ifstream input(path);
-        if (!input.is_open())
+        std::string contents;
+        if (!persistence_store_.read_file(path, contents))
             return false;
+        std::istringstream input(contents);
 
         if (adaptive_learner_.load_from_stream(input))
         {
@@ -2575,20 +2577,20 @@ void Telemetry::save_learning_for_current_truck()
 
     const std::string snapshot = serialized.str();
     last_learning_save_time_ = time_source_->monotonic_now();
-    if (!write_learning_snapshot_atomically(learning_file_path_, snapshot))
+    if (!persistence_store_.write_atomically(learning_file_path_, snapshot))
     {
-        pending_learning_saves_.remember(learning_file_path_, snapshot);
+        persistence_store_.remember_pending_snapshot(learning_file_path_, snapshot);
         log("EcoDrive: failed to save adaptive learning data; queued snapshot for retry.");
         return;
     }
 
-    pending_learning_saves_.discard(learning_file_path_);
+    persistence_store_.discard_pending_snapshot(learning_file_path_);
     log("EcoDrive: saved adaptive learning for this truck.");
 }
 
 void Telemetry::retry_pending_learning_saves(bool force)
 {
-    if (pending_learning_saves_.empty())
+    if (!persistence_store_.has_pending_snapshots())
         return;
 
     const auto now = time_source_->monotonic_now();
@@ -2598,8 +2600,8 @@ void Telemetry::retry_pending_learning_saves(bool force)
         return;
 
     last_pending_learning_retry_time_ = now;
-    const std::size_t saved = pending_learning_saves_.retry(
-        write_learning_snapshot_atomically);
+    const std::size_t saved =
+        persistence_store_.retry_pending_snapshots();
     if (saved > 0)
     {
         char message[128];
@@ -2643,10 +2645,11 @@ void Telemetry::load_borrowed_prior_for_card(
         return;
 
     bool loaded = false;
-    if (const std::string* pending =
-            pending_learning_saves_.find(donor_path))
+    std::string pending_donor_snapshot;
+    if (persistence_store_.read_pending_snapshot(
+            donor_path, pending_donor_snapshot))
     {
-        std::istringstream input(*pending);
+        std::istringstream input(pending_donor_snapshot);
         loaded = borrowed_adaptive_prior_.load_from_stream(input);
     }
 
@@ -2654,9 +2657,11 @@ void Telemetry::load_borrowed_prior_for_card(
     {
         if (path.empty())
             return false;
-        std::ifstream input(path, std::ios::in | std::ios::binary);
-        return input.is_open() &&
-            borrowed_adaptive_prior_.load_from_stream(input);
+        std::string contents;
+        if (!persistence_store_.read_file(path, contents))
+            return false;
+        std::istringstream input(contents);
+        return borrowed_adaptive_prior_.load_from_stream(input);
     };
 
     if (!loaded)
@@ -2767,13 +2772,14 @@ void Telemetry::load_truck_knowledge_catalog()
         log(message);
     };
 
-    if (const std::string* pending =
-            pending_learning_saves_.find(truck_knowledge_file_path_))
+    std::string pending_catalogue_snapshot;
+    if (persistence_store_.read_pending_snapshot(
+            truck_knowledge_file_path_, pending_catalogue_snapshot))
     {
-        std::istringstream input(*pending);
+        std::istringstream input(pending_catalogue_snapshot);
         if (truck_knowledge_catalog_.load_from_stream(input))
         {
-            pending_learning_saves_.discard(truck_knowledge_file_path_);
+            persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
             const PersistenceLoadReport report =
                 truck_knowledge_catalog_.last_load_report();
             if (report.needs_sanitization())
@@ -2787,12 +2793,14 @@ void Telemetry::load_truck_knowledge_catalog()
         }
         // Never allow an invalid deferred snapshot to be retried later over a
         // good on-disk catalogue. Fall back to the last atomic disk snapshot.
-        pending_learning_saves_.discard(truck_knowledge_file_path_);
+        persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
     }
 
-    std::ifstream input(truck_knowledge_file_path_, std::ios::in | std::ios::binary);
-    if (!input.is_open())
+    std::string catalogue_contents;
+    if (!persistence_store_.read_file(
+            truck_knowledge_file_path_, catalogue_contents))
         return;
+    std::istringstream input(catalogue_contents);
     if (!truck_knowledge_catalog_.load_from_stream(input))
     {
         // load_from_stream is transactional. Keep any existing in-memory
@@ -2882,7 +2890,7 @@ void Telemetry::save_truck_knowledge_catalog()
     if (truck_knowledge_catalog_.cards().empty())
         return;
     if (truck_knowledge_file_path_.empty())
-        truck_knowledge_file_path_ = truck_knowledge_path();
+        truck_knowledge_file_path_ = persistence_store_.truck_knowledge_path();
     if (truck_knowledge_file_path_.empty())
         return;
 
@@ -2895,15 +2903,15 @@ void Telemetry::save_truck_knowledge_catalog()
 
     const std::string snapshot = serialized.str();
     last_catalog_save_time_ = time_source_->monotonic_now();
-    if (!write_learning_snapshot_atomically(
+    if (!persistence_store_.write_atomically(
             truck_knowledge_file_path_, snapshot))
     {
-        pending_learning_saves_.remember(
+        persistence_store_.remember_pending_snapshot(
             truck_knowledge_file_path_, snapshot);
         log("EcoDrive: failed to save truck knowledge catalogue; queued snapshot for retry.");
         return;
     }
-    pending_learning_saves_.discard(truck_knowledge_file_path_);
+    persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
 }
 
 void Telemetry::log(const char* message)
