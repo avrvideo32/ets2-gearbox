@@ -687,7 +687,7 @@ struct TelemetryTestAccess
         telemetry.adaptive_learner_.start_observation(
             5, 6, 20.0f, 0.50f, 0.0f, 20000.0f);
         telemetry.adaptive_learner_.finish_observation(
-            19.9f, 1300.0f, false, false, {}, 2300.0f);
+            20.8f, 1300.0f, false, false, {}, 2300.0f);
 
         {
             std::lock_guard<std::mutex> lock(telemetry.state_mutex_);
