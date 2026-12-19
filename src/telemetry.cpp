@@ -1719,6 +1719,9 @@ void Telemetry::on_frame_end()
     const bool motor_brake_fresh =
         motor_brake_channel_available_.load(std::memory_order_acquire) &&
         fresh(last_motor_brake_update_ns_);
+    const bool speed_limit_fresh =
+        speed_limit_channel_available_.load(std::memory_order_acquire) &&
+        fresh(last_speed_limit_update_ns_);
     // Acquire the sequence before reading its associated value. The channel
     // callback publishes the value before its release-increment of the sequence.
     const std::uint64_t clutch_sample_sequence =
@@ -2012,6 +2015,7 @@ void Telemetry::on_frame_end()
     frame.clutch_sample_sequence = clutch_sample_sequence;
     frame.brake = brake;
     frame.brake_fresh = brake_fresh;
+    frame.speed_limit_fresh = speed_limit_fresh;
     frame.retarder_fresh = retarder_fresh;
     frame.motor_brake_fresh = motor_brake_fresh;
     frame.driver_throttle = driver_throttle;
