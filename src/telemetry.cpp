@@ -2672,12 +2672,14 @@ void Telemetry::load_truck_knowledge_catalog()
 
 void Telemetry::record_completed_shift_quality()
 {
+    // Always drain on this frame. If there is no complete truck card yet,
+    // discard the orphaned result rather than attribute it to a later truck.
+    const auto completed = shifter_.take_completed_quality_scores();
     if (active_truck_card_index_ ==
         TruckKnowledgeCatalog::invalid_index())
         return;
 
-    for (const ShiftQualityEvaluator::CompletedScore& score :
-         shifter_.take_completed_quality_scores())
+    for (const ShiftQualityEvaluator::CompletedScore& score : completed)
     {
         // Attribute outcomes only to the exact active truck/transmission
         // card. The catalogue rejects malformed or unsupported evidence.
