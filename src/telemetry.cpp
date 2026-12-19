@@ -1981,6 +1981,12 @@ void Telemetry::on_frame_end()
             static_cast<std::uint64_t>(learned.upshift_samples);
         context.learned_downshift_samples =
             static_cast<std::uint64_t>(learned.downshift_samples);
+        // Exact-card cruise outcomes guide only the matching adjacent upshift.
+        // Shifter treats this as an alternative to the same-shift learner result.
+        context.shift_quality_cruise_rpm_nudge =
+            truck_knowledge_catalog_.cruise_quality_rpm_nudge(
+                active_truck_card_index_, current_gear, current_gear + 1,
+                context.grade_percent, context.cargo_mass_kg);
     }
 
     // Observe real gear changes, including driver-selected shifts. These samples
