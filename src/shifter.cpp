@@ -786,8 +786,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     float driver_throttle,
     bool driver_throttle_available)
 {
-    if (coasting.is_automatic_gearbox_handoff())
+    if (coasting.is_automatic_gearbox_handoff() ||
+        coasting.is_cruise_resume_pending())
     {
+        // Do not reopen ordinary shifting between the return-to-Sequential
+        // keypress and successful queuing of the saved cruise-resume input.
         standstill_stable_updates_ = 0.0f;
         return;
     }
