@@ -308,9 +308,6 @@ int main()
     if (failures != 0)
     {
         std::cerr << failures << " configuration documentation check(s) failed\n";
-    if (failures != 0)
-    {
-        std::cerr << failures << " configuration documentation check(s) failed\n";
         return 1;
     }
 
