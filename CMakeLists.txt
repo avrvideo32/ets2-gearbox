@@ -30,7 +30,7 @@ target_include_directories(ecodrive_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 target_compile_definitions(ecodrive_core PRIVATE
-    "ECODRIVE_BUILD_ID=\"\${ECODRIVE_BUILD_ID}\""
+    "ECODRIVE_BUILD_ID=\"${ECODRIVE_BUILD_ID}\""
 )
 
 function(ecodrive_configure_compile_target target)
