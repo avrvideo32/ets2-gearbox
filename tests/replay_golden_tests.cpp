@@ -464,7 +464,7 @@ std::string run_standstill_manual_takeover_replay()
     return replay.output.serialize();
 }
 
-void verify_missing_ratio_replay()
+std::string run_missing_ratio_replay()
 {
     ReplayHarness replay;
     auto incomplete = make_frame(5, 1250.0f, 20.8f, 0.0f, 20.0f, 20.0f);
@@ -476,9 +476,11 @@ void verify_missing_ratio_replay()
         "missing-ratio truck entered cruise sailing");
     require(replay.output.intents.empty() && replay.output.edges.empty(),
         "missing-ratio truck emitted a Neutral/input command");
+    return replay.output.serialize() + ";phase=" +
+        std::to_string(static_cast<int>(replay.phase()));
 }
 
-void verify_neutral_sailing_telemetry_stall_replay()
+std::string run_neutral_sailing_telemetry_stall_replay()
 {
     ReplayHarness replay;
     auto entry = make_frame(5, 1250.0f, 20.8f, 0.0f, 20.0f, 20.0f);
@@ -503,9 +505,11 @@ void verify_neutral_sailing_telemetry_stall_replay()
     require(replay.output.intents.size() == intents_before_stall &&
             replay.output.edges.size() == edges_before_stall,
         "stale telemetry emitted an input edge");
+    return error + ";" + replay.output.serialize() + ";phase=" +
+        std::to_string(static_cast<int>(replay.phase()));
 }
 
-void verify_dropped_burst_pulse_replay()
+std::string run_dropped_burst_pulse_replay()
 {
     ReplayHarness replay;
     auto burst = make_frame(3, 2000.0f, 7.7f, 0.80f, 0.0f, 0.0f);
@@ -529,6 +533,7 @@ void verify_dropped_burst_pulse_replay()
     require(replay.output.intents.size() == intents_before_drop &&
             replay.output.edges.size() == edges_before_drop,
         "dropped-pulse frame changed the deterministic input journal");
+    return error + ";" + replay.output.serialize();
 }
 
 void verify_lifecycle_rejections()
@@ -589,9 +594,21 @@ int main()
         require(standstill_a == standstill_b,
             "standstill manual-takeover replay was not deterministic");
 
-        verify_missing_ratio_replay();
-        verify_neutral_sailing_telemetry_stall_replay();
-        verify_dropped_burst_pulse_replay();
+        const auto missing_ratio_a = run_missing_ratio_replay();
+        const auto missing_ratio_b = run_missing_ratio_replay();
+        require(missing_ratio_a == missing_ratio_b,
+            "missing-ratio replay was not deterministic");
+
+        const auto stall_a = run_neutral_sailing_telemetry_stall_replay();
+        const auto stall_b = run_neutral_sailing_telemetry_stall_replay();
+        require(stall_a == stall_b,
+            "Neutral-sailing telemetry-stall replay was not deterministic");
+
+        const auto dropped_pulse_a = run_dropped_burst_pulse_replay();
+        const auto dropped_pulse_b = run_dropped_burst_pulse_replay();
+        require(dropped_pulse_a == dropped_pulse_b,
+            "dropped-burst-pulse replay was not deterministic");
+
         verify_lifecycle_rejections();
         std::cout << "[replay-golden] normal shift, multi-upshift burst, in-gear coast, "
                      "cruise sailing, Neutral/Automatic, top-gear and crawl-speed recovery, "
