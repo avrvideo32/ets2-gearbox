@@ -992,10 +992,12 @@ TEST_CASE(telemetry_loads_compatible_donor_profile_without_merging_local_learnin
             CHECK_NEAR(donor->calibrated_wheel_radius, 0.62f, 0.0001f);
             CHECK_EQ(donor->valid_driving_seconds, 300u);
             CHECK_EQ(donor->accepted_observations, 30u);
-            CHECK_EQ(
-                TruckKnowledgeCatalog::total_gear_observations(
-                    static_cast<std::size_t>(donor - cards.begin())),
-                64u);
+            std::uint64_t donor_gear_samples = 0;
+            for (const auto& gear : donor->gear_performance)
+                for (const auto& load : gear)
+                    for (const auto& grade : load)
+                        donor_gear_samples += grade.samples;
+            CHECK_EQ(donor_gear_samples, 64u);
         }
     }
 
