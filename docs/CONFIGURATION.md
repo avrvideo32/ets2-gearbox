@@ -46,7 +46,7 @@ Multi-upshifts require a complete verified ratio path, at least 45% throttle, an
 
 | Key | Default | Clamped range | Current behavior |
 | --- | ---: | --- | --- |
-| `cruise_sailing_enabled` | `true` | Boolean | Enables Neutral sailing during active cruise when speed is at least 8 m/s and within the controller's entry-overspeed window above the saved set speed. Physical and effective throttle must be released and service brake inactive. Automatic retarder and motor-brake activity do not block entry. |
+| `cruise_sailing_enabled` | `true` | Boolean | Enables Neutral sailing during active cruise when speed is at least 8 m/s and 0.25–2.0 m/s above the saved set speed. Physical and effective throttle must be released and service brake inactive. Automatic retarder and motor-brake activity do not block entry. |
 | `in_gear_coasting_enabled` | `true` | Boolean | Enables controlled in-gear coast downshifts outside cruise control. Existing configs using the legacy `neutral_coasting_enabled` key remain supported as an alias when the new key is absent. |
 | `coast_downshift_gears` | 2 | 1–3 | Maximum number of gears to lower during a coasting transition. The controller may choose fewer steps when the predicted landing RPM would be too high. |
 | `coast_zero_throttle_delay_updates` | 60 | 5–300 nominal updates | Required zero-throttle delay before the coasting transition. For timing consistency, the value is interpreted as 60 Hz-equivalent updates and scaled using elapsed time. |
