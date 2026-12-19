@@ -730,7 +730,7 @@ public:
                 performance.quality_samples < MIN_QUALITY_SAMPLES ||
                 !std::isfinite(performance.acceleration_variance) ||
                 performance.acceleration_variance < 0.0f)
-                return 0.0f;
+                return 0.0;
             const double sample_factor = std::min(1.0, static_cast<double>(performance.quality_samples) / QUALITY_SAMPLE_TARGET);
             const double deviation = std::sqrt(std::max(0.0, performance.acceleration_variance));
             return std::clamp(sample_factor / (1.0 + deviation / ACCELERATION_STABILITY_SCALE), 0.0, 1.0);
