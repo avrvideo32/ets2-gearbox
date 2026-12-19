@@ -672,7 +672,7 @@ void CoastingController::on_neutralize_failed(InputDevice& input)
         return;
 
     input.cancel_gear_command();
-    transition_sailing_phase(SailingPhase::aborted);
+    transition_sailing_phase(SailingPhase::aborted, "sailing.transaction.aborted");
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
@@ -987,7 +987,7 @@ void CoastingController::update_restore_logic(
             if (input.request_command(InputDevice::Command::cruise_resume))
             {
                 resume_cruise_after_restore_ = false;
-                transition_sailing_phase(SailingPhase::post_neutral_recovery);
+                transition_sailing_phase(SailingPhase::post_neutral_recovery, "sailing.post_neutral_recovery.entered");
                 cruise_resume_wait_logged_ = false;
                 if (config.shift_logging && logger)
                     logger("EcoDrive: safe restoration gear and clutch readback confirmed -> queued cruise resume.");
@@ -1801,7 +1801,7 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
         sailing_phase_ != SailingPhase::completed &&
         sailing_phase_ != SailingPhase::aborted)
     {
-        transition_sailing_phase(SailingPhase::aborted);
+        transition_sailing_phase(SailingPhase::aborted, "sailing.transaction.aborted");
     }
 
     if (confirmed_gear >= 1 && confirmed_gear <= effective_max_gear)
