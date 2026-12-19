@@ -62,6 +62,14 @@ Telemetry::Telemetry(InputDevice& input_device)
 {
 }
 
+float effective_grade_percent(
+    bool enabled, bool fresh, float pitch_grade_percent)
+{
+    if (!enabled || !fresh || !std::isfinite(pitch_grade_percent))
+        return 0.0f;
+    return std::clamp(pitch_grade_percent, -25.0f, 25.0f);
+}
+
 float update_grade_ema(
     float current_grade,
     float target_grade,
@@ -1955,6 +1963,12 @@ void Telemetry::on_frame_end()
             grade_stamp > 0 && current_stamp >= grade_stamp &&
             current_stamp - grade_stamp <= REQUIRED_TELEMETRY_STALE_NS;
     }
+    const float pitch_grade_percent = context.grade_percent;
+    // Sanitize the context once at the telemetry boundary. Every controller and
+    // learner downstream sees zero when grade is disabled, stale or invalid;
+    // raw pitch remains available separately for diagnostics and trace capture.
+    context.grade_percent = effective_grade_percent(
+        config_.grade_detection_enabled, grade_fresh, pitch_grade_percent);
 
     // A compatible donor may provide only a small RPM-floor hint during
     // destination warm-up. It cannot directly request a gear, populate local
@@ -2263,7 +2277,7 @@ void Telemetry::on_frame_end()
     // alter shift decisions.
     const bool valid_gear_observation =
         active_truck_card_index_ != TruckKnowledgeCatalog::invalid_index() &&
-        grade_fresh && acceleration_fresh &&
+        (!config_.grade_detection_enabled || grade_fresh) && acceleration_fresh &&
         current_gear > 0 && gear_stable_for_learning &&
         speed_abs >= 5.0f && sim_throttle >= 0.10f &&
         clutch <= 0.05f && brake <= 0.02f &&
@@ -2321,6 +2335,13 @@ void Telemetry::on_frame_end()
         char fuel_delta_text[40];
         char trip_fuel_text[40];
         char acceleration_text[48];
+        char pitch_grade_text[48];
+        if (grade_fresh)
+            std::snprintf(pitch_grade_text, sizeof(pitch_grade_text),
+                "%.1f%% (unvalidated)", pitch_grade_percent);
+        else
+            std::snprintf(pitch_grade_text, sizeof(pitch_grade_text),
+                "N/A (unvalidated)");
         if (acceleration_fresh)
             std::snprintf(acceleration_text, sizeof(acceleration_text), "%.3f m/s2", longitudinal_acceleration);
         else
@@ -2407,10 +2428,10 @@ void Telemetry::on_frame_end()
         }
         std::snprintf(
             b, sizeof(b),
-            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | AccelForward %s | GearLearning %s | LearnedShift %s | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | Grade %.1f%% | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
+            "EcoDrive telemetry: Mode %s | RPM %.0f | Speed %.2f m/s | dSpeed %.3f | AccelForward %s | GearLearning %s | LearnedShift %s | EffectiveThrottle %.2f | PedalThrottle %s | Brake %.2f | Clutch %.2f | InputClutch %s | Gear %d | CruiseTarget %s | PitchGrade %s | MotorBrake %s | Retarder %s | FuelAmount %s | FuelMinuteDelta %s | FuelMinuteSamples %llu | TripFuel %s | Cargo %.1ft | Limit %.0f km/h",
             mode, rpm, speed_abs, speed_delta_, acceleration_text, gear_learning_text, learned_shift_text, sim_throttle,
             driver_throttle_text, brake, clutch, input_clutch_text, current_gear,
-            cruise_target_text, context.grade_percent, motor_brake_text,
+            cruise_target_text, pitch_grade_text, motor_brake_text,
             retarder_text, fuel_amount_text, fuel_delta_text,
             fuel_samples, trip_fuel_text,
             context.cargo_mass_kg / 1000.0f,
