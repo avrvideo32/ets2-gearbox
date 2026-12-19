@@ -85,7 +85,11 @@ when. It serializes `AdaptiveLearner` profiles and `TruckKnowledgeCatalog`
 cards through their existing versioned stream APIs, but it no longer opens
 files, rotates logs, discovers its own DLL path, or owns a map of pending
 serialized writes. The two data families keep separate filenames and keys;
-their schemas and migration readers are deliberately unchanged.
+their schemas and migration readers are deliberately unchanged. Truck-catalogue
+schema v5 also stores passive post-shift quality summaries, keyed by shift
+purpose and acknowledged source/destination gear; schema v1–v4 remain readable.
+Those summaries are observational only and are not currently consumed by
+shifting decisions.
 
 `PersistenceStore` owns the physical I/O boundary. It resolves the directory
 of the module containing EcoDrive (so a renamed DLL still writes beside
@@ -254,7 +258,13 @@ The donor's adaptive file is loaded into a separate read-only `AdaptiveLearner`;
 - Input requests use atomics for the normal command slot, the single-step recovery-priority slot, frame gates and cruise-resume attempt state. Input event and cancellation paths are serialized; logger access is separately synchronized. Cruise-resume retry delays use a monotonic clock. Gear changes are queued one at a time and the next step waits for engine-gear telemetry acknowledgement.
 - Control timers retain their `_updates` config names for backwards compatibility, but thresholds are scaled as 60 Hz-equivalent units using monotonic elapsed frame time. Long frame pauses are capped at 250 ms per update so timers do not all expire immediately when the game resumes.
 - RPM, speed, effective throttle, brake, gear and clutch use the SCS `each_frame` channel flag. Physical-pedal throttle is optional, but also requests `each_frame` when registered. The runtime pauses automatic control and cancels queued commands if any required channel has not refreshed for two seconds.
-- Adaptive learning advances by elapsed time and is saved periodically, when the detected truck/transmission changes, and during shutdown.
+- The Shifter also passively scores each acknowledged supported shift over a 120-update
+post-shift window. It censors interrupted or ambiguous observations, including
+wrong-gear and clutch-disengaged samples. Completed summaries are attributed to
+the original purpose and gear pair and saved in the active truck card. They
+remain diagnostic evidence only; no score currently changes shift thresholds.
+
+Adaptive learning advances by elapsed time and is saved periodically, when the detected truck/transmission changes, and during shutdown.
 - During a multi-upshift burst, intermediate readbacks count as progress only when their gear is reachable using the number of gear-up presses already emitted. A readback that jumps beyond emitted pulses is treated as external/manual input; the Shifter never queues more burst pulses in response to telemetry.
 - The burst has a hard four-step input-layer limit and a three-step planner limit. Shifter records the pulse counter before requesting a burst so even an unusually fast input callback cannot be missed.
 - Shift confirmation is ticked every telemetry frame. Ordinary gear commands, sequential fallback steps, and neutral restoration steps have 120-update (2-second) acknowledgement windows. Once all burst pulses and button releases have drained, the controller gives delayed final telemetry 45 update-equivalents before starting a sequential adjacent-gear fallback from the last confirmed gear. A timeout or lifecycle abort cancels only EcoDrive-owned future work and preserves any SCS button release already due.
