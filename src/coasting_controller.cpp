@@ -443,6 +443,7 @@ bool CoastingController::start_cruise_sailing(
     cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
+    cruise_resume_wait_logged_ = false;
 
     if (config.shift_logging && logger)
     {
@@ -525,6 +526,7 @@ void CoastingController::on_neutralize_failed(InputDevice& input)
     cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
+    cruise_resume_wait_logged_ = false;
     remembered_cruise_speed_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
@@ -834,6 +836,7 @@ void CoastingController::update_restore_logic(
             cruise_sailing_entry_hold_updates_ =
                 CRUISE_SAILING_ENTRY_HOLD_UPDATES;
         resume_cruise_after_restore_ = false;
+        cruise_resume_wait_logged_ = false;
         cruise_sailing_pending_ = false;
         cruise_sailing_active_ = false;
         cruise_active_seen_during_sailing_ = false;
@@ -1046,11 +1049,16 @@ void CoastingController::update_automatic_gearbox_mode(
         if (input.request_command(InputDevice::Command::cruise_resume))
         {
             resume_cruise_after_restore_ = false;
+            cruise_resume_wait_logged_ = false;
             if (config.shift_logging && logger)
                 logger("EcoDrive: Sequential mode restored; cruise resume queued.");
         }
-        else if (config.shift_logging && logger)
+        else if (!cruise_resume_wait_logged_ &&
+                 config.shift_logging && logger)
+        {
             logger("EcoDrive: cruise resume waits for the semantic input device to become active.");
+            cruise_resume_wait_logged_ = true;
+        }
     }
 }
 
@@ -1342,6 +1350,7 @@ bool CoastingController::accept_automatic_gear_selection(
     // return keypress. Do not start sequential shifting or cruise-resume while
     // the mode is only queued and the input device may still be inactive.
     resume_cruise_after_restore_ = resume_cruise;
+    cruise_resume_wait_logged_ = false;
     cruise_sailing_pending_ = false;
     cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
@@ -1615,6 +1624,7 @@ void CoastingController::on_manual_override(InputDevice& input, int confirmed_ge
     cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
+    cruise_resume_wait_logged_ = false;
     restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
     restore_clutch_wait_logged_ = false;
     restore_retry_exhausted_ = false;
@@ -1654,6 +1664,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const bool saved_cruise_sailing_active = cruise_sailing_active_;
     const bool saved_cruise_active_seen = cruise_active_seen_during_sailing_;
     const bool saved_resume_cruise = resume_cruise_after_restore_;
+    const bool saved_cruise_resume_wait_logged = cruise_resume_wait_logged_;
     const bool saved_post_neutral_recovery = post_neutral_recovery_;
     const bool saved_return_pending = automatic_gearbox_return_pending_;
     const bool saved_drive_requested = automatic_gear_drive_requested_;
@@ -1680,6 +1691,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     cruise_sailing_active_ = false;
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
+    cruise_resume_wait_logged_ = false;
     stop_gear_coasting();
     restore_in_progress_ = false;
     restore_target_gear_ = 0;
@@ -1733,6 +1745,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         cruise_sailing_active_ = saved_cruise_sailing_active;
         cruise_active_seen_during_sailing_ = saved_cruise_active_seen;
         resume_cruise_after_restore_ = saved_resume_cruise;
+        cruise_resume_wait_logged_ = saved_cruise_resume_wait_logged;
         post_neutral_recovery_ = saved_post_neutral_recovery;
         restore_in_progress_ = preserve_restore;
         restore_target_gear_ = preserve_restore ? saved_restore_target : 0;
