@@ -11279,7 +11279,7 @@ TEST_CASE(truck_knowledge_v2_gear_profiles_migrate_without_untrusted_quality_dat
 
     std::stringstream migrated;
     CHECK(catalog.save_to_stream(migrated));
-    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 3") == 0);
+    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
 
     TruckKnowledgeCatalog restored;
     CHECK(restored.load_from_stream(migrated));
@@ -11301,7 +11301,7 @@ TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
         CHECK_EQ(catalog.total_gear_observations(0), 0u);
         std::stringstream migrated;
         CHECK(catalog.save_to_stream(migrated));
-        CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 3") == 0);
+        CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
     }
 }
 
@@ -11677,7 +11677,7 @@ TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_te
             learner.start_observation(
                 5, 6, 20.0f, 0.50f, 0.0f, 20000.0f, context);
             learner.finish_observation(
-                successful ? 19.9f : 19.4f,
+                successful ? 19.95f : 19.4f,
                 after_rpm, false, false, {}, 2600.0f);
         }
         return learner;
