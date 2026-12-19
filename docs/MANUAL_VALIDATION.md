@@ -29,7 +29,7 @@ Before testing, back up `ecodrive.cfg` and `ecodrive.log`. Enable `telemetry_log
 
 ## World-pitch grade estimate — keep grade influence disabled
 
-Run these checks with `grade_detection_enabled=false`. The logged estimate can be observed without allowing it to bias shifting.
+Run these checks with `grade_detection_enabled=false`. The telemetry snapshot labels the raw world-pitch value `PitchGrade ... (unvalidated)`; the value is diagnostic only, while every shift/coasting/learning context receives 0% grade. Compare G1/G2's steady-speed flat-road baseline with G3/G4 on sustained slopes at similar speeds, using `AccelForward` alongside pitch grade. Do not treat the estimate as validated until the same comparison is repeated across different trucks, trailers and air-suspension configurations.
 
 | ID | Drive scenario | Expected observation | Actual result / notes |
 |---|---|---|---|

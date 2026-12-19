@@ -1558,6 +1558,42 @@ TEST_CASE(plugin_api_initialization_failure_cleanup_shutdown_and_reinitializatio
 // -----------------------------------------------------------------------------
 
 
+TEST_CASE(effective_grade_context_requires_enabled_and_fresh_pitch)
+{
+    CHECK_NEAR(effective_grade_percent(false, true, 8.0f), 0.0f, 0.001f);
+    CHECK_NEAR(effective_grade_percent(true, false, 8.0f), 0.0f, 0.001f);
+    CHECK_NEAR(effective_grade_percent(true, true, 8.0f), 8.0f, 0.001f);
+    CHECK_NEAR(
+        effective_grade_percent(
+            true, true, std::numeric_limits<float>::quiet_NaN()),
+        0.0f, 0.001f);
+    CHECK_NEAR(effective_grade_percent(true, true, 40.0f), 25.0f, 0.001f);
+}
+
+TEST_CASE(disabled_grade_observations_use_the_neutral_truck_knowledge_band)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "grade-disabled-neutral-band";
+    descriptor.forward_gears = 3;
+    descriptor.differential_ratio = 3.0f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {3.0f, 2.0f, 1.4f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+
+    const float grade_context = effective_grade_percent(false, true, 6.0f);
+    CHECK_NEAR(grade_context, 0.0f, 0.001f);
+    CHECK(catalog.record_gear_observation(
+        card, 2, 20000.0f, 0.5f, 1200.0f, 20.0f, 0.70f,
+        grade_context));
+
+    const auto& gear = catalog.cards()[card].gear_performance[1][2];
+    CHECK_EQ(gear[1].samples, 1u);
+    CHECK_EQ(gear[0].samples, 0u);
+    CHECK_EQ(gear[2].samples, 0u);
+}
+
 TEST_CASE(telemetry_grade_ema_uses_elapsed_time_not_sample_count)
 {
     float at_60_hz = 0.0f;
