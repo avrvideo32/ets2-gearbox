@@ -895,6 +895,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // keypress and successful queuing of the saved cruise-resume input.
         standstill_stable_updates_ = 0.0f;
         standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
         standstill_launch_gear_ = 0;
         standstill_launch_grace_updates_ = 0.0f;
         return;
@@ -915,6 +916,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (coasting.is_restore_in_progress())
         {
             standstill_launch_correction_pending_ = false;
+            standstill_neutral_seen_ = false;
             standstill_launch_gear_ = 0;
             standstill_launch_grace_updates_ = 0.0f;
         }
@@ -925,6 +927,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     {
         standstill_stable_updates_ = 0.0f;
         standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
         standstill_launch_gear_ = 0;
         standstill_launch_grace_updates_ = 0.0f;
         return;
@@ -936,6 +939,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     {
         standstill_stable_updates_ = 0.0f;
         standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
         standstill_launch_gear_ = 0;
         standstill_launch_grace_updates_ = 0.0f;
         return;
@@ -954,7 +958,13 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (at_standstill)
     {
         standstill_stable_updates_ += safe_elapsed_updates;
-        if (valid_start_gear &&
+        if (g == 0)
+            standstill_neutral_seen_ = true;
+
+        // Only a stable stop that actually passed through Neutral gets the
+        // post-stop crawl grace. Ordinary forward-gear stops retain their
+        // historical one-step-at-a-time standstill behaviour.
+        if (standstill_neutral_seen_ && valid_start_gear &&
             standstill_stable_updates_ >=
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
         {
@@ -989,9 +999,14 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 standstill_launch_grace_updates_ <= 0.0f)
             {
                 standstill_launch_correction_pending_ = false;
+                standstill_neutral_seen_ = false;
                 standstill_launch_gear_ = 0;
                 standstill_launch_grace_updates_ = 0.0f;
             }
+        }
+        else
+        {
+            standstill_neutral_seen_ = false;
         }
     }
 
@@ -1025,6 +1040,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (g == takeoff_gear)
         {
             standstill_launch_correction_pending_ = false;
+            standstill_neutral_seen_ = false;
             standstill_launch_gear_ = 0;
             standstill_launch_grace_updates_ = 0.0f;
             // At a full stop, retain the old hold behaviour: normal shifting
@@ -2498,6 +2514,7 @@ void Shifter::reset()
     shift_wait_updates_ = 0;
     standstill_stable_updates_ = 0.0f;
     standstill_launch_correction_pending_ = false;
+    standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
     set_multi_shift_active(false, 0);
