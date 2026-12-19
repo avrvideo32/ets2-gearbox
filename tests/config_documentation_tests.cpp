@@ -241,9 +241,9 @@ int main()
         std::string pattern = formatted.str();
         const std::size_t decimal = pattern.find('.');
         if (decimal != std::string::npos)
-            pattern.replace(decimal, 1, R"(\\.)");
+            pattern.replace(decimal, 1, R"(\.)");
         else
-            pattern += R"((?:\\.0+)?)";
+            pattern += R"((?:\.0+)?)";
         return pattern;
     };
 
@@ -263,20 +263,20 @@ int main()
     else
     {
         const std::regex speed_phrase(
-            "at least " + format_number_pattern(minimum_speed) + R"(\\s+m/s)");
+            "at least " + format_number_pattern(minimum_speed) + R"(\s+m/s)");
         const std::regex overspeed_phrase(
             format_number_pattern(minimum_overspeed) + "–" +
-            format_number_pattern(maximum_overspeed) + R"(\\s+m/s)");
+            format_number_pattern(maximum_overspeed) + R"(\s+m/s)");
         if (!std::regex_search(docs, speed_phrase))
         {
             std::cerr << "Cruise-sailing minimum speed differs from documentation: "
-                      << minimum_speed << " m/s\\n";
+                      << minimum_speed << " m/s\n";
             ++failures;
         }
         if (!std::regex_search(docs, overspeed_phrase))
         {
             std::cerr << "Cruise-sailing entry overspeed differs from documentation: "
-                      << minimum_overspeed << "–" << maximum_overspeed << " m/s\\n";
+                      << minimum_overspeed << "–" << maximum_overspeed << " m/s\n";
             ++failures;
         }
     }
