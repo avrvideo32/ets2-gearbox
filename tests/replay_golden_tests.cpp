@@ -1,0 +1,281 @@
+#include "trace_reader.h"
+#include "time_source.h"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace
+{
+using namespace ecodrive;
+
+void require(bool condition, const char* message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+class ReplayClock final : public TimeSource
+{
+public:
+    ReplayClock()
+        : monotonic_(std::chrono::steady_clock::time_point{} + std::chrono::seconds(1)),
+          wall_(std::chrono::system_clock::time_point{} + std::chrono::seconds(1))
+    {
+    }
+
+    std::chrono::steady_clock::time_point monotonic_now() const override
+    {
+        return monotonic_;
+    }
+
+    std::chrono::system_clock::time_point wall_now() const override
+    {
+        return wall_;
+    }
+
+    void advance_frame()
+    {
+        monotonic_ += std::chrono::milliseconds(16);
+        wall_ += std::chrono::milliseconds(16);
+    }
+
+private:
+    std::chrono::steady_clock::time_point monotonic_{};
+    std::chrono::system_clock::time_point wall_{};
+};
+
+TelemetryTraceFrame make_frame(
+    int gear,
+    float rpm,
+    float speed,
+    float throttle,
+    float cruise,
+    float previous_cruise)
+{
+    TelemetryTraceFrame frame;
+    frame.status = "active";
+    frame.required_telemetry_ready = true;
+    frame.truck_configuration_complete = true;
+    frame.input_device_active = true;
+    frame.dropped_input_events = 0;
+    frame.elapsed_updates = 1.0f;
+    frame.dt_seconds = 1.0f / 60.0f;
+    frame.gear = gear;
+    frame.previous_gear = gear;
+    frame.rpm = rpm;
+    frame.speed_mps = speed;
+    frame.speed_delta_mps = 0.1f;
+    frame.effective_throttle = throttle;
+    frame.driver_throttle = throttle;
+    frame.driver_throttle_fresh = true;
+    frame.throttle_active = throttle > 0.02f;
+    frame.effective_clutch = 0.0f;
+    frame.clutch_sample_sequence = 1;
+    frame.driver_clutch = 0.0f;
+    frame.driver_clutch_fresh = true;
+    frame.brake = 0.0f;
+    frame.cruise_target_mps = cruise;
+    frame.previous_cruise_target_mps = previous_cruise;
+    frame.minimum_gear = 1;
+    frame.maximum_gear = 6;
+    frame.fuel_litres = 500.0f;
+    frame.forward_gears = 6;
+    frame.forward_ratio_count = 6;
+    frame.forward_ratios = {{12.0f, 8.0f, 6.0f, 4.5f, 3.5f, 2.7f}};
+    frame.differential_ratio = 2.85f;
+    frame.rpm_limit = 2300.0f;
+    frame.wheel_radius = 0.51f;
+    frame.grade_percent = 0.0f;
+    frame.cargo_mass_kg = 12000.0f;
+    frame.has_job = true;
+    frame.config.shift_logging = false;
+    frame.config.telemetry_logging = false;
+    frame.config.cruise_economy_enabled = false;
+    frame.config.adaptive_learning_enabled = false;
+    frame.config.multi_upshift_enabled = false;
+    frame.config.in_gear_coasting_enabled = false;
+    frame.config.cruise_sailing_enabled = false;
+    return frame;
+}
+
+struct ReplayOutput
+{
+    std::vector<int> intents;
+    std::vector<std::string> edges;
+
+    std::string serialize() const
+    {
+        std::ostringstream out;
+        for (int intent : intents) out << "I" << intent << ';';
+        for (const auto& edge : edges) out << edge << ';';
+        return out.str();
+    }
+};
+
+class ReplayHarness
+{
+public:
+    ReplayHarness()
+        : clock(std::make_shared<ReplayClock>()),
+          processor(input, shifter, coasting, learner, trips)
+    {
+        input.set_time_source(clock);
+        shifter.set_time_source(clock);
+        learner.set_time_source(clock);
+    }
+
+    void run(const TelemetryTraceFrame& frame)
+    {
+        clock->advance_frame();
+        std::string error;
+        require(reader.process_frame(
+            frame, processor, clock->monotonic_now(),
+            [](const char*) {}, error), error.c_str());
+
+        InputCommandIntentRecord intents[16]{};
+        std::uint64_t dropped_intents = 0;
+        const std::size_t intent_count =
+            input.drain_command_intents(intents, 16, dropped_intents);
+        require(dropped_intents == 0, "command-intent ring overflowed");
+        for (std::size_t i = 0; i < intent_count; ++i)
+            output.intents.push_back(intents[i].command);
+
+        scs_input_event_t event{};
+        scs_result_t result = input.handle_event(
+            &event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame);
+        while (result == SCS_RESULT_ok)
+        {
+            output.edges.push_back(
+                std::to_string(event.input_index) +
+                (event.value_bool.value ? "+" : "-"));
+            result = input.handle_event(&event, 0);
+        }
+
+        InputEventRecord events[16]{};
+        std::uint64_t dropped_events = 0;
+        const std::size_t event_count =
+            input.drain_emitted_events(events, 16, dropped_events);
+        require(dropped_events == 0, "emitted-event ring overflowed");
+        require(event_count == output.edges.size(), "fake host and emitted-event journal diverged");
+        for (std::size_t i = 0; i < event_count; ++i)
+        {
+            const std::string expected = std::to_string(events[i].input_index) +
+                (events[i].pressed ? "+" : "-");
+            require(expected == output.edges[i], "emitted-event edge order changed");
+        }
+    }
+
+    ReplayOutput output;
+
+private:
+    std::shared_ptr<ReplayClock> clock;
+    InputDevice input;
+    Shifter shifter;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker trips;
+    TelemetryTraceReader reader;
+    TelemetryFrameProcessor processor;
+};
+
+ReplayOutput run_normal_shift()
+{
+    ReplayHarness replay;
+    auto frame = make_frame(4, 1350.0f, 20.0f, 0.25f, 0.0f, 0.0f);
+    frame.config.upshift_rpm = 1200.0f;
+    frame.config.min_upshift_throttle = 0.10f;
+    replay.run(frame);
+    require(!replay.output.intents.empty(), "normal shift did not queue an intent");
+    require(replay.output.intents.front() ==
+        static_cast<int>(InputDevice::Command::gear_up),
+        "normal shift golden intent changed");
+    require(!replay.output.edges.empty() && replay.output.edges.front() == "0+",
+        "normal shift did not emit the expected gear-up press");
+    return replay.output;
+}
+
+ReplayOutput run_in_gear_coast()
+{
+    ReplayHarness replay;
+    auto frame = make_frame(5, 1500.0f, 8.0f, 0.0f, 0.0f, 0.0f);
+    frame.config.in_gear_coasting_enabled = true;
+    frame.config.coast_zero_throttle_delay_updates = 1;
+    frame.config.coast_downshift_gears = 1;
+    frame.config.restore_wait_updates = 1;
+    replay.run(frame);
+    require(!replay.output.intents.empty(), "in-gear coast did not queue a downshift");
+    require(replay.output.intents.front() ==
+        static_cast<int>(InputDevice::Command::gear_down),
+        "in-gear coast golden intent changed");
+    return replay.output;
+}
+
+ReplayOutput run_cruise_sailing()
+{
+    ReplayHarness replay;
+    auto frame = make_frame(5, 1250.0f, 20.8f, 0.0f, 20.0f, 20.0f);
+    frame.config.cruise_sailing_enabled = true;
+    replay.run(frame);
+    require(!replay.output.intents.empty(), "cruise sailing did not request Neutral");
+    require(replay.output.intents.front() ==
+        static_cast<int>(InputDevice::Command::neutral),
+        "cruise sailing golden intent changed");
+    return replay.output;
+}
+
+void verify_lifecycle_rejections()
+{
+    TelemetryTraceReader reader;
+    TelemetryTraceReplayFrame replay;
+    std::string error;
+    auto stale = make_frame(4, 1200.0f, 20.0f, 0.0f, 0.0f, 0.0f);
+    stale.status = "stale";
+    require(!reader.make_processor_frame(
+        stale, std::chrono::steady_clock::time_point{}, replay, error),
+        "stale telemetry frame was accepted for replay");
+
+    auto inactive = make_frame(4, 1200.0f, 20.0f, 0.0f, 0.0f, 0.0f);
+    inactive.input_device_active = false;
+    require(!reader.make_processor_frame(
+        inactive, std::chrono::steady_clock::time_point{}, replay, error),
+        "inactive input-device frame was accepted for replay");
+}
+} // namespace
+
+int main()
+{
+    try
+    {
+        const auto normal_a = run_normal_shift();
+        const auto normal_b = run_normal_shift();
+        require(normal_a.serialize() == normal_b.serialize(),
+            "normal-shift replay was not deterministic");
+
+        const auto coast_a = run_in_gear_coast();
+        const auto coast_b = run_in_gear_coast();
+        require(coast_a.serialize() == coast_b.serialize(),
+            "coasting replay was not deterministic");
+
+        const auto sailing_a = run_cruise_sailing();
+        const auto sailing_b = run_cruise_sailing();
+        require(sailing_a.serialize() == sailing_b.serialize(),
+            "cruise-sailing replay was not deterministic");
+
+        verify_lifecycle_rejections();
+        std::cout << "[replay-golden] normal shift, in-gear coast, cruise sailing, "
+                     "stale telemetry and input inactivity passed\n";
+        return 0;
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "[replay-golden] " << error.what() << '\n';
+        return 1;
+    }
+}
