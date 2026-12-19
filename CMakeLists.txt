@@ -37,6 +37,7 @@ function(ecodrive_configure_compile_target target)
     target_compile_definitions(${target} PRIVATE
         WIN32
         _WINDOWS
+        WIN32_LEAN_AND_MEAN
         UNICODE
         _UNICODE
         NOMINMAX
