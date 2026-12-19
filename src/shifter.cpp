@@ -1706,7 +1706,6 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             last_quality_guidance_from_gear_ = g;
             last_quality_guidance_to_gear_ = g + 1;
             last_quality_guidance_nudge_rpm_ = nudge_rpm;
-            last_quality_guidance_logged_ = true;
         }
         else
         {
@@ -2542,6 +2541,9 @@ void Shifter::reset_shift_quality_learning()
 {
     shift_quality_evaluator_.reset();
     completed_quality_scores_.clear();
+    last_quality_guidance_from_gear_ = 0;
+    last_quality_guidance_to_gear_ = 0;
+    last_quality_guidance_nudge_rpm_ = 0;
 }
 
 void Shifter::reset()
@@ -2550,6 +2552,9 @@ void Shifter::reset()
     // telemetry/input lifecycle resets.
     shift_quality_evaluator_.reset();
     completed_quality_scores_.clear();
+    last_quality_guidance_from_gear_ = 0;
+    last_quality_guidance_to_gear_ = 0;
+    last_quality_guidance_nudge_rpm_ = 0;
 
     shift_in_progress_ = false;
     requested_gear_ = 0;
