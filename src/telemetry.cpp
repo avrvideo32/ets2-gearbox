@@ -174,6 +174,10 @@ bool Telemetry::process_gearbox_mode_resync_request(
     gearbox_mode_resync_required_ = true;
     gearbox_mode_resync_block_logged_ = false;
 
+    // A request always discards unsent commands, even when its safety checks
+    // fail. Otherwise an old queued transemi/gear event could escape the lockout.
+    input_device_.cancel_pending_commands(false, false);
+
     const int maximum_gear = effective_max_gear();
     if (input_device_.is_inactive() ||
         !std::isfinite(current_speed) ||
@@ -193,9 +197,8 @@ bool Telemetry::process_gearbox_mode_resync_request(
     }
 
     // This is an explicit operator acknowledgement, not an automatic mode
-    // toggle. Discard only commands that have not reached SCS; an already
-    // emitted press is still paired with its normal release by InputDevice.
-    input_device_.cancel_pending_commands(false, false);
+    // toggle. Any already-emitted press is still paired with its normal
+    // release by InputDevice.
     shifter_.reset();
     coasting_.reset(false);
     adaptive_learner_.cancel_observation();
