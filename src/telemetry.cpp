@@ -2,6 +2,7 @@
 #include "telemetry.h"
 #include "input_device.h"
 #include "common/scssdk_telemetry_common_configs.h"
+#include "common/scssdk_telemetry_common_channels.h"
 #include "learning_storage.h"
 #include "telemetry_trace.h"
 #include <algorithm>
@@ -32,6 +33,7 @@ constexpr const char* CHANNEL_GEAR = "truck.engine.gear";
 constexpr const char* CHANNEL_CLUTCH = "truck.effective.clutch";
 constexpr const char* CHANNEL_CRUISE = "truck.cruise_control";
 constexpr const char* CHANNEL_FUEL = "truck.fuel.amount";
+constexpr const char* CHANNEL_LOCAL_SCALE = SCS_TELEMETRY_CHANNEL_local_scale;
 constexpr const char* CHANNEL_WORLD_PLACEMENT = "truck.world.placement";
 constexpr const char* CHANNEL_MOTOR_BRAKE = "truck.brake.motor";
 constexpr const char* CHANNEL_RETARDER_LEVEL = "truck.brake.retarder";
@@ -277,6 +279,7 @@ void Telemetry::reset_runtime_state()
     gear_.store(0, std::memory_order_relaxed);
     cruise_control_.store(0.0f, std::memory_order_relaxed);
     fuel_.store(-1.0f, std::memory_order_relaxed);
+    map_scale_.store(1.0f, std::memory_order_relaxed);
     trip_tracker_.reset_fuel_baseline();
 
     last_rpm_update_ns_.store(0, std::memory_order_relaxed);
@@ -365,6 +368,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
 
         { CHANNEL_CRUISE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_FUEL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
+        { CHANNEL_LOCAL_SCALE, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_each_frame, false },
         { CHANNEL_WORLD_PLACEMENT, SCS_VALUE_TYPE_dplacement, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_MOTOR_BRAKE, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
         { CHANNEL_RETARDER_LEVEL, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_none, false },
@@ -632,6 +636,16 @@ void Telemetry::handle_channel(const scs_string_t name, const scs_u32_t index, c
             fuel_.store(sample, std::memory_order_relaxed);
             last_fuel_update_ns_.store(stamp, std::memory_order_relaxed);
         }
+    }
+    else if (std::strcmp(name, CHANNEL_LOCAL_SCALE) == 0 &&
+             value->type == SCS_VALUE_TYPE_float)
+    {
+        // SCS local.scale is the simulated-time/distance multiplier for
+        // non-1:1 maps. A missing channel on a 1:1 map intentionally defaults
+        // to 1.0; reject invalid samples rather than corrupting trip distance.
+        const float sample = value->value_float.value;
+        if (std::isfinite(sample) && sample > 0.0f && sample <= 1000.0f)
+            map_scale_.store(sample, std::memory_order_relaxed);
     }
     else if (std::strcmp(name, CHANNEL_WORLD_PLACEMENT) == 0 &&
              value->type == SCS_VALUE_TYPE_dplacement)
@@ -1991,6 +2005,7 @@ void Telemetry::on_frame_end()
     frame.selected_start_gear = selected_start_gear_;
     frame.dt_seconds = dt;
     frame.fuel_litres = fuel;
+    frame.map_scale = map_scale_.load(std::memory_order_relaxed);
     frame.sample_time = now;
     frame_processor_.process(
         frame, config_, context, previous_gear_, previous_cruise_, logger);
