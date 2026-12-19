@@ -5690,12 +5690,12 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
 {
     Config config;
     config.speed_limit_awareness_enabled = true;
-    config.cruise_sailing_speed_limit_margin_mps = 5.0f;
+    config.cruise_sailing_speed_limit_margin_mps = 2.0f;
     config.cruise_sailing_exit_debounce_updates = 4;
     InputDevice input;
     CoastingController coasting;
     PowertrainContext context = standard_powertrain();
-    context.speed_limit_mps = 25.0f;
+    context.speed_limit_mps = 20.0f;
 
     CHECK(coasting.start_cruise_sailing(
         input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
@@ -5708,7 +5708,7 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
 
     // Exactly at the configured margin is not an exceedance.
     CHECK(!coasting.should_restore_from_cruise_sailing(
-        0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
         config, 3.0f, true, false, false, &reason, &safety_exit,
         true, 0.10f));
     CHECK(!safety_exit);
@@ -5716,11 +5716,11 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
     // A flat or falling speed does not qualify as downhill speed growth.
     context.speed_limit_mps = 24.0f;
     CHECK(!coasting.should_restore_from_cruise_sailing(
-        0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
         config, 3.0f, true, false, false, &reason, &safety_exit,
         true, 0.0f));
     CHECK(!coasting.should_restore_from_cruise_sailing(
-        0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
         config, 3.0f, true, false, false, &reason, &safety_exit,
         true, -0.02f));
 
@@ -5728,11 +5728,11 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
     // the debounce; it must remain true for the full elapsed duration.
     context.retarder_level = 2;
     CHECK(!coasting.should_restore_from_cruise_sailing(
-        0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
         config, 2.0f, true, true, false, &reason, &safety_exit,
         true, 0.10f));
     CHECK(!coasting.should_restore_from_cruise_sailing(
-        0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
         config, 1.0f, true, true, false, &reason, &safety_exit,
         true, 0.10f));
     CHECK(reason == nullptr);
@@ -5747,15 +5747,15 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
     // The trigger uses the existing ratio/RPM-safe restore selector and
     // deliberately does not request automatic cruise resume.
     coasting.start_restore_if_needed(
-        input, 0, 30.0f, 0.0f, false, false, false,
+        input, 0, 22.0f, 0.0f, false, false, false,
         1, 16, config, quiet_log, context, true, false, reason);
     CHECK(coasting.is_restore_in_progress());
     const int target = coasting.restore_target_gear();
     CHECK(target >= 1);
     CHECK(context.has_ratio_for_gear(target));
-    CHECK(context.calculate_engine_rpm(target, 30.0f) <= 1700.0f);
+    CHECK(context.calculate_engine_rpm(target, 22.0f) <= 1700.0f);
     complete_restore_with_fresh_clutch_readback(
-        coasting, input, target, 16, 30.0f, config, quiet_log);
+        coasting, input, target, 16, 22.0f, config, quiet_log);
     scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
