@@ -281,27 +281,37 @@ int main()
         }
     }
 
-    if (docs.find("`truck_knowledge_report_request`") == std::string::npos)
+    if (docs.find("\`truck_knowledge_report_request\`") == std::string::npos ||
+        docs.find("\`truck_knowledge_export_request\`") == std::string::npos ||
+        docs.find("\`truck_knowledge_reset_request\`") == std::string::npos)
     {
-        std::cerr << "Missing truck knowledge report counter documentation\n";
+        std::cerr << "Missing truck knowledge report/export/reset counter documentation\n";
         ++failures;
     }
     ecodrive::Config report_request_config;
     std::istringstream report_request_input(
-        "truck_knowledge_report_request=42\n");
+        "truck_knowledge_report_request=42\n"
+        "truck_knowledge_export_request=43\n"
+        "truck_knowledge_reset_request=44\n");
     if (!report_request_config.load_from_stream(report_request_input) ||
-        report_request_config.truck_knowledge_report_request != 42u)
+        report_request_config.truck_knowledge_report_request != 42u ||
+        report_request_config.truck_knowledge_export_request != 43u ||
+        report_request_config.truck_knowledge_reset_request != 44u)
     {
-        std::cerr << "Truck knowledge report request counter did not parse\n";
+        std::cerr << "Truck knowledge action counters did not parse\n";
         ++failures;
     }
     ecodrive::Config overflow_request_config;
     std::istringstream overflow_request_input(
-        "truck_knowledge_report_request=4294967296\n");
+        "truck_knowledge_report_request=4294967296\n"
+        "truck_knowledge_export_request=4294967296\n"
+        "truck_knowledge_reset_request=4294967296\n");
     if (!overflow_request_config.load_from_stream(overflow_request_input) ||
-        overflow_request_config.truck_knowledge_report_request != 0u)
+        overflow_request_config.truck_knowledge_report_request != 0u ||
+        overflow_request_config.truck_knowledge_export_request != 0u ||
+        overflow_request_config.truck_knowledge_reset_request != 0u)
     {
-        std::cerr << "Overflowing truck knowledge report counter was not rejected\n";
+        std::cerr << "Overflowing truck knowledge action counter was not rejected\n";
         ++failures;
     }
 
