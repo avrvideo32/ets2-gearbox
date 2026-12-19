@@ -7,6 +7,7 @@
 #include "telemetry_trace.h"
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -2802,7 +2803,7 @@ void Telemetry::process_truck_knowledge_export_request()
         "request-" + std::to_string(request) + "-" +
         profile_filename.substr(0, profile_filename.size() - PROFILE_SUFFIX_SIZE);
     const std::string export_directory =
-        export_root + export_folder_name + "\\\\";
+        export_root + export_folder_name + "\\";
     const std::filesystem::path native_export_directory =
         native_path_from_utf8(export_directory);
     std::error_code directory_error;
