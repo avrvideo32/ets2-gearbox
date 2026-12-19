@@ -5728,7 +5728,7 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
     CHECK(!safety_exit);
 
     // A flat or falling speed does not qualify as downhill speed growth.
-    context.speed_limit_mps = 24.0f;
+    context.speed_limit_mps = 19.0f;
     CHECK(!coasting.should_restore_from_cruise_sailing(
         0, 22.0f, 0.0f, 0.0f, false, false, false, context,
         config, 3.0f, true, false, false, &reason, &safety_exit,
@@ -5751,7 +5751,7 @@ TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_
         true, 0.10f));
     CHECK(reason == nullptr);
     CHECK(coasting.should_restore_from_cruise_sailing(
-        0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
         config, 1.0f, true, true, false, &reason, &safety_exit,
         true, 0.10f));
     CHECK(reason && std::string(reason) ==
