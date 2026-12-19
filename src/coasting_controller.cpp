@@ -1523,9 +1523,17 @@ bool CoastingController::on_manual_override_during_restore(
     const int safe_maximum_gear = std::max(1, effective_max_gear);
     const int configured_takeoff_gear =
         std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
+    // During restore, restore_minimum_gear_ already contains the active
+    // takeoff selection (configured, game-selected/dynamic minimum and load
+    // adjustments). At a standstill, any verified lower forward gear is also
+    // safe: it provides at least as much launch leverage as that ceiling.
+    const int active_takeoff_gear =
+        restore_minimum_gear_ >= 1
+            ? std::clamp(restore_minimum_gear_, 1, safe_maximum_gear)
+            : configured_takeoff_gear;
     const bool safe_gear =
         at_standstill
-            ? confirmed_gear == configured_takeoff_gear
+            ? confirmed_gear >= 1 && confirmed_gear <= active_takeoff_gear
             : std::isfinite(landing_rpm) &&
                   landing_rpm >= MIN_SAFE_ROLLING_RPM &&
                   landing_rpm <= safe_rpm_limit;
@@ -1547,11 +1555,11 @@ bool CoastingController::on_manual_override_during_restore(
             char message[300];
             std::snprintf(
                 message, sizeof(message),
-                "EcoDrive: neutral recovery rejected gear %d takeover | speed %.2f m/s | ratio %s | predicted RPM %.0f | safe rolling RPM %.0f-%.0f | standstill requires takeoff gear %d; clutch hold retained.",
+                "EcoDrive: neutral recovery rejected gear %d takeover | speed %.2f m/s | ratio %s | predicted RPM %.0f | safe rolling RPM %.0f-%.0f | standstill requires a verified forward gear <= active takeoff gear %d; clutch hold retained.",
                 confirmed_gear, current_speed,
                 ratio_verified ? "verified" : "unavailable",
                 landing_rpm, MIN_SAFE_ROLLING_RPM, safe_rpm_limit,
-                configured_takeoff_gear);
+                active_takeoff_gear);
             logger(message);
         }
         return false;
@@ -1563,8 +1571,8 @@ bool CoastingController::on_manual_override_during_restore(
         if (at_standstill)
             std::snprintf(
                 message, sizeof(message),
-                "EcoDrive: safe standstill takeover accepted -> configured takeoff gear %d.",
-                confirmed_gear);
+                "EcoDrive: safe standstill takeover accepted -> gear %d (active takeoff ceiling %d).",
+                confirmed_gear, active_takeoff_gear);
         else
             std::snprintf(
                 message, sizeof(message),
@@ -1628,6 +1636,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const float saved_neutral_entry_speed = neutral_entry_speed_;
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
     const bool saved_cruise_sailing_active = cruise_sailing_active_;
+    const bool saved_cruise_active_seen = cruise_active_seen_during_sailing_;
     const bool saved_resume_cruise = resume_cruise_after_restore_;
     const bool saved_post_neutral_recovery = post_neutral_recovery_;
     const bool saved_return_pending = automatic_gearbox_return_pending_;
@@ -1706,6 +1715,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         neutral_entry_speed_ = saved_neutral_entry_speed;
         neutral_entry_rpm_ = saved_neutral_entry_rpm;
         cruise_sailing_active_ = saved_cruise_sailing_active;
+        cruise_active_seen_during_sailing_ = saved_cruise_active_seen;
         resume_cruise_after_restore_ = saved_resume_cruise;
         post_neutral_recovery_ = saved_post_neutral_recovery;
         restore_in_progress_ = preserve_restore;
