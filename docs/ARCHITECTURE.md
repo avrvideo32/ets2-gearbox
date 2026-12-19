@@ -16,16 +16,28 @@ The checked-in build is Windows/MSVC-oriented. The source includes Windows APIs 
 2. **Telemetry collection — `telemetry.cpp`**
    - The plugin subscribes to RPM, speed, effective and physical throttle, brake, gear, clutch, cruise, fuel, local linear acceleration, world placement/pitch, truck/job configuration, and selected navigation/braking channels. Local acceleration is optional and does not gate core shifting.
    - Frequently sampled scalar channels are stored in atomics. The richer powertrain context is protected by a mutex.
-   - The frame-end callback is the main update loop. It computes speed change, detects engine state and driver intent, updates the controllers, confirms shifts, and produces periodic reports.
+   - The frame-end callback is the main sampling and lifecycle boundary. It validates telemetry freshness and truck metadata, computes speed/driver state, constructs a `TelemetryFrameInput`, and delegates the ordered controller/acknowledgement path to `TelemetryFrameProcessor`. Persistence, periodic diagnostics, learning aggregation, and trace capture remain coordinated by Telemetry.
 
 ### Shift arbitration
 
-The frame-end loop validates telemetry and builds one ShiftFrame. It then calls
-Telemetry::update_shift_control, the single place that arbitrates between
-shift-producing behaviours. The priority is intentional:
+The frame-end callback validates SCS channel samples and builds one
+`TelemetryFrameInput` snapshot. The snapshot contains the current gear, RPM,
+road speed and trend, throttle/brake/clutch inputs, cruise target, gear limits,
+elapsed updates, and the selected launch gear. The validated powertrain
+context and logger are passed separately.
 
-1. Finish/maintain an active neutral or coasting recovery transaction.
-2. Continue an already-active in-gear coasting sequence, unless driver input,
+`TelemetryFrameProcessor` runs the production control sequence against the
+same stateful `InputDevice`, `Shifter`, `CoastingController`,
+`AdaptiveLearner`, and `TripTracker` instances owned by Telemetry. It
+preserves the live ordering for cruise-target changes, brake/speed samples,
+coasting eligibility, gear-acknowledgement processing, gearbox-mode handoff,
+and shift arbitration. It has no SCS telemetry callback or channel dependency;
+all frame values arrive explicitly.
+
+The arbitration priority remains intentional:
+
+1. Maintain active neutral restoration and other protected recovery work.
+2. Continue an existing in-gear coasting sequence unless driver input,
    braking, or cruise activation cancels it.
 3. Start cruise sailing only when physical-pedal telemetry is fresh and all
    cruise-sailing safety gates pass.
@@ -35,12 +47,14 @@ The controllers retain their specialist calculations and state, but they do
 not independently compete to issue gear commands in the same frame. All
 commands still pass through InputDevice, and gear changes still require
 telemetry acknowledgement. The Automatic-mode handoff remains owned by
-CoastingController; this arbitration boundary does not add mode toggles or
-change the existing no-timeout recovery policy.
+CoastingController; this extraction adds no mode toggles and changes no
+recovery policy.
 
-This is deliberately a small structural boundary rather than a new generic
-framework: telemetry sampling, specialist algorithms, input delivery, and
-persistence remain separate.
+The processor is a small production-code boundary rather than a test-only
+controller: replay can call the same per-frame decision/acknowledgement path
+after a trace reader and deterministic input sink are implemented. The SCS
+callback remains responsible for SDK sampling, freshness gates, configuration
+reload, persistence, diagnostics, and trace recording.
 
 ### Telemetry safety and graceful degradation
 
@@ -106,6 +120,7 @@ directories.
 | --- | --- |
 | `plugin.cpp` | SCS plugin lifecycle and exported entry points. |
 | `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots, frame-end orchestration, configuration events, and service coordination. |
+| `frame_processor.h/.cpp` | SCS-independent per-frame controller sequencing, shift arbitration, and gear/input acknowledgement processing over an explicit telemetry snapshot. |
 | `file_logger.h/.cpp` | Bounded `ecodrive.log` output, severity-aware flush policy, one-file rotation, and lifecycle flushing. |
 | `persistence_store.h/.cpp` | UTF-8 module-relative paths, binary reads, atomic snapshot writes, and deferred-write retries. |
 | `file_path_utils.h/.cpp` | Renamed-DLL-safe module discovery and UTF-8/extended-length Windows path conversion. |
@@ -187,7 +202,7 @@ When `telemetry_trace_enabled=true`, the frame-end callback snapshots each eligi
 
 The SCS input callback writes each emitted press/release to a fixed 64-event ring. The frame-end callback drains that ring into the current frame and records any overflow count. The trace writer uses a bounded 120-frame queue and a dedicated worker thread for JSON serialization and disk writes; it flushes every 60 frames. If the writer queue fills, capture stops rather than silently losing a frame. A configured file-size limit (1–64 MB) similarly stops capture before a record would exceed the cap. A new capture rotates the previous file to `ecodrive-trace.jsonl.previous`. The capture is disabled by default and is independent of `logging_level`.
 
-The trace currently provides the input record needed for diagnostics and later deterministic replay. It is not itself a replay engine: the stateful sampling, acknowledgement and decision portions of `Telemetry::on_frame_end` still need to be extracted behind a reusable frame-processing interface so replay can call the exact runtime decision code without assigning gear values directly.
+The production controller orchestration and shift-decision/acknowledgement sequence is now extracted into `TelemetryFrameProcessor`, which accepts explicit frame snapshots and uses the same stateful controller instances as the live plugin. The trace is still not itself a replay engine: the remaining work is a schema/build-validating reader, deterministic restoration of per-frame input/configuration state, and a fake input sink that compares requested command intents with emitted press/release events and game-reported gear acknowledgements. Replay must never treat a requested gear as a confirmed gear or invoke SCS APIs.
 
 ## Build targets and plugin boundary
 
