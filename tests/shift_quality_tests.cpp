@@ -133,7 +133,7 @@ int main()
     const auto& cruise = evaluator.aggregate(ShiftPurpose::cruise_economy);
     const auto& automatic = evaluator.aggregate(ShiftPurpose::automatic);
     const auto& brake = evaluator.aggregate(ShiftPurpose::brake_downshift);
-    if (load.completed != 1 || cruise.completed != 1 ||
+    if (load.completed != 1 || cruise.completed != 2 ||
         automatic.completed != 2 || brake.completed != 1 ||
         cruise.poor != 1 || automatic.quick_reversals != 1)
         FAIL(12);
