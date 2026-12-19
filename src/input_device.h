@@ -70,6 +70,8 @@ namespace ecodrive
         void notify_cruise_active();
         void shutdown();
         bool is_inactive() const;
+        // Unlike is_inactive(), this requires an explicit active callback from SCS.
+        bool is_active() const;
         // Monotonic marker for every SCS active -> inactive callback. Telemetry
         // checks it so even a brief inactive/active transition cannot revive
         // an old gearbox transaction between frame callbacks.
