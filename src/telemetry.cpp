@@ -2349,7 +2349,7 @@ void Telemetry::load_learning_for_truck(const std::string& truck_id)
 
     if (learning_file_path_.empty())
     {
-        log("EcoDrive: could not determine a path for adaptive learning data.");
+        log("EcoDrive: could not determine a path for adaptive learning data.", FileLogSeverity::warning);
         return;
     }
 
@@ -2476,7 +2476,7 @@ void Telemetry::save_learning_for_current_truck()
     if (!adaptive_learner_.save_to_stream(serialized))
     {
         last_learning_save_time_ = time_source_->monotonic_now();
-        log("EcoDrive: failed to serialize adaptive learning data.");
+        log("EcoDrive: failed to serialize adaptive learning data.", FileLogSeverity::warning);
         return;
     }
 
@@ -2485,7 +2485,7 @@ void Telemetry::save_learning_for_current_truck()
     if (!persistence_store_.write_atomically(learning_file_path_, snapshot))
     {
         persistence_store_.remember_pending_snapshot(learning_file_path_, snapshot);
-        log("EcoDrive: failed to save adaptive learning data; queued snapshot for retry.");
+        log("EcoDrive: failed to save adaptive learning data; queued snapshot for retry.", FileLogSeverity::warning);
         return;
     }
 
@@ -2661,7 +2661,7 @@ void Telemetry::load_truck_knowledge_catalog()
     truck_knowledge_loaded_ = true;
     if (truck_knowledge_file_path_.empty())
     {
-        log("EcoDrive: could not determine a path for the truck knowledge catalogue.");
+        log("EcoDrive: could not determine a path for the truck knowledge catalogue.", FileLogSeverity::warning);
         return;
     }
 
@@ -2802,7 +2802,7 @@ void Telemetry::save_truck_knowledge_catalog()
     std::ostringstream serialized;
     if (!truck_knowledge_catalog_.save_to_stream(serialized))
     {
-        log("EcoDrive: failed to serialize truck knowledge catalogue.");
+        log("EcoDrive: failed to serialize truck knowledge catalogue.", FileLogSeverity::warning);
         return;
     }
 
@@ -2813,7 +2813,7 @@ void Telemetry::save_truck_knowledge_catalog()
     {
         persistence_store_.remember_pending_snapshot(
             truck_knowledge_file_path_, snapshot);
-        log("EcoDrive: failed to save truck knowledge catalogue; queued snapshot for retry.");
+        log("EcoDrive: failed to save truck knowledge catalogue; queued snapshot for retry.", FileLogSeverity::warning);
         return;
     }
     persistence_store_.discard_pending_snapshot(truck_knowledge_file_path_);
