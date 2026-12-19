@@ -1674,10 +1674,21 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     float adaptive_floor = configured_economy_floor;
     if (config.adaptive_learning_enabled)
     {
-        adaptive_floor = learner.calculate_cruise_rpm_floor(
-            g, speed_delta, t, configured_economy_floor);
-        // Truck-specific learned bias may refine the adaptive floor, but the
-        // cruise economy working band must remain bounded at 950-1200 RPM.
+        const float quality_nudge = std::clamp(
+            context.shift_quality_cruise_rpm_nudge, -25.0f, 25.0f);
+        if (std::fabs(quality_nudge) > 0.1f)
+        {
+            // These observations overlap the adaptive learner's samples.
+            // Prefer the qualified quality result instead of double-counting.
+            adaptive_floor = configured_economy_floor + quality_nudge;
+        }
+        else
+        {
+            adaptive_floor = learner.calculate_cruise_rpm_floor(
+                g, speed_delta, t, configured_economy_floor);
+        }
+        // Truck-specific learned bias may refine the floor, but the cruise
+        // economy working band remains bounded at 950-1200 RPM.
         adaptive_floor = std::clamp(
             adaptive_floor + learned_upshift_rpm_bias +
                 std::clamp(
