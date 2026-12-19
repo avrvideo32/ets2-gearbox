@@ -11304,8 +11304,23 @@ TEST_CASE(automatic_handoff_accepts_verified_takeoff_gear_at_standstill_and_craw
         // its calculated engine RPM is below the normal 500 RPM moving floor.
         CHECK(coasting.accept_automatic_gear_selection(
             input, 1, 6, speed, context, config, quiet_log));
-        CHECK(!coasting.is_automatic_gearbox_handoff());
+        CHECK(coasting.is_automatic_gearbox_handoff());
         CHECK(!input.is_clutch_held());
+
+        // Safe selection queues the return toggle; only the emitted press
+        // completes the handoff guard.
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 5u);
+        CHECK(event.value_bool.value != 0);
+        coasting.update_automatic_gearbox_mode(input, config, quiet_log);
+        CHECK(!coasting.is_automatic_gearbox_handoff());
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 5u);
+        CHECK_EQ(event.value_bool.value, 0);
     }
 }
 
