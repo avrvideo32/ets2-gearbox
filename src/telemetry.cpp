@@ -190,6 +190,7 @@ Telemetry::Telemetry(
     input_device_.set_time_source(time_source_);
     shifter_.set_time_source(time_source_);
     adaptive_learner_.set_time_source(time_source_);
+    borrowed_adaptive_prior_.set_time_source(time_source_);
 }
 
 void Telemetry::reset_control_state_after_input_inactivity()
@@ -941,6 +942,16 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             load_truck_knowledge_catalog();
             const TruckKnowledgeSelection prior_card =
                 truck_knowledge_catalog_.find(configured_truck_descriptor);
+            const auto now_wall = time_source_->wall_now().time_since_epoch();
+            const std::uint64_t now_unix_seconds =
+                static_cast<std::uint64_t>(
+                    std::max<std::int64_t>(
+                        0,
+                        std::chrono::duration_cast<std::chrono::seconds>(
+                            now_wall).count()));
+            const TruckKnowledgeSelection compatible_prior =
+                truck_knowledge_catalog_.find_compatible_prior(
+                    configured_truck_descriptor, now_unix_seconds, false);
             active_truck_card_index_ =
                 truck_knowledge_catalog_.upsert(configured_truck_descriptor);
             if (prior_card.match != TruckKnowledgeMatch::exact &&
@@ -986,6 +997,35 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
                         adaptive_learner_.has_data(),
                         saved_card_completed));
             }
+            if (active_truck_card_index_ !=
+                TruckKnowledgeCatalog::invalid_index())
+            {
+                const bool keep_loaded_prior =
+                    same_learning_profile &&
+                    borrowed_adaptive_prior_.has_data() &&
+                    !truck_knowledge_catalog_.training_complete(
+                        active_truck_card_index_);
+                if (!keep_loaded_prior)
+                {
+                    borrowed_adaptive_prior_.reset();
+                    TruckKnowledgeCard& destination =
+                        truck_knowledge_catalog_.cards()[active_truck_card_index_];
+                    destination.borrowed_source_identity.clear();
+                    destination.borrowed_similarity_score = 0.0f;
+                    destination.borrowed_confidence = 0.0f;
+                    destination.borrowed_evidence_timestamp_unix_seconds = 0;
+                    destination.borrowed_evidence_age_seconds = 0;
+
+                    if (!truck_knowledge_catalog_.training_complete(
+                            active_truck_card_index_) &&
+                        compatible_prior.match == TruckKnowledgeMatch::similar)
+                    {
+                        load_borrowed_prior_for_card(
+                            active_truck_card_index_, compatible_prior);
+                    }
+                }
+            }
+
             last_catalog_observation_count_ =
                 truck_knowledge_catalog_.total_gear_observations(
                     active_truck_card_index_);
@@ -2465,6 +2505,133 @@ void Telemetry::retry_pending_learning_saves(bool force)
             saved);
         log(message);
     }
+}
+
+void Telemetry::load_borrowed_prior_for_card(
+    std::size_t destination_card,
+    const TruckKnowledgeSelection& selection)
+{
+    borrowed_adaptive_prior_.reset();
+    borrowed_adaptive_prior_.set_time_source(time_source_);
+
+    if (destination_card >= truck_knowledge_catalog_.cards().size() ||
+        selection.match != TruckKnowledgeMatch::similar ||
+        selection.card_index >= truck_knowledge_catalog_.cards().size() ||
+        selection.card_index == destination_card ||
+        !std::isfinite(selection.confidence) ||
+        selection.confidence < 0.50f ||
+        selection.evidence_timestamp_unix_seconds == 0)
+        return;
+
+    const TruckKnowledgeCard& donor =
+        truck_knowledge_catalog_.cards()[selection.card_index];
+    TruckKnowledgeCard& destination =
+        truck_knowledge_catalog_.cards()[destination_card];
+    const TruckKnowledgeDescriptor& descriptor = donor.descriptor;
+
+    const std::string donor_profile_key = learning_profile_key(
+        descriptor.identity, descriptor.forward_gears,
+        descriptor.differential_ratio, descriptor.forward_ratios);
+    const std::string donor_path = learning_path_for_id(donor_profile_key);
+    if (donor_profile_key.empty() || donor_path.empty() ||
+        donor_path == learning_file_path_)
+        return;
+
+    bool loaded = false;
+    if (const std::string* pending =
+            pending_learning_saves_.find(donor_path))
+    {
+        std::istringstream input(*pending);
+        loaded = borrowed_adaptive_prior_.load_from_stream(input);
+    }
+
+    const auto try_load_file = [this](const std::string& path)
+    {
+        if (path.empty())
+            return false;
+        std::ifstream input(path, std::ios::in | std::ios::binary);
+        return input.is_open() &&
+            borrowed_adaptive_prior_.load_from_stream(input);
+    };
+
+    if (!loaded)
+        loaded = try_load_file(donor_path);
+
+    // Keep old profile locations read-only for migration. New destination
+    // and donor snapshots always use the canonical module-relative path.
+    if (!loaded)
+    {
+        for (const std::string& legacy_path :
+             legacy_learning_paths_for_id(donor_profile_key))
+        {
+            if (legacy_path == donor_path)
+                continue;
+            if (try_load_file(legacy_path))
+            {
+                loaded = true;
+                break;
+            }
+        }
+    }
+
+    if (!loaded || !borrowed_adaptive_prior_.has_data() ||
+        borrowed_adaptive_prior_.total_observations() == 0)
+    {
+        borrowed_adaptive_prior_.reset();
+        return;
+    }
+
+    // A donor profile is evaluated against the destination engine limit in a
+    // separate in-memory copy. The donor file and source card are untouched.
+    const std::size_t unsafe_buckets =
+        borrowed_adaptive_prior_.discard_observations_above_rpm(
+            powertrain_context_.rpm_limit);
+    if (!borrowed_adaptive_prior_.has_data() ||
+        borrowed_adaptive_prior_.total_observations() == 0)
+    {
+        borrowed_adaptive_prior_.reset();
+        char message[192];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: compatible prior from %s was rejected; no shift buckets remain below the destination %.0f RPM limit.",
+            descriptor.identity.c_str(), powertrain_context_.rpm_limit);
+        log(message);
+        return;
+    }
+
+    const auto now_wall = time_source_->wall_now().time_since_epoch();
+    const std::uint64_t now_unix_seconds =
+        static_cast<std::uint64_t>(
+            std::max<std::int64_t>(
+                0,
+                std::chrono::duration_cast<std::chrono::seconds>(
+                    now_wall).count()));
+    if (now_unix_seconds < selection.evidence_timestamp_unix_seconds ||
+        now_unix_seconds - selection.evidence_timestamp_unix_seconds >
+            180ULL * 24ULL * 60ULL * 60ULL)
+    {
+        borrowed_adaptive_prior_.reset();
+        return;
+    }
+
+    destination.borrowed_source_identity = descriptor.identity;
+    destination.borrowed_similarity_score = selection.similarity_score;
+    destination.borrowed_confidence = selection.confidence;
+    destination.borrowed_evidence_timestamp_unix_seconds =
+        selection.evidence_timestamp_unix_seconds;
+    destination.borrowed_evidence_age_seconds =
+        selection.evidence_age_seconds;
+
+    char message[256];
+    std::snprintf(
+        message, sizeof(message),
+        "EcoDrive: loaded isolated shift prior from %s | geometry distance %.3f | confidence %.2f | evidence age %llu days | pruned %zu destination-RPM-unsafe buckets; local warm-up remains active.",
+        descriptor.identity.c_str(), selection.similarity_score,
+        selection.confidence,
+        static_cast<unsigned long long>(
+            selection.evidence_age_seconds / 86400ULL),
+        unsafe_buckets);
+    log(message);
 }
 
 void Telemetry::load_truck_knowledge_catalog()
