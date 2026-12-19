@@ -687,7 +687,7 @@ void Shifter::on_speed_sample(
     ShiftQualityEvaluator::CompletedScore quality_score{};
     if (shift_quality_evaluator_.on_sample(
             std::fabs(new_speed), current_rpm, current_gear, throttle,
-            context.brake, context.clutch, context.retarder_level,
+            last_brake_sample_, last_effective_clutch_, context.retarder_level,
             context.motor_brake_active, elapsed, &quality_score) &&
         config.shift_logging && logger)
     {
@@ -720,6 +720,8 @@ void Shifter::on_speed_sample(
 
 void Shifter::on_brake_sample(float brake, const Config& config, float elapsed_updates)
 {
+    last_brake_sample_ = std::isfinite(brake)
+        ? std::clamp(brake, 0.0f, 1.0f) : 1.0f;
     if (brake >= config.brake_downshift_threshold)
         brake_active_updates_ = std::min(MANUAL_BRAKE_STABLE_UPDATES_REQUIRED,
                                          brake_active_updates_ + std::max(0.0f, elapsed_updates));
@@ -819,6 +821,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     float driver_throttle,
     bool driver_throttle_available)
 {
+    last_effective_clutch_ = std::isfinite(clutch)
+        ? std::clamp(clutch, 0.0f, 1.0f) : 1.0f;
     if (coasting.is_automatic_gearbox_handoff() ||
         coasting.is_cruise_resume_pending())
     {
