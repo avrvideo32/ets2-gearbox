@@ -2095,10 +2095,16 @@ void Shifter::on_gear_update(
 
         post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
         tracker.on_shift_confirmed(purpose, shift_origin, g);
-        shift_quality_evaluator_.begin_confirmed_shift(
-            purpose, shift_origin, g, std::fabs(current_speed),
-            context.grade_percent, context.cargo_mass_kg,
-            context.rpm_limit);
+        // A game-selected gear during the post-neutral handoff is recovery,
+        // not an ordinary automatic shift. Keep it out of shift-quality
+        // evidence so the saved profile cannot learn from the handoff path.
+        if (!post_neutral_recovery_shift)
+        {
+            shift_quality_evaluator_.begin_confirmed_shift(
+                purpose, shift_origin, g, std::fabs(current_speed),
+                context.grade_percent, context.cargo_mass_kg,
+                context.rpm_limit);
+        }
         if (purpose == ShiftPurpose::cruise_economy)
             learner.mark_shift_acknowledged(acknowledged_wait_updates);
 
