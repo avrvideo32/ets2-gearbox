@@ -388,6 +388,13 @@ namespace ecodrive
              !active_.load(std::memory_order_acquire));
     }
 
+    bool InputDevice::is_active() const
+    {
+        return !shutdown_.load(std::memory_order_acquire) &&
+            active_state_known_.load(std::memory_order_acquire) &&
+            active_.load(std::memory_order_acquire);
+    }
+
     void InputDevice::shutdown()
     {
         {
