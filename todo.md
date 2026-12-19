@@ -587,7 +587,7 @@ The following backlog items are transcribed and grouped from the additional stat
 
 ### P1 — controller state, learning and configuration correctness
 
-- [ ] **P1 — Reset event-channel freshness timestamps on truck configuration changes.** PR #61 resets the motor-brake, retarder, speed-limit, world-placement and fuel timestamps alongside the associated values when a new truck configuration is applied. Keep this item open until the integration regression test proves each cleared channel is stale until a new event sample arrives.
+- [x] **P1 — Reset event-channel freshness timestamps on truck configuration changes.** PR #64 adds a deterministic telemetry-integration regression: populate motor-brake, retarder, speed-limit, world-placement and fuel values on truck A, change to truck B, verify every timestamp is zero and every optional value is cleared, then confirm only new truck-B events establish fresh timestamps again.
   - **Automated proof still required:** change truck configuration after valid event-driven channel samples; verify cleared values are stale until fresh events arrive and fuel does not temporarily expose a fresh `-1.0` value.
 
 - [x] **P1 — Apply the adaptive cruise-economy RPM floor bounds consistently when adaptive learning is disabled.** PR #61 clamps the configured baseline to `[950, 1200]` before either the fixed or adaptive path; learned bias is then applied within the same band. The normal `upshift_rpm` clamp remains separate at 950–1,300 RPM.

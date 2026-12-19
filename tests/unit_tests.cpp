@@ -408,6 +408,38 @@ SCSAPI_VOID fake_telemetry_frame_end_callback(
 }
 
 
+namespace ecodrive
+{
+struct TelemetryTestAccess
+{
+    static std::array<std::int64_t, 5> channel_timestamps(const Telemetry& telemetry)
+    {
+        return {
+            telemetry.last_motor_brake_update_ns_.load(std::memory_order_relaxed),
+            telemetry.last_retarder_update_ns_.load(std::memory_order_relaxed),
+            telemetry.last_speed_limit_update_ns_.load(std::memory_order_relaxed),
+            telemetry.last_fuel_update_ns_.load(std::memory_order_relaxed),
+            [&telemetry]
+            {
+                std::lock_guard<std::mutex> lock(telemetry.state_mutex_);
+                return telemetry.last_world_placement_update_ns_;
+            }()
+        };
+    }
+
+    static PowertrainContext context(const Telemetry& telemetry)
+    {
+        std::lock_guard<std::mutex> lock(telemetry.state_mutex_);
+        return telemetry.powertrain_context_;
+    }
+
+    static float fuel(const Telemetry& telemetry)
+    {
+        return telemetry.fuel_.load(std::memory_order_relaxed);
+    }
+};
+}
+
 namespace
 {
 struct FakeSCSChannelSubscription
@@ -463,6 +495,21 @@ struct FakeSCSHost
         scs_value_t value{};
         value.type = SCS_VALUE_TYPE_fvector;
         value.value_fvector = sample;
+        it->callback(it->name.c_str(), it->index, &value, it->context);
+        return true;
+    }
+
+    bool emit_bool(const char* name, bool sample)
+    {
+        const auto it = std::find_if(channels.begin(), channels.end(),
+            [name](const auto& channel) {
+                return channel.name == name && channel.type == SCS_VALUE_TYPE_bool;
+            });
+        if (it == channels.end())
+            return false;
+        scs_value_t value{};
+        value.type = SCS_VALUE_TYPE_bool;
+        value.value_bool.value = sample ? 1 : 0;
         it->callback(it->name.c_str(), it->index, &value, it->context);
         return true;
     }
@@ -684,6 +731,99 @@ struct TelemetryIntegrationFixture
 };
 }
 
+
+TEST_CASE(telemetry_truck_swap_resets_optional_channel_freshness_until_new_samples_arrive)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    TelemetryIntegrationFixture fixture({}, {}, clock);
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    const auto send_truck_configuration =
+        [&fixture](const char* truck_id, const char* brand, const char* name)
+        {
+            scs_named_value_t attributes[5]{};
+            attributes[0].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand;
+            attributes[0].value.type = SCS_VALUE_TYPE_string;
+            attributes[0].value.value_string.value = brand;
+            attributes[1].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_name;
+            attributes[1].value.type = SCS_VALUE_TYPE_string;
+            attributes[1].value.value_string.value = name;
+            attributes[2].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_id;
+            attributes[2].value.type = SCS_VALUE_TYPE_string;
+            attributes[2].value.value_string.value = truck_id;
+            attributes[3].name = SCS_TELEMETRY_CONFIG_ATTRIBUTE_forward_gear_count;
+            attributes[3].value.type = SCS_VALUE_TYPE_u32;
+            attributes[3].value.value_u32.value = 12;
+            attributes[4].name = nullptr;
+
+            scs_telemetry_configuration_t configuration{};
+            configuration.id = SCS_TELEMETRY_CONFIG_truck;
+            configuration.attributes = attributes;
+            CHECK(fixture.host.emit_configuration(configuration));
+            CHECK(!fixture.telemetry.truck_configuration_incomplete());
+        };
+
+    send_truck_configuration("truck-a", "Brand A", "Truck A");
+
+    scs_value_dplacement_t placement{};
+    constexpr float TWO_PI = 6.28318530718f;
+    placement.orientation.pitch = std::atan(0.10f) / TWO_PI;
+    CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
+    CHECK(fixture.host.emit_bool("truck.brake.motor", true));
+    CHECK(fixture.host.emit_s32("truck.brake.retarder", 3));
+    CHECK(fixture.host.emit_float("truck.navigation.speed.limit", 22.0f));
+    CHECK(fixture.host.emit_float("truck.fuel.amount", 875.0f));
+
+    const auto populated_timestamps =
+        TelemetryTestAccess::channel_timestamps(fixture.telemetry);
+    CHECK(std::all_of(
+        populated_timestamps.begin(), populated_timestamps.end(),
+        [](std::int64_t stamp) { return stamp > 0; }));
+    const PowertrainContext populated = TelemetryTestAccess::context(fixture.telemetry);
+    CHECK(populated.motor_brake_active);
+    CHECK_EQ(populated.retarder_level, 3);
+    CHECK_NEAR(populated.speed_limit_mps, 22.0f, 0.001f);
+    CHECK(populated.grade_percent > 0.0f);
+    CHECK_NEAR(TelemetryTestAccess::fuel(fixture.telemetry), 875.0f, 0.001f);
+
+    // Advance the clock so a subsequent event is observably newer than the
+    // old truck's samples, then simulate a confirmed truck-identity change.
+    clock->advance(std::chrono::seconds(1));
+    send_truck_configuration("truck-b", "Brand B", "Truck B");
+
+    const auto cleared_timestamps =
+        TelemetryTestAccess::channel_timestamps(fixture.telemetry);
+    CHECK(std::all_of(
+        cleared_timestamps.begin(), cleared_timestamps.end(),
+        [](std::int64_t stamp) { return stamp == 0; }));
+    const PowertrainContext cleared = TelemetryTestAccess::context(fixture.telemetry);
+    CHECK(!cleared.motor_brake_active);
+    CHECK_EQ(cleared.retarder_level, 0);
+    CHECK_NEAR(cleared.speed_limit_mps, 0.0f, 0.001f);
+    CHECK_NEAR(cleared.grade_percent, 0.0f, 0.001f);
+    CHECK_NEAR(TelemetryTestAccess::fuel(fixture.telemetry), -1.0f, 0.001f);
+
+    // A previous truck's samples can no longer be considered fresh. Fresh
+    // events from the new truck establish new timestamps and values.
+    placement.orientation.pitch = 0.0f;
+    CHECK(fixture.host.emit_dplacement("truck.world.placement", placement));
+    CHECK(fixture.host.emit_bool("truck.brake.motor", false));
+    CHECK(fixture.host.emit_s32("truck.brake.retarder", 1));
+    CHECK(fixture.host.emit_float("truck.navigation.speed.limit", 18.0f));
+    CHECK(fixture.host.emit_float("truck.fuel.amount", 860.0f));
+
+    const auto refreshed_timestamps =
+        TelemetryTestAccess::channel_timestamps(fixture.telemetry);
+    CHECK(std::all_of(
+        refreshed_timestamps.begin(), refreshed_timestamps.end(),
+        [](std::int64_t stamp) { return stamp > 0; }));
+    const PowertrainContext refreshed = TelemetryTestAccess::context(fixture.telemetry);
+    CHECK(!refreshed.motor_brake_active);
+    CHECK_EQ(refreshed.retarder_level, 1);
+    CHECK_NEAR(refreshed.speed_limit_mps, 18.0f, 0.001f);
+    CHECK_NEAR(refreshed.grade_percent, 0.0f, 0.001f);
+    CHECK_NEAR(TelemetryTestAccess::fuel(fixture.telemetry), 860.0f, 0.001f);
+}
 
 TEST_CASE(telemetry_incomplete_truck_configuration_pauses_control_until_identity_and_gear_count_arrive)
 {
