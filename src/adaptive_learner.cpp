@@ -607,7 +607,7 @@ float AdaptiveLearner::calculate_borrowed_cruise_rpm_floor_nudge(
     const float bucket_confidence = confidence_at(
         current_gear, current_gear + 1, throttle, speed_delta,
         now_unix_seconds);
-    const float confidence = std::clamp(
+    const float evidence_confidence = std::clamp(
         std::min({
             source_confidence,
             bucket_confidence,
@@ -615,6 +615,14 @@ float AdaptiveLearner::calculate_borrowed_cruise_rpm_floor_nudge(
             learning.sample_quality
         }),
         0.0f, 1.0f);
+    // Geometry similarity lowers confidence globally; this additional
+    // pair-specific factor accounts for the ratio scale used to translate
+    // the donor's observed post-shift RPM into the destination transmission.
+    const float ratio_interpretation_confidence = std::clamp(
+        1.0f - std::fabs(destination_rpm_scale - 1.0f) / 0.10f,
+        0.0f, 1.0f);
+    const float confidence =
+        evidence_confidence * ratio_interpretation_confidence;
     if (confidence < MIN_PRIOR_CONFIDENCE)
         return 0.0f;
 

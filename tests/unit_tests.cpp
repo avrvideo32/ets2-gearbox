@@ -12072,7 +12072,7 @@ TEST_CASE(adaptive_learning_borrowed_floor_nudge_is_small_context_matched_and_te
             5, 0.0f, 0.50f, 20000.0f, 2.0f, 22.0f, 2300.0f,
             0.90f, 0.0f, scaled_evidence.last_updated_unix_seconds,
             1.005f),
-        -25.0f * 0.90f * 0.625f, 0.1f);
+        -25.0f * 0.90f * 0.625f * 0.95f, 0.1f);
 }
 
 TEST_CASE(adaptive_learning_confidence_requires_repeated_stable_evidence_and_decays)
