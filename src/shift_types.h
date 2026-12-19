@@ -6,6 +6,23 @@
 namespace ecodrive
 {
 
+// Authoritative lifecycle for cruise-triggered Neutral sailing and recovery.
+// Orthogonal facts (driver cancellation, resume intent and input-delivery
+// acknowledgement) remain separate because they are not workflow phases.
+enum class SailingPhase : std::uint8_t
+{
+    idle,
+    neutral_entry_pending,
+    neutral_sailing,
+    gear_restore,
+    automatic_selection_pending,
+    sequential_return_pending,
+    cruise_resume_pending,
+    post_neutral_recovery,
+    completed,
+    aborted
+};
+
 enum class ShiftPurpose
 {
     none,
