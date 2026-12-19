@@ -16154,9 +16154,11 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     // existing archive, including its manifest and any operator-supplied file.
     TelemetryTestAccess::set_truck_configuration_incomplete(telemetry, false);
     std::error_code directory_error;
-    CHECK(std::filesystem::create_directories(
-        native_path_from_utf8(collision_directory), directory_error));
+    (void)std::filesystem::create_directories(
+        native_path_from_utf8(collision_directory), directory_error);
     CHECK(!directory_error);
+    CHECK(std::filesystem::is_directory(
+        native_path_from_utf8(collision_directory)));
     const std::string sentinel = "existing-export-must-remain-byte-identical";
     const std::string sentinel_path = collision_directory + "README.txt";
     {
