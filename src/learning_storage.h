@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -141,59 +140,5 @@ inline std::string learning_profile_key(
     return key;
 }
 
-// Holds serialized learning snapshots when the destination is temporarily
-// unavailable. A failed write never destroys the only in-memory copy.
-class PendingLearningSaves
-{
-public:
-    void remember(const std::string& path, const std::string& contents)
-    {
-        if (!path.empty())
-            pending_[path] = contents;
-    }
-
-    const std::string* find(const std::string& path) const
-    {
-        const auto it = pending_.find(path);
-        return it == pending_.end() ? nullptr : &it->second;
-    }
-
-    void discard(const std::string& path)
-    {
-        pending_.erase(path);
-    }
-
-    bool empty() const
-    {
-        return pending_.empty();
-    }
-
-    std::size_t size() const
-    {
-        return pending_.size();
-    }
-
-    template <typename Writer>
-    std::size_t retry(Writer writer)
-    {
-        std::size_t saved = 0;
-        for (auto it = pending_.begin(); it != pending_.end();)
-        {
-            if (writer(it->first, it->second))
-            {
-                it = pending_.erase(it);
-                ++saved;
-            }
-            else
-            {
-                ++it;
-            }
-        }
-        return saved;
-    }
-
-private:
-    std::map<std::string, std::string> pending_;
-};
 
 } // namespace ecodrive
