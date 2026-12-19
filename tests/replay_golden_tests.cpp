@@ -436,7 +436,7 @@ int main()
         verify_lifecycle_rejections();
         std::cout << "[replay-golden] normal shift, multi-upshift burst, in-gear coast, "
                      "cruise sailing, Neutral/Automatic recovery, stale telemetry and "
-                     "input inactivity passed\\n";
+                     "input inactivity passed\n";
         return 0;
     }
     catch (const std::exception& error)
