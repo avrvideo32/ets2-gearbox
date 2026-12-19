@@ -851,8 +851,16 @@ public:
         const double cargo_tolerance = std::max(5000.0, cargo_mass_kg * 0.35);
         if (std::fabs(found->average_cargo_mass_kg - cargo_mass_kg) > cargo_tolerance)
             return 0.0f;
-        if (qualified) *qualified = true;
         const double count = static_cast<double>(found->completed);
+        if (!std::isfinite(found->score_m2) || found->score_m2 < 0.0)
+            return 0.0f;
+        const double score_variance =
+            found->score_m2 / std::max(1.0, count - 1.0);
+        // A wide score spread usually means the truck was tested in mixed
+        // conditions or the outcome is unstable. Do not tune from that blend.
+        if (!std::isfinite(score_variance) || score_variance > 400.0)
+            return 0.0f;
+        if (qualified) *qualified = true;
         const double poor_rate = static_cast<double>(found->poor) / count;
         const double speed_loss_rate = static_cast<double>(found->speed_loss) / count;
         const double weak_acceleration_rate =
