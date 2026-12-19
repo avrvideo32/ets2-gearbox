@@ -114,7 +114,11 @@ public:
     bool should_restore_from_cruise_sailing(
         int current_gear, float current_speed, float driver_throttle,
         float sim_throttle, bool driver_wants_drive, bool cruise_active,
-        bool brake_active, const PowertrainContext& context) const;
+        bool brake_active, const PowertrainContext& context,
+        const Config& config = Config{}, float elapsed_updates = 1.0f,
+        bool brake_fresh = true, bool retarder_fresh = false,
+        bool motor_brake_fresh = false, const char** exit_reason = nullptr,
+        bool* opt_in_safety_exit = nullptr);
     void observe_cruise_state(bool cruise_active);
     void on_cruise_target_sample(
         float previous_target_speed,
@@ -391,6 +395,9 @@ private:
     // Blocks re-entry after cruise set-speed adjustments and successful
     // cruise recovery so the newly resumed setpoint can settle.
     float cruise_sailing_entry_hold_updates_ = 0.0f;
+    float neutral_sailing_overspeed_updates_ = 0.0f;
+    float neutral_sailing_brake_updates_ = 0.0f;
+    float neutral_sailing_retarder_updates_ = 0.0f;
     float neutral_entry_speed_ = 0.0f;
     float neutral_entry_rpm_ = 0.0f;
 

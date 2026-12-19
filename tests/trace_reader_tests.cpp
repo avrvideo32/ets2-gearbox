@@ -75,6 +75,13 @@ int main()
             error), error.c_str());
         require(replay.input.current_gear == 6, "requested gear replaced game gear");
         require(replay.input.clutch_sample_sequence == 88, "clutch sample sequence mismatch");
+        require(replay.input.brake_fresh && replay.input.retarder_fresh && replay.input.motor_brake_fresh,
+            "optional control signal freshness was not restored");
+        require(replay.config.cruise_sailing_max_overspeed_mps == 0.0f &&
+                !replay.config.cruise_sailing_exit_on_brake &&
+                !replay.config.cruise_sailing_exit_on_retarder &&
+                replay.config.cruise_sailing_exit_debounce_updates == 18u,
+            "legacy trace did not receive safe neutral-sailing defaults");
         require(replay.previous_gear == 5, "previous gear baseline mismatch");
         require(replay.context.forward_ratios.size() == 6, "ratio count mismatch");
         require(replay.context.learned_upshift_rpm_bias == -12.0f, "learned bias mismatch");
@@ -120,6 +127,10 @@ int main()
         decision_frame.sailing_transition_code = "sailing.neutral.confirmed";
         decision_frame.sailing_phase_from = 1;
         decision_frame.sailing_phase_to = 2;
+        decision_frame.config.cruise_sailing_max_overspeed_mps = 7.5f;
+        decision_frame.config.cruise_sailing_exit_on_brake = true;
+        decision_frame.config.cruise_sailing_exit_on_retarder = true;
+        decision_frame.config.cruise_sailing_exit_debounce_updates = 24u;
         require(recorder.write_frame(decision_frame),
             "trace recorder rejected decision frame");
         recorder.stop();
@@ -130,7 +141,7 @@ int main()
             std::cerr << "[trace-reader] writer round-trip parse error: "
                       << error << std::endl;
         require(writer_trace_read, "trace writer output could not be parsed");
-        require(written_session.schema_version == 3 &&
+        require(written_session.schema_version == 4 &&
                 written_session.frames.size() == 1 &&
                 written_session.frames[0].shift_decision_code ==
                     "shift.accepted.multi_upshift" &&
@@ -139,8 +150,12 @@ int main()
                 written_session.frames[0].sailing_transition_code ==
                     "sailing.neutral.confirmed" &&
                 written_session.frames[0].sailing_phase_from == 1 &&
-                written_session.frames[0].sailing_phase_to == 2,
-            "serialized decision fields did not round-trip");
+                written_session.frames[0].sailing_phase_to == 2 &&
+                written_session.frames[0].config.cruise_sailing_max_overspeed_mps == 7.5f &&
+                written_session.frames[0].config.cruise_sailing_exit_on_brake &&
+                written_session.frames[0].config.cruise_sailing_exit_on_retarder &&
+                written_session.frames[0].config.cruise_sailing_exit_debounce_updates == 24u,
+            "serialized decision/configuration fields did not round-trip");
         std::filesystem::remove(writer_path);
         std::filesystem::remove(writer_path.string() + ".previous");
 

@@ -594,6 +594,9 @@ bool CoastingController::start_cruise_sailing(
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
+    neutral_sailing_overspeed_updates_ = 0.0f;
+    neutral_sailing_brake_updates_ = 0.0f;
+    neutral_sailing_retarder_updates_ = 0.0f;
 
     if (config.shift_logging && logger)
     {
@@ -609,28 +612,116 @@ bool CoastingController::start_cruise_sailing(
 bool CoastingController::should_restore_from_cruise_sailing(
     int current_gear, float current_speed, float driver_throttle,
     float sim_throttle, bool driver_wants_drive, bool cruise_active,
-    bool brake_active, const PowertrainContext& context) const
+    bool brake_active, const PowertrainContext& context,
+    const Config& config, float elapsed_updates, bool brake_fresh,
+    bool retarder_fresh, bool motor_brake_fresh,
+    const char** exit_reason, bool* opt_in_safety_exit)
 {
-    (void)brake_active;
-    (void)context; // Retarder and motor-brake activity must not end Neutral sailing.
     constexpr float EFFECTIVE_THROTTLE_DEMAND = 0.05f;
+    if (exit_reason)
+        *exit_reason = nullptr;
+    if (opt_in_safety_exit)
+        *opt_in_safety_exit = false;
 
     if (!is_cruise_sailing() || current_gear != 0 || is_restore_in_progress())
+    {
+        neutral_sailing_overspeed_updates_ = 0.0f;
+        neutral_sailing_brake_updates_ = 0.0f;
+        neutral_sailing_retarder_updates_ = 0.0f;
         return false;
+    }
 
-    if (driver_wants_drive ||
-        (std::isfinite(driver_throttle) && driver_throttle > THROTTLE_RELEASE_THRESHOLD) ||
-        (std::isfinite(sim_throttle) && sim_throttle > EFFECTIVE_THROTTLE_DEMAND) ||
-        (cruise_active_seen_during_sailing_ && !cruise_active))
+    if (driver_wants_drive)
+    {
+        if (exit_reason) *exit_reason = "manual drive request";
         return true;
+    }
+    if (std::isfinite(driver_throttle) &&
+        driver_throttle > THROTTLE_RELEASE_THRESHOLD)
+    {
+        if (exit_reason) *exit_reason = "driver pedal request";
+        return true;
+    }
+    if (std::isfinite(sim_throttle) &&
+        sim_throttle > EFFECTIVE_THROTTLE_DEMAND)
+    {
+        if (exit_reason) *exit_reason = "cruise-control torque demand";
+        return true;
+    }
+    if (cruise_active_seen_during_sailing_ && !cruise_active)
+    {
+        if (exit_reason) *exit_reason = "cruise control cancelled";
+        return true;
+    }
 
-    if (!std::isfinite(current_speed) || remembered_cruise_speed_ <= 0.1f)
+    const float debounce_updates = std::clamp(
+        static_cast<float>(config.cruise_sailing_exit_debounce_updates),
+        1.0f, 300.0f);
+    const float elapsed = std::isfinite(elapsed_updates)
+        ? std::clamp(elapsed_updates, 0.0f, 300.0f)
+        : 0.0f;
+    const auto update_debounce = [elapsed, debounce_updates](
+        float& accumulated, bool active)
+    {
+        accumulated = active
+            ? std::min(debounce_updates, accumulated + elapsed)
+            : 0.0f;
+        return accumulated >= debounce_updates;
+    };
+
+    const bool valid_speed = std::isfinite(current_speed) &&
+        remembered_cruise_speed_ > 0.1f;
+    const float overspeed = valid_speed
+        ? std::fabs(current_speed) - remembered_cruise_speed_
+        : 0.0f;
+    const bool overspeed_active =
+        config.cruise_sailing_max_overspeed_mps > 0.0f &&
+        valid_speed &&
+        overspeed >= config.cruise_sailing_max_overspeed_mps;
+    if (update_debounce(neutral_sailing_overspeed_updates_, overspeed_active))
+    {
+        if (exit_reason) *exit_reason = "downhill overspeed threshold";
+        if (opt_in_safety_exit) *opt_in_safety_exit = true;
+        return true;
+    }
+
+    const bool brake_active_fresh =
+        brake_fresh && brake_active;
+    if (config.cruise_sailing_exit_on_brake &&
+        update_debounce(neutral_sailing_brake_updates_, brake_active_fresh))
+    {
+        if (exit_reason) *exit_reason = "service brake sustained";
+        if (opt_in_safety_exit) *opt_in_safety_exit = true;
+        return true;
+    }
+    if (!config.cruise_sailing_exit_on_brake || !brake_active_fresh)
+        neutral_sailing_brake_updates_ = 0.0f;
+
+    const bool retarder_active_fresh =
+        (retarder_fresh && context.retarder_level > 0) ||
+        (motor_brake_fresh && context.motor_brake_active);
+    if (config.cruise_sailing_exit_on_retarder &&
+        update_debounce(neutral_sailing_retarder_updates_, retarder_active_fresh))
+    {
+        if (exit_reason) *exit_reason = "retarder or motor brake sustained";
+        if (opt_in_safety_exit) *opt_in_safety_exit = true;
+        return true;
+    }
+    if (!config.cruise_sailing_exit_on_retarder || !retarder_active_fresh)
+        neutral_sailing_retarder_updates_ = 0.0f;
+
+    if (!valid_speed)
         return false;
 
-    // The saved cruise target is only a reference. Do not select a gear
-    // simply because downhill speed exceeds it: remain in Neutral until the
-    // driver/power request or the low-speed safety exit above requests recovery.
-    return std::fabs(current_speed) <= NEUTRAL_COASTING_RESTORE_SPEED;
+    // The saved cruise target is only a reference by default. The opt-in
+    // overspeed exit above requires a configured margin sustained for the
+    // configured debounce; a single spike never requests a gear.
+    if (std::fabs(current_speed) <= NEUTRAL_COASTING_RESTORE_SPEED)
+    {
+        if (exit_reason) *exit_reason = "low-speed safety request";
+        return true;
+    }
+    return false;
 }
 
 void CoastingController::observe_cruise_state(bool cruise_active)
@@ -1859,6 +1950,9 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     remembered_gear_ = 0;
     remembered_cruise_speed_ = 0.0f;
     cruise_sailing_entry_hold_updates_ = 0.0f;
+    neutral_sailing_overspeed_updates_ = 0.0f;
+    neutral_sailing_brake_updates_ = 0.0f;
+    neutral_sailing_retarder_updates_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
     neutral_entry_rpm_ = 0.0f;
     cruise_active_seen_during_sailing_ = false;

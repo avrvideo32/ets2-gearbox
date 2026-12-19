@@ -95,6 +95,10 @@ void Config::set_defaults()
     skip_upshift_max_cargo_kg = 50000.0f;
     in_gear_coasting_enabled = true;
     cruise_sailing_enabled = true;
+    cruise_sailing_max_overspeed_mps = 0.0f;
+    cruise_sailing_exit_on_brake = false;
+    cruise_sailing_exit_on_retarder = false;
+    cruise_sailing_exit_debounce_updates = 18;
     coast_downshift_gears = 2;
     coast_zero_throttle_delay_updates = 60;
     gearbox_mode_resync_request = 0;
@@ -149,6 +153,10 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "skip_upshift_max_cargo_kg=50000\n\n"
          << "in_gear_coasting_enabled=true\n"
          << "cruise_sailing_enabled=true\n"
+         << "cruise_sailing_max_overspeed_mps=0\n"
+         << "cruise_sailing_exit_on_brake=false\n"
+         << "cruise_sailing_exit_on_retarder=false\n"
+         << "cruise_sailing_exit_debounce_updates=18\n"
          << "coast_downshift_gears=2\n"
          << "coast_zero_throttle_delay_updates=60\n"
          << "gearbox_mode_resync_request=0\n"
@@ -460,6 +468,10 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
                 in_gear_coasting_setting_seen = true;
         }
         else if (key == "cruise_sailing_enabled") parse_checked(parse_bool(value, cruise_sailing_enabled), key);
+        else if (key == "cruise_sailing_max_overspeed_mps") parse_checked(parse_float(value, cruise_sailing_max_overspeed_mps), key);
+        else if (key == "cruise_sailing_exit_on_brake") parse_checked(parse_bool(value, cruise_sailing_exit_on_brake), key);
+        else if (key == "cruise_sailing_exit_on_retarder") parse_checked(parse_bool(value, cruise_sailing_exit_on_retarder), key);
+        else if (key == "cruise_sailing_exit_debounce_updates") parse_checked(parse_unsigned(value, cruise_sailing_exit_debounce_updates), key);
         else if (key == "coast_downshift_gears")
             parse_checked(parse_unsigned(value, coast_downshift_gears), key);
         else if (key == "coast_zero_throttle_delay_updates") parse_checked(parse_unsigned(value, coast_zero_throttle_delay_updates), key);
@@ -610,6 +622,8 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     clamp_float("skip_upshift_rpm", skip_upshift_rpm, 0.0f, 2200.0f);
     clamp_float("skip_upshift_max_cargo_kg", skip_upshift_max_cargo_kg, 0.0f, 100000.0f);
     clamp_float("restore_throttle", restore_throttle, 0.01f, 1.0f);
+    clamp_float("cruise_sailing_max_overspeed_mps", cruise_sailing_max_overspeed_mps, 0.0f, 20.0f);
+    clamp_unsigned("cruise_sailing_exit_debounce_updates", cruise_sailing_exit_debounce_updates, 1u, 300u);
     clamp_int("max_forward_gear", max_forward_gear, 1, 32);
     clamp_int("takeoff_gear", takeoff_gear, 1, 8);
     clamp_int("multi_upshift_max_gear", multi_upshift_max_gear, 1, 32);
