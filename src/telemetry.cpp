@@ -2689,10 +2689,11 @@ void Telemetry::process_truck_knowledge_report_request()
     }
 
     last_processed_truck_knowledge_report_request_ = request;
-    if (active_truck_card_index_ ==
-        TruckKnowledgeCatalog::invalid_index())
+    if (truck_configuration_incomplete_.load(std::memory_order_acquire) ||
+        active_truck_card_index_ ==
+            TruckKnowledgeCatalog::invalid_index())
     {
-        log("EcoDrive: truck knowledge report not available yet; wait for truck/transmission configuration, then increase truck_knowledge_report_request again.", FileLogSeverity::warning);
+        log("EcoDrive: truck knowledge report not available yet; wait for complete truck/transmission configuration, then increase truck_knowledge_report_request again.", FileLogSeverity::warning);
         return;
     }
 
