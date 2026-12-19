@@ -2702,6 +2702,11 @@ TEST_CASE(config_parser_rejects_malformed_and_non_finite_values)
     CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
     CHECK_NEAR(config.downshift_rpm, 900.0f, 0.001f);
     CHECK_NEAR(config.min_upshift_throttle, 0.10f, 0.001f);
+    CHECK(!config.high_throttle_upshift_enabled);
+    CHECK_NEAR(config.high_throttle_upshift_throttle, 0.70f, 0.001f);
+    CHECK_NEAR(config.high_throttle_upshift_rpm, 1550.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_rpm, 0.0f, 0.001f);
+    CHECK_NEAR(config.skip_upshift_max_cargo_kg, 50000.0f, 0.001f);
     CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
     CHECK(config.multi_upshift_enabled);
     CHECK_EQ(config.restore_wait_updates, 2u);
