@@ -730,24 +730,29 @@ void Shifter::on_speed_sample(
     if (shift_quality_evaluator_.on_sample(
             std::fabs(new_speed), current_rpm, current_gear, throttle,
             last_brake_sample_, last_effective_clutch_, context.retarder_level,
-            context.motor_brake_active, elapsed, &quality_score) &&
-        config.shift_logging && logger)
+            context.motor_brake_active, elapsed, &quality_score))
     {
-        char message[320];
-        std::snprintf(
-            message, sizeof(message),
-            "EcoDrive: SHIFT QUALITY purpose=%d gear=%d->%d score=%.0f rpm=%.0f..%.0f speed_delta=%.2f flags=%s%s%s%s%s grade=%.1f%% cargo=%.0fkg",
-            static_cast<int>(quality_score.purpose),
-            quality_score.from_gear, quality_score.to_gear,
-            quality_score.score, quality_score.minimum_rpm,
-            quality_score.peak_rpm, quality_score.net_speed_change_mps,
-            quality_score.low_rpm ? "LOW_RPM " : "",
-            quality_score.high_rpm ? "HIGH_RPM " : "",
-            quality_score.speed_loss ? "SPEED_LOSS " : "",
-            quality_score.weak_acceleration ? "WEAK_ACCEL " : "",
-            quality_score.quick_reversal ? "QUICK_REVERSAL " : "",
-            quality_score.grade_percent, quality_score.cargo_mass_kg);
-        logger(message);
+        // Preserve the completed result for the active truck card even when
+        // human-readable shift logging is disabled.
+        completed_quality_scores_.push_back(quality_score);
+        if (config.shift_logging && logger)
+        {
+            char message[320];
+            std::snprintf(
+                message, sizeof(message),
+                "EcoDrive: SHIFT QUALITY purpose=%d gear=%d->%d score=%.0f rpm=%.0f..%.0f speed_delta=%.2f flags=%s%s%s%s%s grade=%.1f%% cargo=%.0fkg",
+                static_cast<int>(quality_score.purpose),
+                quality_score.from_gear, quality_score.to_gear,
+                quality_score.score, quality_score.minimum_rpm,
+                quality_score.peak_rpm, quality_score.net_speed_change_mps,
+                quality_score.low_rpm ? "LOW_RPM " : "",
+                quality_score.high_rpm ? "HIGH_RPM " : "",
+                quality_score.speed_loss ? "SPEED_LOSS " : "",
+                quality_score.weak_acceleration ? "WEAK_ACCEL " : "",
+                quality_score.quick_reversal ? "QUICK_REVERSAL " : "",
+                quality_score.grade_percent, quality_score.cargo_mass_kg);
+            logger(message);
+        }
     }
 
     // Advance adaptive learning exactly once for each telemetry sample.
@@ -2090,10 +2095,22 @@ void Shifter::on_gear_update(
 
         post_shift_drive_grace_updates_ = POST_SHIFT_DRIVE_GRACE_UPDATES;
         tracker.on_shift_confirmed(purpose, shift_origin, g);
-        shift_quality_evaluator_.begin_confirmed_shift(
-            purpose, shift_origin, g, std::fabs(current_speed),
-            context.grade_percent, context.cargo_mass_kg,
-            context.rpm_limit);
+        // A game-selected gear during the post-neutral handoff is recovery,
+        // not an ordinary automatic shift. Keep it out of shift-quality
+        // evidence so the saved profile cannot learn from the handoff path.
+        if (post_neutral_recovery_shift)
+        {
+            // Cancel any earlier window too: the handoff can interrupt a
+            // normal shift's two-second observation period.
+            shift_quality_evaluator_.reset();
+        }
+        else
+        {
+            shift_quality_evaluator_.begin_confirmed_shift(
+                purpose, shift_origin, g, std::fabs(current_speed),
+                context.grade_percent, context.cargo_mass_kg,
+                context.rpm_limit);
+        }
         if (purpose == ShiftPurpose::cruise_economy)
             learner.mark_shift_acknowledged(acknowledged_wait_updates);
 
@@ -2363,6 +2380,11 @@ void Shifter::on_gear_update(
 
 void Shifter::reset()
 {
+    // Do not carry an unfinished observation or undelivered result across
+    // telemetry/input lifecycle resets.
+    shift_quality_evaluator_.reset();
+    completed_quality_scores_.clear();
+
     shift_in_progress_ = false;
     requested_gear_ = 0;
     shift_purpose_ = ShiftPurpose::none;

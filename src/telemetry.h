@@ -139,6 +139,7 @@ private:
     void retry_pending_persistence_saves(bool force = false);
     void load_truck_knowledge_catalog();
     void save_truck_knowledge_catalog();
+    void record_completed_shift_quality();
     void flush_active_truck_card();
     void record_trace_frame(
         const char* status,

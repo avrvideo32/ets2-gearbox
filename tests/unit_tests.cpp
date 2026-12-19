@@ -12460,7 +12460,7 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
 
     std::stringstream saved;
     CHECK(catalog.save_to_stream(saved));
-    CHECK(saved.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
+    CHECK(saved.str().find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
     CHECK(saved.str().find("PRIOR 0 \"donor-truck\"") != std::string::npos);
 
     TruckKnowledgeCatalog restored;
@@ -12483,6 +12483,36 @@ TEST_CASE(truck_knowledge_v4_persists_borrowed_prior_provenance_without_copying_
     CHECK_EQ(restored.total_gear_observations(0), 0u);
 }
 
+TEST_CASE(truck_knowledge_v4_migrates_prior_metadata_without_shift_quality_rows)
+{
+    std::istringstream legacy(
+        "ECODRIVE_TRUCK_KNOWLEDGE 4\n"
+        "CARD \"legacy-v4\" \"Brand\" \"Truck\" 2 3.0 2300 0 0 300 30 1 1900000000 2 3.0 1.0\n"
+        "PRIOR 0 \"donor-v4\" \"legacy-donor-fingerprint\" 0.125 0.625 1900000000 86400\n");
+    TruckKnowledgeCatalog catalog;
+    CHECK(catalog.load_from_stream(legacy));
+    CHECK_EQ(catalog.cards().size(), 1u);
+    CHECK_EQ(catalog.cards()[0].borrowed_source_identity, "donor-v4");
+    CHECK_EQ(
+        catalog.cards()[0].borrowed_source_profile_fingerprint,
+        "legacy-donor-fingerprint");
+    CHECK_NEAR(catalog.cards()[0].borrowed_similarity_score, 0.125f, 0.0001f);
+    CHECK_NEAR(catalog.cards()[0].borrowed_confidence, 0.625f, 0.0001f);
+    CHECK(catalog.cards()[0].shift_quality.empty());
+
+    std::stringstream migrated;
+    CHECK(catalog.save_to_stream(migrated));
+    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
+
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(migrated));
+    CHECK_EQ(restored.cards()[0].borrowed_source_identity, "donor-v4");
+    CHECK_EQ(restored.cards()[0].borrowed_source_profile_fingerprint,
+             "legacy-donor-fingerprint");
+    CHECK(restored.cards()[0].shift_quality.empty());
+}
+
+
 TEST_CASE(truck_knowledge_v3_migrates_without_borrowed_prior_provenance)
 {
     std::istringstream legacy(
@@ -12495,7 +12525,7 @@ TEST_CASE(truck_knowledge_v3_migrates_without_borrowed_prior_provenance)
     CHECK_NEAR(catalog.cards()[0].borrowed_similarity_score, 0.0f, 0.001f);
     std::stringstream migrated;
     CHECK(catalog.save_to_stream(migrated));
-    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
+    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
 }
 
 TEST_CASE(truck_knowledge_training_requires_both_valid_time_and_observations)
@@ -12712,6 +12742,113 @@ TEST_CASE(truck_knowledge_learned_shift_adjustments_match_truck_load_grade_and_r
     CHECK_NEAR(wrong_landing.upshift_rpm_bias, 0.0f, 0.001f);
 }
 
+TEST_CASE(truck_knowledge_persists_passive_shift_quality_by_purpose_and_gear_pair)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "shift-quality-persistence";
+    descriptor.forward_gears = 4;
+    descriptor.differential_ratio = 3.10f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {4.0f, 2.8f, 1.8f, 1.2f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+
+    ShiftQualityEvaluator::CompletedScore good;
+    good.purpose = ShiftPurpose::cruise_economy;
+    good.from_gear = 3;
+    good.to_gear = 4;
+    good.score = 100.0f;
+    good.minimum_rpm = 1050.0f;
+    good.peak_rpm = 1450.0f;
+    good.net_speed_change_mps = 0.20f;
+    good.rpm_limit = 2300.0f;
+    good.grade_percent = 1.5f;
+    good.cargo_mass_kg = 18000.0f;
+    CHECK(catalog.record_shift_quality(card, good));
+
+    ShiftQualityEvaluator::CompletedScore poor = good;
+    poor.score = 45.0f;
+    poor.minimum_rpm = 700.0f;
+    poor.peak_rpm = 2200.0f;
+    poor.net_speed_change_mps = -0.40f;
+    poor.low_rpm = true;
+    poor.high_rpm = true;
+    poor.speed_loss = true;
+    poor.weak_acceleration = true;
+    poor.quick_reversal = true;
+    CHECK(catalog.record_shift_quality(card, poor));
+
+    // The same gear pair under another purpose is a separate decision bucket.
+    ShiftQualityEvaluator::CompletedScore load = good;
+    load.purpose = ShiftPurpose::load_downshift;
+    load.from_gear = 4;
+    load.to_gear = 3;
+    CHECK(catalog.record_shift_quality(card, load));
+
+    const auto& summaries = catalog.cards()[card].shift_quality;
+    CHECK_EQ(summaries.size(), 2u);
+    const auto& cruise = summaries[0];
+    CHECK_EQ(cruise.completed, 2u);
+    CHECK_EQ(cruise.poor, 1u);
+    CHECK_EQ(cruise.low_rpm, 1u);
+    CHECK_EQ(cruise.high_rpm, 1u);
+    CHECK_EQ(cruise.speed_loss, 1u);
+    CHECK_EQ(cruise.weak_acceleration, 1u);
+    CHECK_EQ(cruise.quick_reversals, 1u);
+    CHECK_NEAR(cruise.average_score, 72.5, 1.0e-12);
+    CHECK(cruise.score_m2 > 0.0);
+    CHECK_NEAR(cruise.average_grade_percent, 1.5, 1.0e-12);
+    CHECK_NEAR(cruise.average_cargo_mass_kg, 18000.0, 1.0e-12);
+
+    std::stringstream serialized;
+    CHECK(catalog.save_to_stream(serialized));
+    CHECK(serialized.str().find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
+
+    TruckKnowledgeCatalog restored;
+    CHECK(restored.load_from_stream(serialized));
+    CHECK_EQ(restored.cards().size(), 1u);
+    CHECK_EQ(restored.cards()[0].shift_quality.size(), 2u);
+    const auto& restored_cruise = restored.cards()[0].shift_quality[0];
+    CHECK_EQ(restored_cruise.purpose, ShiftPurpose::cruise_economy);
+    CHECK_EQ(restored_cruise.from_gear, 3);
+    CHECK_EQ(restored_cruise.to_gear, 4);
+    CHECK_EQ(restored_cruise.completed, 2u);
+    CHECK_EQ(restored_cruise.poor, 1u);
+    CHECK_NEAR(restored_cruise.average_score, 72.5, 1.0e-12);
+    CHECK_NEAR(restored_cruise.score_m2, cruise.score_m2, 1.0e-12);
+
+    // A malformed QUALITY row is rejected independently without dropping
+    // the card or the other valid purpose/gear summary.
+    std::string malformed_quality = serialized.str();
+    const std::size_t quality_row = malformed_quality.find("QUALITY ");
+    CHECK(quality_row != std::string::npos);
+    if (quality_row != std::string::npos)
+    {
+        const std::size_t average_score = malformed_quality.find("72.5", quality_row);
+        CHECK(average_score != std::string::npos);
+        if (average_score != std::string::npos)
+            malformed_quality.replace(average_score, 4, "101");
+        std::istringstream input(malformed_quality);
+        TruckKnowledgeCatalog recovered;
+        CHECK(recovered.load_from_stream(input));
+        CHECK_EQ(recovered.cards().size(), 1u);
+        CHECK_EQ(recovered.cards()[0].shift_quality.size(), 1u);
+        CHECK_EQ(recovered.last_load_report().rejected_records, 1u);
+    }
+
+    ShiftQualityEvaluator::CompletedScore invalid = good;
+    invalid.from_gear = 8;
+    CHECK(!catalog.record_shift_quality(card, invalid));
+    invalid = good;
+    invalid.score = 101.0f;
+    CHECK(!catalog.record_shift_quality(card, invalid));
+    invalid = good;
+    invalid.purpose = ShiftPurpose::restore;
+    CHECK(!catalog.record_shift_quality(card, invalid));
+}
+
+
 TEST_CASE(truck_knowledge_v2_gear_profiles_migrate_without_untrusted_quality_data)
 {
     std::istringstream legacy(
@@ -12725,7 +12862,7 @@ TEST_CASE(truck_knowledge_v2_gear_profiles_migrate_without_untrusted_quality_dat
 
     std::stringstream migrated;
     CHECK(catalog.save_to_stream(migrated));
-    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
+    CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
 
     TruckKnowledgeCatalog restored;
     CHECK(restored.load_from_stream(migrated));
@@ -12747,7 +12884,7 @@ TEST_CASE(truck_knowledge_v1_profiles_migrate_without_losing_existing_card_data)
         CHECK_EQ(catalog.total_gear_observations(0), 0u);
         std::stringstream migrated;
         CHECK(catalog.save_to_stream(migrated));
-        CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 4") == 0);
+        CHECK(migrated.str().find("ECODRIVE_TRUCK_KNOWLEDGE 5") == 0);
     }
 }
 
