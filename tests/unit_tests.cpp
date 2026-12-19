@@ -7651,10 +7651,12 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
     AdaptiveLearner learner;
     TripTracker tracker;
     PowertrainContext context = standard_powertrain();
-    context.grade_percent = 4.5f;
+    // A downhill sample allows the economy upshift to begin; active retarder
+    // and motor-brake states would correctly block an upshift before logging.
+    context.grade_percent = -4.5f;
     context.cargo_mass_kg = 28500.0f;
-    context.retarder_level = 2;
-    context.motor_brake_active = true;
+    context.retarder_level = 0;
+    context.motor_brake_active = false;
     std::vector<std::string> messages;
     const auto logger = [&messages](const char* message)
     {
@@ -7697,10 +7699,10 @@ TEST_CASE(shifter_logs_context_when_cruise_economy_ratio_loses_speed)
         CHECK(diagnostic->find("loss 0.20 m/s") != std::string::npos);
         CHECK(diagnostic->find("throttle sim 0.20 / pedal 0.12") != std::string::npos);
         CHECK(diagnostic->find("RPM ") != std::string::npos);
-        CHECK(diagnostic->find("grade 4.5%") != std::string::npos);
+        CHECK(diagnostic->find("grade -4.5%") != std::string::npos);
         CHECK(diagnostic->find("cargo 28500 kg") != std::string::npos);
-        CHECK(diagnostic->find("retarder 2") != std::string::npos);
-        CHECK(diagnostic->find("motor brake ON") != std::string::npos);
+        CHECK(diagnostic->find("retarder 0") != std::string::npos);
+        CHECK(diagnostic->find("motor brake OFF") != std::string::npos);
         CHECK(diagnostic->find("cruise target 20.00 -> 20.00 m/s") != std::string::npos);
         CHECK(diagnostic->find("retry block 240") != std::string::npos);
     }
