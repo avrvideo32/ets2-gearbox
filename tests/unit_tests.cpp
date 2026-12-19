@@ -3011,7 +3011,7 @@ TEST_CASE(persistence_store_atomic_failure_preserves_previous_file_and_retries_s
         original << "previous-valid-snapshot";
     }
 
-    const PersistenceStore store(
+    PersistenceStore store(
         (root / "renamed-plugin.dll").u8string(),
         (root / "ets2.exe").u8string());
 
