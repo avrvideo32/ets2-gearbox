@@ -96,7 +96,7 @@ Each temporary file has a process-local unique suffix so concurrent saves do
 not contend for one shared `.tmp` name. Failed replacement removes only the
 temporary file; the previous valid destination is left intact. Deferred
 snapshots are kept by destination path, latest value wins, and retry order is
-stable by path. Telemetry forces a final retry during shutdown.
+stable by path. Telemetry forces a final retry during shutdown and logs a warning if any snapshots remain queued afterward, since the in-memory queue cannot survive module unload.
 
 `FileLogger` owns `ecodrive.log` independently of the SCS logging callback.
 The active file is capped at 8 MiB and the previous generation is retained as

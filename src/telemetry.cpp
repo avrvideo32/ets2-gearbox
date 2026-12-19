@@ -472,6 +472,17 @@ void Telemetry::shutdown()
     flush_active_truck_card();
     save_truck_knowledge_catalog();
     retry_pending_persistence_saves(true);
+    const std::size_t unsaved_snapshots =
+        persistence_store_.pending_snapshot_count();
+    if (unsaved_snapshots > 0)
+    {
+        char message[192];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: %zu deferred persistence snapshot(s) remain unsaved after the final shutdown retry; they will be lost when the plugin unloads.",
+            unsaved_snapshots);
+        log(message, FileLogSeverity::warning);
+    }
     reset_runtime_state();
     input_device_.set_logger({});
     close_file_log();
