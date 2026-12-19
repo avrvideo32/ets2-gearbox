@@ -130,6 +130,14 @@ std::string make_frame_line(const TelemetryTraceFrame& frame)
     output << "{\"type\":\"frame\",\"frame\":" << frame.frame_index
         << ",\"status\":";
     write_json_string(output, frame.status);
+    output << ",\\"decision\\":{\\"shift_code\\":";
+    write_json_string(output, frame.shift_decision_code);
+    output << ",\\"skip_shift_rejection_code\\":";
+    write_json_string(output, frame.skip_shift_rejection_code);
+    output << ",\\"sailing_transition_code\\":";
+    write_json_string(output, frame.sailing_transition_code);
+    output << ",\\"sailing_phase_from\\":" << frame.sailing_phase_from
+        << ",\\"sailing_phase_to\\":" << frame.sailing_phase_to << '}';
     output << ",\"elapsed_updates\":";
     write_json_float(output, frame.elapsed_updates);
     output << ",\"dt_seconds\":";
