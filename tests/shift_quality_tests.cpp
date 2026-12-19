@@ -16,13 +16,13 @@ bool run_observation(
     float brake = 0.0f,
     int retarder = 0)
 {
-    evaluator.on_sample(start_speed, rpm, 6, throttle, brake, 0.0f,
+    evaluator.on_sample(start_speed, rpm, target_gear, throttle, brake, 0.0f,
                         retarder, false, 1.0f);
     for (int i = 0; i < 120; ++i)
     {
         const float fraction = static_cast<float>(i + 1) / 120.0f;
         const float speed = start_speed + (end_speed - start_speed) * fraction;
-        if (evaluator.on_sample(speed, rpm, 6, throttle, brake, 0.0f,
+        if (evaluator.on_sample(speed, rpm, target_gear, throttle, brake, 0.0f,
                                 retarder, false, 1.0f, &result))
             return true;
     }
@@ -48,7 +48,7 @@ int main()
     // A successful loaded downshift is observed without changing policy.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::load_downshift, 7, 6, 20.0f, 4.0f, 20000.0f, 2300.0f);
-    if (!run_observation(evaluator, score, 20.0f, 20.4f, 1500.0f, 0.8f))
+    if (!run_observation(evaluator, score, 20.0f, 20.4f, 1500.0f, 0.8f, 6))
         return 3;
     if (score.score != 100.0f || score.purpose != ShiftPurpose::load_downshift)
         return 4;
@@ -56,7 +56,7 @@ int main()
     // RPM and weak-acceleration evidence is captured for a cruise upshift.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::cruise_economy, 11, 12, 30.0f, 0.0f, 20000.0f, 2300.0f);
-    if (!run_observation(evaluator, score, 30.0f, 29.6f, 2200.0f, 0.7f))
+    if (!run_observation(evaluator, score, 30.0f, 29.6f, 2200.0f, 0.7f, 12))
         return 5;
     if (!score.high_rpm || !score.speed_loss || !score.weak_acceleration ||
         score.score >= 60.0f)
@@ -65,7 +65,7 @@ int main()
     // A rapid reversal is recorded as hunting, but remains diagnostic only.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::automatic, 12, 11, 29.6f, 0.0f, 20000.0f, 2300.0f);
-    if (!run_observation(evaluator, score, 29.6f, 29.8f, 1300.0f, 0.2f))
+    if (!run_observation(evaluator, score, 29.6f, 29.8f, 1300.0f, 0.2f, 11))
         return 7;
     if (!score.quick_reversal || score.score > 70.0f)
         return 8;
@@ -74,7 +74,7 @@ int main()
     // acceleration; the braking context suppresses that component.
     evaluator.begin_confirmed_shift(
         ShiftPurpose::brake_downshift, 8, 6, 25.0f, -2.0f, 10000.0f, 2300.0f);
-    if (!run_observation(evaluator, score, 25.0f, 23.0f, 1700.0f, 0.0f, 0.8f))
+    if (!run_observation(evaluator, score, 25.0f, 23.0f, 1700.0f, 0.0f, 6, 0.8f))
         return 9;
     if (score.speed_loss || score.weak_acceleration)
         return 10;
