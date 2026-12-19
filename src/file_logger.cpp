@@ -35,9 +35,9 @@ bool FileLogger::open(const std::string& path, std::uint64_t maximum_bytes)
     buffered_messages_ = 0;
     last_error_.clear();
 
-    if (path_.empty() || maximum_bytes_ == 0)
+    if (path_.empty() || maximum_bytes_ < std::string(LOG_ROTATED).size() + 1)
     {
-        set_error_locked("EcoDrive: file logger needs a valid path and non-zero size limit.");
+        set_error_locked("EcoDrive: file logger needs a valid path and a size limit large enough for its rotation marker.");
         return false;
     }
 
