@@ -28,7 +28,7 @@ void TripTracker::on_rpm_sample(
     dt = std::min(dt, MAX_METRIC_SAMPLE_SECONDS);
     // SCS local.scale converts real elapsed time to simulated map distance.
     // Keep a safe 1:1 fallback for absent, stale-invalid or malformed values.
-    const float distance_scale =
+    const float map_scale_factor =
         std::isfinite(map_scale) && map_scale > 0.0f && map_scale <= 1000.0f
             ? map_scale
             : 1.0f;
@@ -36,15 +36,15 @@ void TripTracker::on_rpm_sample(
     auto update = [&](Metrics& metrics)
     {
         if (abs_speed > 0.1f)
-            metrics.distance_meters += abs_speed * dt * distance_scale;
+            metrics.distance_meters += abs_speed * dt * map_scale_factor;
 
         if (gear == 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
         {
-            metrics.coast_time_seconds += dt * distance_scale;
+            metrics.coast_time_seconds += dt * map_scale_factor;
         }
         else if (gear != 0 && abs_speed > STANDSTILL_SPEED_THRESHOLD)
         {
-            metrics.drive_time_seconds += dt * distance_scale;
+            metrics.drive_time_seconds += dt * map_scale_factor;
             if (std::isfinite(rpm) && rpm >= 0.0f)
             {
                 metrics.rpm_sample_sum += rpm;
