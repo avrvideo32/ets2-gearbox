@@ -103,6 +103,40 @@ int main()
                 session.frames[0].sailing_transition_code.empty(),
             "schema 2 compatibility defaults were not preserved");
 
+        std::cout << "[trace-reader] write and read structured decision frame" << std::endl;
+        const std::filesystem::path writer_path =
+            std::filesystem::temp_directory_path() / "ecodrive_trace_decision_writer.jsonl";
+        ecodrive::TelemetryTraceRecorder recorder;
+        require(recorder.start(writer_path.string(), "trace-reader-test", 1048576),
+            "trace recorder did not start");
+        ecodrive::TelemetryTraceFrame decision_frame;
+        decision_frame.frame_index = 1;
+        decision_frame.status = "active";
+        decision_frame.shift_decision_code = "shift.accepted.multi_upshift";
+        decision_frame.skip_shift_rejection_code = "skip_shift.rejected.ratio_unavailable";
+        decision_frame.sailing_transition_code = "sailing.neutral.confirmed";
+        decision_frame.sailing_phase_from = 1;
+        decision_frame.sailing_phase_to = 2;
+        require(recorder.write_frame(decision_frame),
+            "trace recorder rejected decision frame");
+        recorder.stop();
+        ecodrive::TelemetryTraceSession written_session;
+        require(reader.read_file(writer_path.string(), options, written_session, error),
+            error.c_str());
+        require(written_session.schema_version == 3 &&
+                written_session.frames.size() == 1 &&
+                written_session.frames[0].shift_decision_code ==
+                    "shift.accepted.multi_upshift" &&
+                written_session.frames[0].skip_shift_rejection_code ==
+                    "skip_shift.rejected.ratio_unavailable" &&
+                written_session.frames[0].sailing_transition_code ==
+                    "sailing.neutral.confirmed" &&
+                written_session.frames[0].sailing_phase_from == 1 &&
+                written_session.frames[0].sailing_phase_to == 2,
+            "serialized decision fields did not round-trip");
+        std::filesystem::remove(writer_path);
+        std::filesystem::remove(writer_path.string() + ".previous");
+
         std::cout << "[trace-reader] reject schema 1" << std::endl;
         std::istringstream old_schema(make_trace(1));
         require(!reader.read_stream(old_schema, options, session, error),
