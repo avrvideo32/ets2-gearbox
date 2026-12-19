@@ -217,7 +217,7 @@ void Telemetry::reset_runtime_state()
     speed_delta_ = 0.0f;
     previous_cruise_ = 0.0f;
     last_frame_time_ = {};
-    last_pending_learning_retry_time_ = {};
+    last_pending_persistence_retry_time_ = {};
     throttle_active_ = false;
     throttle_active_updates_ = 0.0f;
     throttle_inactive_updates_ = 0.0f;
@@ -374,7 +374,7 @@ void Telemetry::shutdown()
     save_learning_for_current_truck();
     flush_active_truck_card();
     save_truck_knowledge_catalog();
-    retry_pending_learning_saves(true);
+    retry_pending_persistence_saves(true);
     reset_runtime_state();
     input_device_.set_logger({});
     close_file_log();
@@ -1577,7 +1577,7 @@ void Telemetry::record_trace_frame(
 void Telemetry::on_frame_end()
 {
     const auto now = time_source_->monotonic_now();
-    retry_pending_learning_saves();
+    retry_pending_persistence_saves();
     float dt = 0.0f;
     if (last_frame_time_.time_since_epoch().count() > 0)
         dt = std::chrono::duration<float>(now - last_frame_time_).count();
@@ -2493,18 +2493,18 @@ void Telemetry::save_learning_for_current_truck()
     log("EcoDrive: saved adaptive learning for this truck.");
 }
 
-void Telemetry::retry_pending_learning_saves(bool force)
+void Telemetry::retry_pending_persistence_saves(bool force)
 {
     if (!persistence_store_.has_pending_snapshots())
         return;
 
     const auto now = time_source_->monotonic_now();
     if (!force &&
-        last_pending_learning_retry_time_.time_since_epoch().count() != 0 &&
-        now - last_pending_learning_retry_time_ < std::chrono::minutes(1))
+        last_pending_persistence_retry_time_.time_since_epoch().count() != 0 &&
+        now - last_pending_persistence_retry_time_ < std::chrono::minutes(1))
         return;
 
-    last_pending_learning_retry_time_ = now;
+    last_pending_persistence_retry_time_ = now;
     const std::size_t saved =
         persistence_store_.retry_pending_snapshots();
     if (saved > 0)
@@ -2512,7 +2512,7 @@ void Telemetry::retry_pending_learning_saves(bool force)
         char message[128];
         std::snprintf(
             message, sizeof(message),
-            "EcoDrive: recovered %zu deferred adaptive-learning save(s).",
+            "EcoDrive: recovered %zu deferred persistence snapshot(s).",
             saved);
         log(message);
     }
