@@ -88,7 +88,7 @@ TelemetryTraceFrame make_frame(
     frame.fuel_litres = 500.0f;
     frame.forward_gears = 6;
     frame.forward_ratio_count = 6;
-    frame.forward_ratios = {{12.0f, 8.0f, 6.0f, 4.5f, 3.5f, 2.9f}};
+    frame.forward_ratios = {{12.0f, 8.0f, 6.0f, 4.5f, 3.5f, 2.7f}};
     frame.differential_ratio = 2.85f;
     frame.rpm_limit = 2300.0f;
     frame.wheel_radius = 0.51f;
@@ -226,6 +226,7 @@ ReplayOutput run_multi_upshift_burst()
     frame.config.multi_upshift_enabled = true;
     frame.config.multi_upshift_max_gear = 5;
     frame.config.skip_upshift_max_cargo_kg = 50000.0f;
+    frame.forward_ratios[5] = 2.9f;
 
     // The two-step burst must be driven through the production frame
     // processor and the fake SCS poll callback. Game gear readback is fed
@@ -239,6 +240,7 @@ ReplayOutput run_multi_upshift_burst()
     intermediate.config.multi_upshift_enabled = true;
     intermediate.config.multi_upshift_max_gear = 5;
     intermediate.config.skip_upshift_max_cargo_kg = 50000.0f;
+    intermediate.forward_ratios[5] = 2.9f;
     replay.run(intermediate); // first gear-up RELEASE; gear 4 acknowledged
     replay.run(intermediate); // inter-pulse gap
     replay.run(intermediate); // second gear-up PRESS
@@ -248,6 +250,7 @@ ReplayOutput run_multi_upshift_burst()
     target.config.multi_upshift_enabled = true;
     target.config.multi_upshift_max_gear = 5;
     target.config.skip_upshift_max_cargo_kg = 50000.0f;
+    target.forward_ratios[5] = 2.9f;
     replay.run(target); // second gear-up RELEASE; final gear readback
     replay.run(target); // confirm completion and release burst clutch
 
