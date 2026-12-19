@@ -1771,6 +1771,20 @@ TEST_CASE(retarder_channel_registration_availability_is_explicit)
         CHECK(retarder_channel != fixture.host.channels.end());
         if (retarder_channel != fixture.host.channels.end())
             CHECK_EQ(retarder_channel->type, SCS_VALUE_TYPE_u32);
+        const auto speed_limit_channel = std::find_if(
+            fixture.host.channels.begin(), fixture.host.channels.end(),
+            [](const FakeSCSChannelSubscription& candidate)
+            {
+                return candidate.name == "truck.navigation.speed.limit";
+            });
+        CHECK(speed_limit_channel != fixture.host.channels.end());
+        if (speed_limit_channel != fixture.host.channels.end())
+        {
+            CHECK_EQ(speed_limit_channel->type, SCS_VALUE_TYPE_float);
+            CHECK_EQ(
+                speed_limit_channel->flags,
+                SCS_TELEMETRY_CHANNEL_FLAG_each_frame);
+        }
         CHECK(fixture.host.emit_u32("truck.brake.retarder", 3u));
         CHECK_EQ(TelemetryTestAccess::context(fixture.telemetry).retarder_level, 3);
     }
@@ -3131,6 +3145,7 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK_EQ(config.coast_downshift_gears, 2u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
     CHECK_NEAR(config.cruise_sailing_max_overspeed_mps, 0.0f, 0.001f);
+    CHECK_NEAR(config.cruise_sailing_speed_limit_margin_mps, 0.0f, 0.001f);
     CHECK(!config.cruise_sailing_exit_on_brake);
     CHECK(!config.cruise_sailing_exit_on_retarder);
     CHECK_EQ(config.cruise_sailing_exit_debounce_updates, 18u);
@@ -3196,6 +3211,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
         "neutral_coasting_enabled=0\n"
         "cruise_sailing_enabled=off\n"
         "cruise_sailing_max_overspeed_mps=6.5\n"
+        "cruise_sailing_speed_limit_margin_mps=4.5\n"
         "cruise_sailing_exit_on_brake=yes\n"
         "cruise_sailing_exit_on_retarder=on\n"
         "cruise_sailing_exit_debounce_updates=24\n"
@@ -3214,6 +3230,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
     CHECK(!config.in_gear_coasting_enabled);
     CHECK(!config.cruise_sailing_enabled);
     CHECK_NEAR(config.cruise_sailing_max_overspeed_mps, 6.5f, 0.001f);
+    CHECK_NEAR(config.cruise_sailing_speed_limit_margin_mps, 4.5f, 0.001f);
     CHECK(config.cruise_sailing_exit_on_brake);
     CHECK(config.cruise_sailing_exit_on_retarder);
     CHECK_EQ(config.cruise_sailing_exit_debounce_updates, 24u);
@@ -5679,6 +5696,180 @@ TEST_CASE(cruise_sailing_opt_in_safety_exits_are_debounced_and_require_fresh_sig
             0, 21.0f, 0.03f, 0.0f, false, false, false, base_context,
             config, 1.0f, true, true, true, &reason, &safety_exit));
         CHECK(reason && std::string(reason) == "driver pedal request");
+        CHECK(!safety_exit);
+    }
+}
+
+TEST_CASE(cruise_sailing_speed_limit_exit_requires_fresh_limit_rising_speed_and_safe_restore)
+{
+    Config config;
+    config.speed_limit_awareness_enabled = true;
+    config.cruise_sailing_speed_limit_margin_mps = 2.0f;
+    config.cruise_sailing_exit_debounce_updates = 4;
+    InputDevice input;
+    CoastingController coasting;
+    PowertrainContext context = standard_powertrain();
+    context.speed_limit_mps = 20.0f;
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
+
+    const char* reason = nullptr;
+    bool safety_exit = false;
+
+    // Exactly at the configured margin is not an exceedance.
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 3.0f, true, false, false, &reason, &safety_exit,
+        true, 0.10f));
+    CHECK(!safety_exit);
+
+    // A flat or falling speed does not qualify as downhill speed growth.
+    context.speed_limit_mps = 19.0f;
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 3.0f, true, false, false, &reason, &safety_exit,
+        true, 0.0f));
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 3.0f, true, false, false, &reason, &safety_exit,
+        true, -0.02f));
+
+    // A positive speed trend at a freshly updated lower speed limit starts
+    // the debounce; it must remain true for the full elapsed duration.
+    context.retarder_level = 2;
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 2.0f, true, true, false, &reason, &safety_exit,
+        true, 0.10f));
+    CHECK(!coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 1.0f, true, true, false, &reason, &safety_exit,
+        true, 0.10f));
+    CHECK(reason == nullptr);
+    CHECK(coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 1.0f, true, true, false, &reason, &safety_exit,
+        true, 0.10f));
+    CHECK(reason && std::string(reason) ==
+        "fresh speed limit exceeded while speed is rising");
+    CHECK(safety_exit);
+
+    // The trigger uses the existing ratio/RPM-safe restore selector and
+    // deliberately does not request automatic cruise resume.
+    coasting.start_restore_if_needed(
+        input, 0, 22.0f, 0.0f, false, false, false,
+        1, 16, config, quiet_log, context, true, false, reason);
+    CHECK(coasting.is_restore_in_progress());
+    const int target = coasting.restore_target_gear();
+    CHECK(target >= 1);
+    CHECK(context.has_ratio_for_gear(target));
+    CHECK(context.calculate_engine_rpm(target, 22.0f) <= 1700.0f);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, target, 16, 22.0f, config, quiet_log);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // A telemetry pause preserves the Neutral handoff but must restart the
+    // speed-limit debounce so stale elapsed time cannot accumulate.
+    InputDevice paused_input;
+    CoastingController paused_coasting;
+    CHECK(paused_coasting.start_cruise_sailing(
+        paused_input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    paused_coasting.on_shift_confirmed(
+        paused_input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK(!paused_coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 3.0f, true, false, false, &reason, &safety_exit,
+        true, 0.10f));
+    paused_coasting.reset(true);
+    CHECK(paused_coasting.is_cruise_sailing());
+    CHECK(!paused_coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 3.0f, true, false, false, &reason, &safety_exit,
+        true, 0.10f));
+    CHECK(paused_coasting.should_restore_from_cruise_sailing(
+        0, 22.0f, 0.0f, 0.0f, false, false, false, context,
+        config, 1.0f, true, false, false, &reason, &safety_exit,
+        true, 0.10f));
+}
+
+TEST_CASE(cruise_sailing_speed_limit_exit_ignores_disabled_or_stale_limit_data)
+{
+    Config config;
+    config.cruise_sailing_speed_limit_margin_mps = 5.0f;
+    config.cruise_sailing_exit_debounce_updates = 1;
+    PowertrainContext context = standard_powertrain();
+    context.speed_limit_mps = 20.0f;
+
+    const auto enter_sailing = [&](CoastingController& coasting, InputDevice& input)
+    {
+        CHECK(coasting.start_cruise_sailing(
+            input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+        coasting.on_shift_confirmed(
+            input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    };
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        const char* reason = nullptr;
+        bool safety_exit = true;
+        // The channel may still have a cached value, but stale/unavailable
+        // samples never authorize a speed-limit safety exit.
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 10.0f, true, false, false, &reason, &safety_exit,
+            false, 0.10f));
+        CHECK(!safety_exit);
+    }
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        PowertrainContext no_limit = context;
+        no_limit.speed_limit_mps = 0.0f;
+        const char* reason = nullptr;
+        bool safety_exit = true;
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 30.0f, 0.0f, 0.0f, false, false, false, no_limit,
+            config, 10.0f, true, false, false, &reason, &safety_exit,
+            true, 0.10f));
+        CHECK(!safety_exit);
+    }
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        Config disabled = config;
+        disabled.speed_limit_awareness_enabled = false;
+        const char* reason = nullptr;
+        bool safety_exit = true;
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+            disabled, 10.0f, true, false, false, &reason, &safety_exit,
+            true, 0.10f));
+        CHECK(!safety_exit);
+    }
+
+    {
+        InputDevice input;
+        CoastingController coasting;
+        enter_sailing(coasting, input);
+        const char* reason = nullptr;
+        bool safety_exit = false;
+        CHECK(!coasting.should_restore_from_cruise_sailing(
+            0, 30.0f, 0.0f, 0.0f, false, false, false, context,
+            config, 10.0f, true, false, false, &reason, &safety_exit,
+            true, -0.10f));
         CHECK(!safety_exit);
     }
 }

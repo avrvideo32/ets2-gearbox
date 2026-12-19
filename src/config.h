@@ -41,6 +41,7 @@ public:
     bool in_gear_coasting_enabled;
     bool cruise_sailing_enabled;
     float cruise_sailing_max_overspeed_mps;
+    float cruise_sailing_speed_limit_margin_mps;
     bool cruise_sailing_exit_on_brake;
     bool cruise_sailing_exit_on_retarder;
     unsigned cruise_sailing_exit_debounce_updates;

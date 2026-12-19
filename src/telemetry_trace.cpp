@@ -98,6 +98,8 @@ void write_config(std::ostream& output, const Config& config)
         << ",\"cruise_sailing_exit_debounce_updates\":" << config.cruise_sailing_exit_debounce_updates
         << ",\"cruise_sailing_max_overspeed_mps\":";
     write_json_float(output, config.cruise_sailing_max_overspeed_mps);
+    output << ",\"cruise_sailing_speed_limit_margin_mps\":";
+    write_json_float(output, config.cruise_sailing_speed_limit_margin_mps);
     output << ",\"coast_downshift_gears\":" << config.coast_downshift_gears
         << ",\"coast_zero_throttle_delay_updates\":" << config.coast_zero_throttle_delay_updates
         << ",\"restore_throttle\":";
@@ -585,7 +587,7 @@ void TelemetryTraceRecorder::writer_loop()
     {
         std::ostringstream header;
         header.imbue(std::locale::classic());
-        header << "{\"type\":\"session\",\"schema\":4,\"build_id\":";
+        header << "{\"type\":\"session\",\"schema\":5,\"build_id\":";
         write_json_string(header, build_id_);
         header << ",\"format\":\"jsonl\",\"max_bytes\":"
             << maximum_bytes_.load(std::memory_order_acquire) << '}';

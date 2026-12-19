@@ -295,7 +295,9 @@ void TelemetryFrameProcessor::update_shift_control(
                     frame.retarder_fresh,
                     frame.motor_brake_fresh,
                     &restore_reason,
-                    &opt_in_safety_exit))
+                    &opt_in_safety_exit,
+                    frame.speed_limit_fresh,
+                    frame.speed_delta))
             {
                 const bool resume_cruise =
                     !cruise_cancel_exit &&

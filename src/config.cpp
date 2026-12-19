@@ -96,6 +96,7 @@ void Config::set_defaults()
     in_gear_coasting_enabled = true;
     cruise_sailing_enabled = true;
     cruise_sailing_max_overspeed_mps = 0.0f;
+    cruise_sailing_speed_limit_margin_mps = 0.0f;
     cruise_sailing_exit_on_brake = false;
     cruise_sailing_exit_on_retarder = false;
     cruise_sailing_exit_debounce_updates = 18;
@@ -154,6 +155,7 @@ bool Config::write_default_file(const char* path, scs_log_t log)
          << "in_gear_coasting_enabled=true\n"
          << "cruise_sailing_enabled=true\n"
          << "cruise_sailing_max_overspeed_mps=0\n"
+         << "cruise_sailing_speed_limit_margin_mps=0\n"
          << "cruise_sailing_exit_on_brake=false\n"
          << "cruise_sailing_exit_on_retarder=false\n"
          << "cruise_sailing_exit_debounce_updates=18\n"
@@ -469,6 +471,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         }
         else if (key == "cruise_sailing_enabled") parse_checked(parse_bool(value, cruise_sailing_enabled), key);
         else if (key == "cruise_sailing_max_overspeed_mps") parse_checked(parse_float(value, cruise_sailing_max_overspeed_mps), key);
+        else if (key == "cruise_sailing_speed_limit_margin_mps") parse_checked(parse_float(value, cruise_sailing_speed_limit_margin_mps), key);
         else if (key == "cruise_sailing_exit_on_brake") parse_checked(parse_bool(value, cruise_sailing_exit_on_brake), key);
         else if (key == "cruise_sailing_exit_on_retarder") parse_checked(parse_bool(value, cruise_sailing_exit_on_retarder), key);
         else if (key == "cruise_sailing_exit_debounce_updates") parse_checked(parse_unsigned(value, cruise_sailing_exit_debounce_updates), key);
@@ -623,6 +626,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     clamp_float("skip_upshift_max_cargo_kg", skip_upshift_max_cargo_kg, 0.0f, 100000.0f);
     clamp_float("restore_throttle", restore_throttle, 0.01f, 1.0f);
     clamp_float("cruise_sailing_max_overspeed_mps", cruise_sailing_max_overspeed_mps, 0.0f, 20.0f);
+    clamp_float("cruise_sailing_speed_limit_margin_mps", cruise_sailing_speed_limit_margin_mps, 0.0f, 20.0f);
     clamp_unsigned("cruise_sailing_exit_debounce_updates", cruise_sailing_exit_debounce_updates, 1u, 300u);
     clamp_int("max_forward_gear", max_forward_gear, 1, 32);
     clamp_int("takeoff_gear", takeoff_gear, 1, 8);
