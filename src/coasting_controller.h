@@ -305,6 +305,7 @@ private:
     bool cruise_sailing_active_ = false;
     bool cruise_active_seen_during_sailing_ = false;
     bool resume_cruise_after_restore_ = false;
+    bool cruise_resume_wait_logged_ = false;
     bool restore_in_progress_ = false;
     bool automatic_gearbox_handoff_ = false;
     bool automatic_gearbox_wait_logged_ = false;
