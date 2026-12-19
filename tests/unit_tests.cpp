@@ -9624,8 +9624,8 @@ TEST_CASE(shifter_multi_upshift_waits_for_delayed_telemetry_then_falls_back_from
     CHECK(input.gear_burst_active());
     CHECK_EQ(input.pending_command(), InputDevice::Command::none);
 
-    // Fallback starts only after the 45-update telemetry grace measured from
-    // the last intermediate acknowledgement and after both input releases.
+    // The grace boundary relinquishes burst ownership. The burst-owned
+    // clutch must reach SCS as RELEASE before any fallback gear input is queued.
     shifter.on_gear_update(
         input, 4, 4, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!input.gear_burst_active());
@@ -9633,18 +9633,18 @@ TEST_CASE(shifter_multi_upshift_waits_for_delayed_telemetry_then_falls_back_from
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
     CHECK_EQ(input.pending_command(), InputDevice::Command::none);
-
-    // Burst ownership is relinquished at the grace boundary; the fallback
-    // command is queued on the following telemetry update.
-    shifter.on_gear_update(
-        input, 4, 4, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
+    CHECK(!input.gear_commands_idle());
 
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
              SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 4u);
-    CHECK_EQ(event.value_bool.value, 0); // release burst clutch before fallback
+    CHECK_EQ(event.value_bool.value, 0); // burst clutch RELEASE
+    CHECK(input.gear_commands_idle());
+
+    shifter.on_gear_update(
+        input, 4, 4, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
              SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
@@ -9686,15 +9686,16 @@ TEST_CASE(shifter_multi_upshift_zero_progress_fallback_uses_acknowledged_single_
         input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!input.gear_burst_active());
     CHECK_EQ(input.pending_command(), InputDevice::Command::none);
-    shifter.on_gear_update(
-        input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
+    CHECK(!input.gear_commands_idle());
 
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
              SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 4u);
-    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(event.value_bool.value, 0); // burst clutch RELEASE
+    shifter.on_gear_update(
+        input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(input.pending_command(), InputDevice::Command::gear_up);
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
              SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
@@ -9815,34 +9816,46 @@ TEST_CASE(shifter_multi_upshift_fallback_preserves_a_competing_priority_command)
         shifter, input, config, coasting, learner);
     emit_burst_pulses_for_test(input, clock, 2);
 
-    // Let the completed burst drain and move into fallback. The priority
-    // command is injected during the gap before fallback tries to claim input.
+    // End the burst grace period. Clutch release is still pending, so the
+    // gear fallback must not queue until that ownership transition completes.
     for (int i = 0; i < 45; ++i)
         shifter.on_gear_update(
             input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!input.gear_burst_active());
     CHECK(shifter.is_shift_in_progress());
-    CHECK(input.request_priority_gear_step(InputDevice::Command::gear_down));
+    CHECK(!input.gear_commands_idle());
+
+    // These independent command slots are not covered by the ordinary gear
+    // queue. The fallback must treat either one as occupied and leave them
+    // untouched instead of queueing gear-up beside them.
+    CHECK(input.request_command(InputDevice::Command::gear_drive));
+    CHECK(input.request_command(InputDevice::Command::gearbox_mode_toggle));
 
     for (int i = 0; i < 120; ++i)
         shifter.on_gear_update(
             input, 3, 3, 6, config, coasting, learner, tracker, quiet_log);
 
-    // Fallback cannot claim the normal command slot while priority input is
-    // owned elsewhere. It times out locally without cancelling that command.
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(input.priority_gear_command(), InputDevice::Command::gear_down);
     CHECK_EQ(input.pending_command(), InputDevice::Command::none);
+    CHECK(input.is_gear_drive_pending());
+    CHECK(input.is_gearbox_mode_toggle_pending());
 
     scs_input_event_t event{};
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
              SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 4u); // burst clutch RELEASE
+    CHECK_EQ(event.input_index, 4u); // burst clutch RELEASE first
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
              SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.input_index, 5u); // mode toggle preserved
     CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u); // mode toggle RELEASE
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+             SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 6u); // Drive selection preserved
 }
 
 TEST_CASE(shifter_multi_upshift_aborts_if_input_pulses_do_not_drain)

@@ -1788,9 +1788,12 @@ void Shifter::on_gear_update(
                 : InputDevice::Command::gear_down;
             if (multi_upshift_fallback_)
                 multi_upshift_fallback_step_queued_ = false;
-            const bool queued = multi_shift_priority_
-                ? input.request_priority_gear_step(next_command)
-                : input.request_command(next_command);
+            const bool queued =
+                multi_upshift_fallback_ && !input.gear_commands_idle()
+                    ? false
+                    : multi_shift_priority_
+                        ? input.request_priority_gear_step(next_command)
+                        : input.request_command(next_command);
 
             if (!queued && multi_upshift_fallback_)
             {
@@ -2092,6 +2095,7 @@ void Shifter::on_gear_update(
         if (multi_upshift_fallback_ && !multi_upshift_fallback_step_queued_)
         {
             if (g < requested_gear_ &&
+                input.gear_commands_idle() &&
                 input.request_command(InputDevice::Command::gear_up))
             {
                 multi_upshift_fallback_step_queued_ = true;
