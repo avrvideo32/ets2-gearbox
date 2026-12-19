@@ -673,3 +673,39 @@ These items are based on the second source review on 2026-12-19. The referenced 
 - The actual unresolved RPM-setting inconsistency is the differing `cruise_economy_min_rpm` treatment when `adaptive_learning_enabled` is false versus true; it remains tracked in the P1 section above.
 - Service brake, retarder and motor-brake activity alone are not current Neutral-sailing exit triggers. Do not describe them as such in the active validation checklist.
 
+## Third follow-up audit — post-neutral recovery and restore edge cases — 2026-12-19
+
+These findings were checked against current `main` on 2026-12-19. They remain open until code changes, regression tests and any required in-game checks are complete.
+
+### P0/P1 — recovery correctness
+
+- [ ] **P1 — Release the post-neutral recovery gate when the current gear is already a valid cruise gear.** In `Shifter::update_automatic_shifter()`, the cruise branch of `coasting.is_post_neutral_recovery()` always returns after searching only gears taller than the current gear. If ETS2 selected top gear, or no taller gear is safe at both current speed and saved cruise target (including unavailable/incomplete ratios), `find_post_neutral_cruise_gear()` returns 0 and the gate remains latched. Ordinary and cruise-economy upshifts are then blocked indefinitely; the two-second “cruise recovery held” diagnostic repeats. A protective load downshift does not itself clear the gate.
+  - Clear the gate when the current gear is already the effective top gear, or when its verified ratio places current RPM within the post-neutral recovery safe band and no taller safe cruise gear is required. Keep it latched when the current gear is genuinely outside the safe recovery band; protective downshifts must remain available.
+  - **Automated proof:** top-gear recovery; a lower current gear already safe at current speed and cruise target with no taller safe candidate; missing/non-contiguous taller ratios; an actually unsafe current gear; and confirmation that normal cruise-economy/ordinary upshifts resume only after the gate is safely cleared.
+
+- [ ] **P0 — Accept safe standstill manual gear takeovers during neutral restoration using the active takeoff minimum.** `CoastingController::on_manual_override_during_restore()` currently accepts a standstill takeover only when `confirmed_gear == clamp(config.takeoff_gear)`. It does not receive or consult the game-selected start gear or the active dynamic minimum/restore minimum. When a valid lower gear is selected at standstill (for example 1st while the configured takeoff gear is 2, or a cargo-adjusted minimum), the takeover is rejected, the retry state is exhausted and `input.set_clutch_hold(true)` keeps the virtual clutch held.
+  - Validate a standstill takeover against the actual active safe minimum (including dynamic cargo/takeoff selection and any captured selected-start gear), not equality with the raw configured takeoff gear. Continue to require a valid forward gear and verified ratio; where appropriate, validate the selected ratio against a safe idle/takeoff RPM envelope.
+  - Ensure a rejected unsafe selection retains the protective clutch hold, while a valid manual takeover clears restore retry exhaustion and releases the virtual clutch through the normal manual-override path.
+  - **Automated proof:** configured takeoff 2 with safe 1st-gear takeover; captured 3rd-gear start; cargo-adjusted takeoff minimum; valid and invalid ratios; reverse/Neutral/out-of-range readbacks; and confirmation that valid takeover releases clutch hold. **In-game proof:** manually select a safe low gear at a stop during recovery, including with a heavy cargo configuration.
+
+- [ ] **P1 — Preserve `cruise_active_seen_during_sailing_` across `CoastingController::reset(true)`.** Current `reset(preserve_automatic_gearbox_handoff=true)` saves/restores the handoff and cruise-sailing state but resets `cruise_active_seen_during_sailing_` to false and does not restore its previous value. If a transient telemetry-stale reset occurs during a preserved handoff, the later cruise-cancel check can stop recognizing an explicit user cancellation. The Automatic-selection path can then calculate `resume_cruise` as true from the saved cruise speed and unexpectedly re-enable cruise.
+  - Save the flag before reset and restore it inside the `preserve_handoff` branch, preserving the distinction between the game's expected cruise disable on Neutral entry and a later driver cancellation.
+  - **Automated proof:** cruise was observed active, then user cancellation, then a preserved reset and Automatic gear selection must not queue cruise resume; expected game-induced disable on Neutral entry must still retain the saved resume intent. Also test a reset before cruise was ever observed active.
+
+### P2 — paths and driver-facing behavior
+
+- [ ] **P2 — Resolve the log-file path through `current_module_path()`.** `Telemetry::open_file_log()` still calls `GetModuleHandleA("ecodrive.dll")` and uses `MAX_PATH` buffers, unlike the long-path-safe `current_module_path()` helper already used elsewhere in `telemetry.cpp`. If the plugin DLL is renamed, the log can fall back to the ETS2 executable directory while trace and knowledge files remain beside the DLL; paths longer than 260 characters can also fail. Reuse the existing module-path helper and append `ecodrive.log` beside the actual plugin module.
+  - **Automated proof:** renamed module path, path longer than 260 characters, unavailable module path and normal install path all resolve consistently with trace/learning/catalogue storage.
+
+- [ ] **P2 — Decide whether manual accelerator exit from cruise sailing should resume cruise control.** Current `Telemetry::update_shift_control()` sets `resume_cruise=true` when `driver_exit` is true (physical pedal above 2% or manual drive intent), unless a cruise-cancel exit was detected. Therefore pressing the accelerator to leave Neutral can re-enable cruise after safe gear recovery. The existing configuration documentation describes pedal exit and delayed cruise resume but does not state clearly whether a manual pedal exit is intended to restore the saved cruise set speed.
+  - Decide the intended UX before changing behavior: either retain the current “pedal temporarily overrides, then saved cruise resumes” behavior and document it, or treat manual pedal exit as a request for manual driving and suppress cruise resume. Cruise-control torque-demand recovery should remain distinguishable from direct driver pedal exit.
+  - **Automated proof:** physical-pedal exit, manual drive intent, cruise torque-demand exit, explicit cruise cancellation, and expected cruise-resume/no-resume outcome for each case. Add an in-game confirmation for the selected contract.
+
+### P3 — diagnostic formatting
+
+- [ ] **P3 — Correct the learned shift-bias precision format in the telemetry snapshot.** In `Telemetry::on_frame_end()`, the upshift format string uses `%+0f`, which is valid printf syntax but leaves the default six decimal places; change it to `%+.0f` to match the downshift value and the surrounding rounded-RPM diagnostics.
+
+### Cleared hypothesis — clutch sample sequence during reset
+
+The earlier concern that `Telemetry::reset_runtime_state()` resetting its clutch counter could leave `CoastingController` with an old sequence was checked and is **not a TODO**: `CoastingController::reset()` resets both `clutch_sample_sequence_` and `restore_last_clutch_sample_sequence_` to zero. Do not reopen this as a defect without new reproduction evidence.
+
