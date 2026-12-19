@@ -360,6 +360,22 @@ bool read_string(
     return true;
 }
 
+bool read_optional_string(
+    const JsonValue& object, const char* key,
+    std::string& result, std::string& error)
+{
+    const auto found = object.object.find(key);
+    if (found == object.object.end())
+        return true;
+    if (found->second.kind != JsonValue::Kind::string)
+    {
+        error = std::string("field '") + key + "' must be a string";
+        return false;
+    }
+    result = found->second.string;
+    return true;
+}
+
 bool read_bool(
     const JsonValue& object, const char* key,
     bool& result, std::string& error)
@@ -569,6 +585,26 @@ bool parse_frame(
         !read_bool(root, "minimum_gear_locked", frame.minimum_gear_locked, error) ||
         !read_integer(root, "selected_start_gear", 0, 32, frame.selected_start_gear, error))
         return false;
+
+    const auto decision = root.object.find("decision");
+    if (decision != root.object.end())
+    {
+        if (decision->second.kind != JsonValue::Kind::object ||
+            !read_optional_string(decision->second, "shift_code",
+                frame.shift_decision_code, error) ||
+            !read_optional_string(decision->second, "skip_shift_rejection_code",
+                frame.skip_shift_rejection_code, error) ||
+            !read_optional_string(decision->second, "sailing_transition_code",
+                frame.sailing_transition_code, error) ||
+            !read_integer(decision->second, "sailing_phase_from", -1, 16,
+                frame.sailing_phase_from, error) ||
+            !read_integer(decision->second, "sailing_phase_to", -1, 16,
+                frame.sailing_phase_to, error))
+        {
+            if (error.empty()) error = "decision must be an object";
+            return false;
+        }
+    }
 
     if (frame.elapsed_updates < 0.0f || frame.elapsed_updates > 15.0f ||
         frame.dt_seconds < 0.0f || frame.dt_seconds > 60.0f)
@@ -811,7 +847,7 @@ bool parse_session_header(
         if (error.empty()) error = "invalid trace session header";
         return false;
     }
-    if (schema != TelemetryTraceReader::CURRENT_SCHEMA_VERSION)
+    if (schema < 2 || schema > TelemetryTraceReader::CURRENT_SCHEMA_VERSION)
     {
         error = "unsupported trace schema " + std::to_string(schema) +
             "; schema " + std::to_string(TelemetryTraceReader::CURRENT_SCHEMA_VERSION) +
