@@ -4125,6 +4125,7 @@ TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
 
     CHECK(coasting.start_cruise_sailing(
         input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_entry_pending);
     CHECK(!coasting.is_cruise_sailing());
     CHECK_EQ(coasting.remembered_gear(), 12);
     CHECK_NEAR(coasting.remembered_cruise_speed(), 20.0f, 0.001f);
@@ -4135,6 +4136,7 @@ TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
     CHECK(event.value_bool.value != 0);
 
     coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     CHECK(coasting.is_cruise_sailing());
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_clutch_held());
@@ -4170,6 +4172,7 @@ TEST_CASE(cruise_sailing_waits_for_driver_input_and_honors_safety_exits)
     CHECK(coasting.start_cruise_sailing(
         input, 12, 22.0f, 1300.0f, 20.0f, config, quiet_log));
     coasting.on_shift_confirmed(input, ShiftPurpose::neutralize, 0, 16, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
 
     // Crossing the saved set speed is not a request to re-engage.
     CHECK(!coasting.should_restore_from_cruise_sailing(
@@ -4242,6 +4245,7 @@ TEST_CASE(cruise_sailing_reengages_when_cruise_requests_torque_without_pedal_inp
         input, 0, 22.0f, 0.0f, true, false, false,
         1, 16, config, quiet_log, context, true, false);
 
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::automatic_selection_pending);
     CHECK(coasting.is_restore_in_progress());
     CHECK(!input.is_clutch_held());
     const int target = coasting.restore_target_gear();
@@ -4553,9 +4557,11 @@ TEST_CASE(coasting_automatic_handoff_diagnostics_report_blocked_toggle_and_retry
     host.set_active(false);
     coasting.on_shift_confirmed(
         input, ShiftPurpose::neutralize, 0, 6, config, logger);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(!input.is_gearbox_mode_toggle_pending());
     coasting.update_automatic_gearbox_mode(input, config, logger);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
 
     for (int i = 0; i < 300; ++i)
         coasting.update_automatic_handoff_diagnostics(
@@ -12912,6 +12918,11 @@ TEST_CASE(coasting_cruise_resume_wait_message_is_logged_only_once_after_input_sh
     for (int i = 0; i < 300; ++i)
         coasting.update_automatic_gearbox_mode(input, config, logger);
 
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::cruise_resume_pending);
+    CHECK(coasting.is_cruise_resume_pending());
+    coasting.reset(false);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::idle);
+
     CHECK_EQ(
         std::count_if(
             messages.begin(), messages.end(),
@@ -13012,7 +13023,9 @@ TEST_CASE(automatic_handoff_ratio_snapshot_survives_preserving_telemetry_reset)
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
 
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     coasting.reset(true);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     CHECK(coasting.is_automatic_gearbox_handoff());
     CHECK(coasting.accept_automatic_gear_selection(
         input, 6, 6, 18.14f, PowertrainContext{}, config, quiet_log));
@@ -13082,6 +13095,7 @@ TEST_CASE(automatic_handoff_fails_closed_after_snapshot_invalidation)
     // A known truck identity change invalidates the old ratio table. With no
     // fresh ratio metadata for the replacement truck, the handoff must wait.
     coasting.invalidate_cruise_sailing_ratio_snapshot();
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::neutral_sailing);
     CHECK(!coasting.accept_automatic_gear_selection(
         input, 6, 6, 18.14f, PowertrainContext{}, config, quiet_log));
     CHECK(coasting.is_automatic_gearbox_handoff());
