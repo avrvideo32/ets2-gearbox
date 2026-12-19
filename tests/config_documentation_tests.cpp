@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <regex>
 #include <sstream>
@@ -207,11 +208,70 @@ int main()
 
     std::vector<std::string> lines;
     std::string line;
-    while (std::getline(input, line)) lines.push_back(line);
+    std::ostringstream documentation;
+    while (std::getline(input, line))
+    {
+        lines.push_back(line);
+        documentation << line << '\\n';
+    }
 
     unsigned failures = 0;
     for (const Setting& setting : settings)
         if (!check_documentation_row(lines, setting, defaults)) ++failures;
+
+    const auto read_source = [](const std::string& relative_path)
+    {
+        std::ifstream file(std::string(ECODRIVE_SOURCE_DIR) + "/" + relative_path);
+        std::ostringstream contents;
+        contents << file.rdbuf();
+        return file ? contents.str() : std::string{};
+    };
+    const auto read_constant = [](const std::string& source, const std::string& name, double& value)
+    {
+        const std::regex pattern(name + R"(\\s*=\\s*([0-9]+(?:\\.[0-9]+)?)f)");
+        std::smatch match;
+        if (!std::regex_search(source, match, pattern)) return false;
+        value = std::stod(match[1].str());
+        return true;
+    };
+    const auto format_number = [](double value)
+    {
+        std::ostringstream formatted;
+        formatted << std::setprecision(6) << value;
+        return formatted.str();
+    };
+
+    const std::string coasting_source = read_source("src/coasting_controller.cpp");
+    const std::string coasting_header = read_source("src/coasting_controller.h");
+    const std::string docs = documentation.str();
+    double minimum_speed = 0.0;
+    double minimum_overspeed = 0.0;
+    double maximum_overspeed = 0.0;
+    if (!read_constant(coasting_source, "MIN_SAILING_SPEED_MPS", minimum_speed) ||
+        !read_constant(coasting_header, "CRUISE_SAILING_MIN_ENTRY_OVERSPEED_MPS", minimum_overspeed) ||
+        !read_constant(coasting_header, "CRUISE_SAILING_MAX_ENTRY_OVERSPEED_MPS", maximum_overspeed))
+    {
+        std::cerr << "Could not read cruise-sailing thresholds from the controller\n";
+        ++failures;
+    }
+    else
+    {
+        const std::string speed_phrase = "at least " + format_number(minimum_speed) + " m/s";
+        const std::string overspeed_phrase = format_number(minimum_overspeed) + "–" +
+            format_number(maximum_overspeed) + " m/s";
+        if (docs.find(speed_phrase) == std::string::npos)
+        {
+            std::cerr << "Cruise-sailing minimum speed differs from documentation: "
+                      << speed_phrase << '\\n';
+            ++failures;
+        }
+        if (docs.find(overspeed_phrase) == std::string::npos)
+        {
+            std::cerr << "Cruise-sailing entry overspeed differs from documentation: "
+                      << overspeed_phrase << '\\n';
+            ++failures;
+        }
+    }
 
     if (failures != 0)
     {
