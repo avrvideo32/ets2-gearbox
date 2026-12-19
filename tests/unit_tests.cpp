@@ -3619,6 +3619,91 @@ TEST_CASE(persistence_store_atomic_failure_preserves_previous_file_and_retries_s
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE(persistence_store_recovers_deferred_snapshot_after_store_reconstruction)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() /
+            "ecodrive_persistence_durable_retry_journal";
+    const std::filesystem::path plugin_directory = root / "plugins";
+    std::filesystem::create_directories(plugin_directory);
+
+    const std::string module_path =
+        (plugin_directory / "renamed-eco-plugin.dll").u8string();
+    const std::string executable_path = (root / "ets2.exe").u8string();
+    const std::string target_path =
+        PersistenceStore(module_path, executable_path)
+            .learning_path_for_id("durable-journal-recovery");
+    const std::filesystem::path native_target =
+        native_path_from_utf8(target_path);
+    {
+        std::ofstream initial(
+            native_target, std::ios::out | std::ios::trunc | std::ios::binary);
+        initial << "previous-valid-snapshot";
+    }
+
+    const PersistenceStore path_helper(module_path, executable_path);
+    const std::string journal_path = path_helper.pending_journal_path();
+    CHECK(!journal_path.empty());
+    CHECK(!std::filesystem::exists(native_path_from_utf8(journal_path)));
+
+    HANDLE lock = CreateFileW(
+        native_target.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE);
+    {
+        PersistenceStore failing_store(module_path, executable_path);
+        CHECK(!failing_store.save_snapshot(
+            target_path, "durable-deferred-snapshot"));
+        CHECK_EQ(failing_store.pending_snapshot_count(), 1u);
+        CHECK(std::filesystem::exists(native_path_from_utf8(journal_path)));
+    }
+    if (lock != INVALID_HANDLE_VALUE)
+        CloseHandle(lock);
+
+    // Reconstructing the store simulates a process restart: the retry queue is
+    // gone from memory and must be restored solely from the atomic journal.
+    PersistenceStore recovered_store(module_path, executable_path);
+    CHECK_EQ(recovered_store.pending_snapshot_count(), 1u);
+    std::string queued;
+    CHECK(recovered_store.read_pending_snapshot(target_path, queued));
+    CHECK_EQ(queued, std::string("durable-deferred-snapshot"));
+
+    CHECK_EQ(recovered_store.retry_pending_snapshots(), 1u);
+    CHECK_EQ(recovered_store.pending_snapshot_count(), 0u);
+    CHECK(!std::filesystem::exists(native_path_from_utf8(journal_path)));
+    PersistenceStore reader(module_path, executable_path);
+    std::string saved;
+    CHECK(reader.read_file(target_path, saved));
+    CHECK_EQ(saved, std::string("durable-deferred-snapshot"));
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE(persistence_store_ignores_corrupt_or_out_of_scope_retry_journals)
+{
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() /
+            "ecodrive_persistence_corrupt_retry_journal";
+    const std::filesystem::path plugin_directory = root / "plugins";
+    std::filesystem::create_directories(plugin_directory);
+    const std::string module_path =
+        (plugin_directory / "renamed-eco-plugin.dll").u8string();
+    const std::string executable_path = (root / "ets2.exe").u8string();
+
+    PersistenceStore path_helper(module_path, executable_path);
+    const std::filesystem::path journal =
+        native_path_from_utf8(path_helper.pending_journal_path());
+    {
+        std::ofstream corrupt(
+            journal, std::ios::out | std::ios::trunc | std::ios::binary);
+        corrupt << "ECDPSJ01\\x01";
+    }
+    PersistenceStore recovered(module_path, executable_path);
+    CHECK_EQ(recovered.pending_snapshot_count(), 0u);
+
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE(persistence_store_retries_pending_snapshots_in_stable_path_order)
 {
     PersistenceStore store("C:\\plugins\\renamed.dll", "C:\\ets2.exe");
