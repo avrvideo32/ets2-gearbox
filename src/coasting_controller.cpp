@@ -122,7 +122,8 @@ bool CoastingController::can_start_sailing_from_current_phase() const noexcept
 {
     return sailing_phase_ == SailingPhase::idle ||
            sailing_phase_ == SailingPhase::completed ||
-           sailing_phase_ == SailingPhase::aborted;
+           sailing_phase_ == SailingPhase::aborted ||
+           sailing_phase_ == SailingPhase::post_neutral_recovery;
 }
 
 bool CoastingController::transition_sailing_phase(SailingPhase next)
@@ -166,7 +167,8 @@ bool CoastingController::transition_sailing_phase(SailingPhase next)
                   next == SailingPhase::aborted;
         break;
     case SailingPhase::post_neutral_recovery:
-        allowed = next == SailingPhase::completed ||
+        allowed = next == SailingPhase::neutral_entry_pending ||
+                  next == SailingPhase::completed ||
                   next == SailingPhase::aborted;
         break;
     case SailingPhase::completed:
@@ -971,8 +973,24 @@ void CoastingController::update_restore_logic(
         neutral_entry_rpm_ = 0.0f;
         if (resume_cruise)
         {
-            if (config.shift_logging && logger)
-                logger("EcoDrive: safe restoration gear and clutch readback confirmed -> cruise resume pending.");
+            // Queue immediately after the final fresh-clutch confirmation so
+            // normal gear commands stay blocked even before the next mode
+            // updater tick. Keep the phase pending if the input device refuses
+            // it; update_automatic_gearbox_mode retries on subsequent frames.
+            if (input.request_command(InputDevice::Command::cruise_resume))
+            {
+                resume_cruise_after_restore_ = false;
+                transition_sailing_phase(SailingPhase::post_neutral_recovery);
+                cruise_resume_wait_logged_ = false;
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: safe restoration gear and clutch readback confirmed -> queued cruise resume.");
+            }
+            else if (!cruise_resume_wait_logged_ &&
+                     config.shift_logging && logger)
+            {
+                logger("EcoDrive: safe restoration complete; cruise resume waits for the semantic input device.");
+                cruise_resume_wait_logged_ = true;
+            }
         }
         else if (config.shift_logging && logger)
             logger("EcoDrive: gear restoration complete; clutch readback confirmed; cruise resume not required.");
