@@ -3399,6 +3399,7 @@ TEST_CASE(file_logger_appends_existing_log_and_flushes_info_batch)
     CHECK(contents.find("sixteenth informational record") != std::string::npos);
     CHECK(contents.find("Telemetry Log Closed") != std::string::npos);
     CHECK(!std::filesystem::exists(path.string() + ".previous"));
+    input.close();
 
     std::filesystem::remove_all(root);
 }
@@ -3423,6 +3424,7 @@ TEST_CASE(file_logger_rotates_to_fit_the_shutdown_marker_at_the_size_boundary)
         (std::istreambuf_iterator<char>(current)),
         std::istreambuf_iterator<char>());
     CHECK(current_contents.find("Telemetry Log Closed") != std::string::npos);
+    current.close();
 
     std::filesystem::remove_all(root);
 }
