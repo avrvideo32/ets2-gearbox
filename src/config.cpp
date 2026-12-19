@@ -489,20 +489,20 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
                 shift_logging = false;
                 logging_level_set = true;
                 effective_logging_level = level;
-                effective_logging_level = level;
-                effective_logging_level = level;
             }
             else if (level == "shifts")
             {
                 telemetry_logging = false;
                 shift_logging = true;
                 logging_level_set = true;
+                effective_logging_level = level;
             }
             else if (level == "verbose")
             {
                 telemetry_logging = true;
                 shift_logging = true;
                 logging_level_set = true;
+                effective_logging_level = level;
             }
             else
             {
@@ -610,7 +610,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     clamp_unsigned("automatic_shift_cooldown_ms", automatic_shift_cooldown_ms, 50u, 5000u);
     clamp_float("hillclimb_throttle_threshold", hillclimb_throttle_threshold, 0.10f, 1.0f);
     clamp_float("hillclimb_rpm_threshold", hillclimb_rpm_threshold, 600.0f, 2200.0f);
-    load_downshift_rpm = std::clamp(load_downshift_rpm, 500.0f, 2000.0f);
+    clamp_float("load_downshift_rpm", load_downshift_rpm, 500.0f, 2000.0f);
     clamp_float("cruise_economy_min_rpm", cruise_economy_min_rpm, 950.0f, 1200.0f);
     clamp_float("brake_downshift_threshold", brake_downshift_threshold, 0.05f, 1.0f);
     clamp_unsigned("trip_summary_interval_minutes", trip_summary_interval_minutes, 0u, 120u);
