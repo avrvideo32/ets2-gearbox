@@ -1713,6 +1713,12 @@ void Telemetry::on_frame_end()
         // Close the race where the inactive callback arrives after the first
         // generation sample but before this frame's activity check.
         clear_new_input_inactivity();
+        // Consume a newly edited resync token while inactive as a rejected
+        // request; it must not become an accidental delayed acknowledgement
+        // when the semantic device later reactivates.
+        (void)process_gearbox_mode_resync_request(
+            gear_.load(std::memory_order_relaxed),
+            std::fabs(speed_.load(std::memory_order_relaxed)));
         if (!input_inactive_warning_active_)
         {
             log("EcoDrive: semantic input device inactive; automatic control paused.");
@@ -1868,31 +1874,6 @@ void Telemetry::on_frame_end()
         if (throttle_inactive_updates_ >= THROTTLE_DEBOUNCE_DOWN_UPDATES) throttle_active_ = false;
     }
 
-    if (!engine_running_)
-    {
-        if (engine_was_running)
-        {
-            input_device_.cancel_pending_commands();
-            coasting_.reset();
-            shifter_.reset();
-            adaptive_learner_.cancel_observation();
-            minimum_gear_locked_.store(false, std::memory_order_relaxed);
-            minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
-        }
-        // While the engine is off, the SDK still reports the selected gear.
-        // Keep the latest valid forward gear so startup cannot overwrite the
-        // driver's preselected launch gear with the default/configured first.
-        if (current_gear >= 1 && current_gear <= effective_max_gear())
-            selected_start_gear_ = current_gear;
-
-        previous_gear_ = current_gear;
-        previous_cruise_ = cruise;
-        previous_speed_ = speed_abs;
-        speed_delta_ = 0.0f;
-        record_trace_frame("engine_stopped", elapsed_updates);
-        return;
-    }
-
     const int max_gear = effective_max_gear();
     // If EcoDrive attached after the engine was already started and therefore
     // saw no engine-off gear sample, preserve the current game-selected gear.
@@ -1927,6 +1908,31 @@ void Telemetry::on_frame_end()
                 ? "gearbox_mode_resync_required"
                 : "gearbox_mode_resynchronized",
             elapsed_updates);
+        return;
+    }
+
+    if (!engine_running_)
+    {
+        if (engine_was_running)
+        {
+            input_device_.cancel_pending_commands();
+            coasting_.reset();
+            shifter_.reset();
+            adaptive_learner_.cancel_observation();
+            minimum_gear_locked_.store(false, std::memory_order_relaxed);
+            minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
+        }
+        // While the engine is off, the SDK still reports the selected gear.
+        // Keep the latest valid forward gear so startup cannot overwrite the
+        // driver's preselected launch gear with the default/configured first.
+        if (current_gear >= 1 && current_gear <= effective_max_gear())
+            selected_start_gear_ = current_gear;
+
+        previous_gear_ = current_gear;
+        previous_cruise_ = cruise;
+        previous_speed_ = speed_abs;
+        speed_delta_ = 0.0f;
+        record_trace_frame("engine_stopped", elapsed_updates);
         return;
     }
 
