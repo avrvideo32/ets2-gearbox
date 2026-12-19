@@ -151,6 +151,8 @@ int main()
         AdaptiveLearner learner;
         TripTracker tracker;
         Config config;
+        config.shift_logging = false;
+        config.adaptive_learning_enabled = false;
         PowertrainContext context;
         context.rpm_limit = 2300.0f;
         context.grade_percent = 2.0f;
