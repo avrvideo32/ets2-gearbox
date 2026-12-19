@@ -18,6 +18,7 @@ Testing/
 /ecodrive.cfg
 /ecodrive-learning-*.dat
 /ecodrive-trucks.dat
+/ecodrive-pending-saves.dat
 
 # Runtime logs, trace generations and temporary files (including nested paths)
 *.log
