@@ -11,8 +11,8 @@ namespace ecodrive
 {
 
 // Owns module-relative data paths, binary reads, atomic snapshot replacement,
-// and deferred save retries. Serialization/schema interpretation deliberately
-// remains with AdaptiveLearner and TruckKnowledgeCatalog.
+// and crash-recoverable deferred save retries. Serialization/schema
+// interpretation deliberately remains with AdaptiveLearner and TruckKnowledgeCatalog.
 class PersistenceStore
 {
 public:
@@ -40,12 +40,14 @@ public:
         const std::string& path,
         const std::string& contents) const;
 
-    // Save one complete serialized snapshot. Failed writes replace the pending
-    // snapshot for this path; successful writes clear any older pending copy.
+    // Save one complete serialized snapshot. The write-ahead journal is
+    // committed before the destination; failures remain queued for recovery.
     bool save_snapshot(
         const std::string& path,
         const std::string& contents);
 
+    // In-memory queue insertion retained for tests and explicit recovery
+    // injection. Normal profile/catalogue writes must use save_snapshot().
     void remember_pending_snapshot(
         const std::string& path,
         const std::string& contents);
