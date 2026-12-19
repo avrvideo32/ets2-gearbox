@@ -111,6 +111,21 @@ public:
         float throttle,
         float base_floor_rpm) const;
 
+    // Returns a +/-25 RPM maximum borrowed hint for the existing cruise
+    // economy floor. It never mutates local observations or issues a shift.
+    float calculate_borrowed_cruise_rpm_floor_nudge(
+        int current_gear,
+        float speed_delta,
+        float throttle,
+        float cargo_mass_kg,
+        float grade_percent,
+        float cruise_target_mps,
+        float maximum_rpm,
+        float source_confidence,
+        float local_training_progress,
+        std::uint64_t now_unix_seconds,
+        float destination_rpm_scale = 1.0f) const;
+
     bool is_observation_pending() const
     {
         return learning_observation_pending_;

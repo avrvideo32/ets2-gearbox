@@ -49,6 +49,8 @@ struct PowertrainContext
     // Context-specific learned guidance from this exact truck/gearbox card.
     // These are bounded threshold adjustments, never direct shift commands.
     float learned_upshift_rpm_bias{0.0f};
+    // Borrowed profile influence is restricted to the cruise economy floor.
+    float borrowed_cruise_rpm_floor_nudge{0.0f};
     float learned_load_downshift_rpm_bias{0.0f};
     float learned_upshift_confidence{0.0f};
     float learned_downshift_confidence{0.0f};

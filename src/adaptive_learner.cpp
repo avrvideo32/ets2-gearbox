@@ -493,6 +493,169 @@ float AdaptiveLearner::calculate_cruise_rpm_floor(int current_gear, float speed_
     return std::clamp(floor, ECONOMY_FLOOR_MIN_RPM, ECONOMY_FLOOR_MAX_RPM);
 }
 
+float AdaptiveLearner::calculate_borrowed_cruise_rpm_floor_nudge(
+    int current_gear,
+    float speed_delta,
+    float throttle,
+    float cargo_mass_kg,
+    float grade_percent,
+    float cruise_target_mps,
+    float maximum_rpm,
+    float source_confidence,
+    float local_training_progress,
+    std::uint64_t now_unix_seconds,
+    float destination_rpm_scale) const
+{
+    constexpr float MAX_BORROWED_NUDGE_RPM = 25.0f;
+    constexpr float MIN_PRIOR_CONFIDENCE = 0.50f;
+    constexpr float MAX_CARGO_MASS_KG = 1000000.0f;
+    constexpr float GRADE_MATCH_TOLERANCE_PERCENT = 2.5f;
+    constexpr float THROTTLE_MATCH_TOLERANCE = 0.20f;
+    constexpr float CRUISE_TARGET_MATCH_TOLERANCE_MPS = 2.0f;
+    constexpr std::uint64_t MAX_PRIOR_AGE_SECONDS =
+        180ull * 24ull * 60ull * 60ull;
+
+    if (current_gear < 1 ||
+        current_gear + 1 >= static_cast<int>(LEARNING_GEAR_COUNT) ||
+        !std::isfinite(speed_delta) ||
+        !std::isfinite(throttle) || throttle < 0.10f || throttle > 1.0f ||
+        !std::isfinite(cargo_mass_kg) || cargo_mass_kg < 0.0f ||
+        cargo_mass_kg > MAX_CARGO_MASS_KG ||
+        !std::isfinite(grade_percent) || std::fabs(grade_percent) > 25.0f ||
+        !std::isfinite(cruise_target_mps) || cruise_target_mps <= 0.1f ||
+        cruise_target_mps > 100.0f ||
+        !std::isfinite(maximum_rpm) || maximum_rpm < 500.0f ||
+        !std::isfinite(source_confidence) ||
+        source_confidence < MIN_PRIOR_CONFIDENCE ||
+        source_confidence > 1.0f ||
+        !std::isfinite(local_training_progress) ||
+        local_training_progress < 0.0f || local_training_progress >= 1.0f ||
+        !std::isfinite(destination_rpm_scale) ||
+        destination_rpm_scale < 0.90f || destination_rpm_scale > 1.10f ||
+        now_unix_seconds == 0)
+        return 0.0f;
+
+    const std::uint64_t age_seconds_limit = MAX_PRIOR_AGE_SECONDS;
+    const ShiftLearning& learning = learning_for(
+        current_gear, current_gear + 1, throttle, speed_delta);
+    if (learning.attempts < ADAPTIVE_MIN_OBSERVATIONS ||
+        learning.successful > learning.attempts ||
+        learning.last_updated_unix_seconds == 0 ||
+        learning.last_updated_unix_seconds > now_unix_seconds ||
+        !std::isfinite(learning.peak_rpm_after) ||
+        !std::isfinite(learning.average_rpm_after) ||
+        !std::isfinite(learning.minimum_rpm_after) ||
+        learning.peak_rpm_after * destination_rpm_scale > maximum_rpm ||
+        learning.average_rpm_after * destination_rpm_scale > maximum_rpm ||
+        learning.minimum_rpm_after * destination_rpm_scale < 500.0f ||
+        !std::isfinite(learning.sample_quality) ||
+        learning.sample_quality < MIN_PRIOR_CONFIDENCE ||
+        !std::isfinite(learning.average_speed_loss) ||
+        learning.average_speed_loss < 0.0f ||
+        !std::isfinite(learning.average_cargo_mass_kg) ||
+        !std::isfinite(learning.average_grade_percent) ||
+        !std::isfinite(learning.average_throttle) ||
+        !std::isfinite(learning.average_cruise_target_mps) ||
+        !std::isfinite(learning.average_brake) ||
+        !std::isfinite(learning.average_clutch) ||
+        !std::isfinite(learning.average_motor_brake_active) ||
+        !std::isfinite(learning.average_retarder_level) ||
+        learning.average_brake > 0.02f ||
+        learning.average_clutch > 0.05f ||
+        learning.average_motor_brake_active > 0.10f ||
+        learning.average_retarder_level > 0.10f ||
+        static_cast<float>(learning.acknowledgement_failures) >
+            static_cast<float>(learning.attempts) * 0.25f)
+        return 0.0f;
+
+    const std::uint64_t evidence_age =
+        now_unix_seconds - learning.last_updated_unix_seconds;
+    if (evidence_age > age_seconds_limit)
+        return 0.0f;
+
+    const auto cargo_band = [](float mass)
+    {
+        if (mass < 5000.0f) return 0;
+        if (mass < 15000.0f) return 1;
+        if (mass < 25000.0f) return 2;
+        if (mass < 35000.0f) return 3;
+        if (mass < 45000.0f) return 4;
+        return 5;
+    };
+    const auto grade_band = [](float grade)
+    {
+        return grade < -1.0f ? 0 : (grade > 1.0f ? 2 : 1);
+    };
+
+    if (cargo_band(learning.average_cargo_mass_kg) !=
+            cargo_band(cargo_mass_kg) ||
+        grade_band(learning.average_grade_percent) !=
+            grade_band(grade_percent) ||
+        std::fabs(
+            learning.average_grade_percent - grade_percent) >
+            GRADE_MATCH_TOLERANCE_PERCENT ||
+        std::fabs(learning.average_throttle - throttle) >
+            THROTTLE_MATCH_TOLERANCE ||
+        learning.average_cruise_target_mps <= 0.1f ||
+        std::fabs(
+            learning.average_cruise_target_mps - cruise_target_mps) >
+            std::max(
+                CRUISE_TARGET_MATCH_TOLERANCE_MPS,
+                cruise_target_mps * 0.10f))
+        return 0.0f;
+
+    const float bucket_confidence = confidence_at(
+        current_gear, current_gear + 1, throttle, speed_delta,
+        now_unix_seconds);
+    const float evidence_confidence = std::clamp(
+        std::min({
+            source_confidence,
+            bucket_confidence,
+            learning.confidence,
+            learning.sample_quality
+        }),
+        0.0f, 1.0f);
+    // Geometry similarity lowers confidence globally; this additional
+    // pair-specific factor accounts for the ratio scale used to translate
+    // the donor's observed post-shift RPM into the destination transmission.
+    const float ratio_interpretation_confidence = std::clamp(
+        1.0f - std::fabs(destination_rpm_scale - 1.0f) / 0.10f,
+        0.0f, 1.0f);
+    const float confidence =
+        evidence_confidence * ratio_interpretation_confidence;
+    if (confidence < MIN_PRIOR_CONFIDENCE)
+        return 0.0f;
+
+    const float success_rate =
+        static_cast<float>(learning.successful) /
+        static_cast<float>(learning.attempts);
+    float direction = 0.0f;
+    if (success_rate < 0.34f ||
+        learning.average_speed_loss >
+            ADAPTIVE_ACCEPTABLE_SPEED_LOSS + ADAPTIVE_SPEED_LOSS_MARGIN)
+    {
+        direction = 1.0f;
+    }
+    else if (success_rate >= ADAPTIVE_SUCCESS_RATE_FOR_LOWER_FLOOR &&
+             learning.average_speed_loss <=
+                ADAPTIVE_MAX_SPEED_LOSS_FOR_LOWER_FLOOR)
+    {
+        direction = -1.0f;
+    }
+    else
+    {
+        // Ambiguous donor outcomes must not steer the destination profile.
+        return 0.0f;
+    }
+
+    // Local evidence takes over linearly during the destination's warm-up.
+    // The donor is never copied into local counters or local ShiftLearning.
+    const float remaining_warmup_weight =
+        1.0f - std::clamp(local_training_progress, 0.0f, 1.0f);
+    return direction * MAX_BORROWED_NUDGE_RPM *
+        confidence * remaining_warmup_weight;
+}
+
 bool AdaptiveLearner::load_from_stream(std::istream& stream)
 {
     last_load_report_ = {};

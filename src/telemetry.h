@@ -151,6 +151,9 @@ private:
     void close_file_log();
     void write_file_log(const char* message);
     void load_learning_for_truck(const std::string& truck_id);
+    void load_borrowed_prior_for_card(
+        std::size_t destination_card,
+        const TruckKnowledgeSelection& selection);
     void save_learning_for_current_truck();
     void retry_pending_learning_saves(bool force = false);
     void load_truck_knowledge_catalog();
@@ -168,6 +171,10 @@ private:
 
     TripTracker trip_tracker_;
     AdaptiveLearner adaptive_learner_;
+    // Read-only donor evidence. Never saved as the active truck's learner.
+    AdaptiveLearner borrowed_adaptive_prior_;
+    std::size_t borrowed_prior_card_index_ =
+        TruckKnowledgeCatalog::invalid_index();
     CoastingController coasting_;
     Shifter shifter_;
 
