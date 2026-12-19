@@ -280,6 +280,6 @@ int main()
     }
 
     std::cout << "[config-docs] " << settings.size()
-              << " documented defaults and parser ranges match the implementation\n";
+              << " documented defaults/parser ranges and cruise-sailing thresholds match the implementation\n";
     return 0;
 }
