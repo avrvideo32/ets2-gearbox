@@ -64,12 +64,51 @@ The separate physical-pedal throttle channel (`truck.input.throttle`) is optiona
    - A telemetry-only pause is different: while the input device remains active, a temporary missing/stale telemetry interval may preserve an in-flight handoff. Input-device inactivity always abandons it.
    - Multi-gear upshifts use a bounded, ratio-validated burst of two or three `gearup` presses under virtual-clutch hold. `InputDevice` atomically claims the clutch and burst while holding the event mutex, waits 25 ms after the clutch PRESS is emitted, then emits each gear-up PRESS with its normal next-frame RELEASE. A 25 ms inter-pulse delay starts only after each RELEASE is emitted. While active, the burst owns the event stream and blocks other commands, including after the last pulse until Shifter completes or cancels the transaction. Intermediate gear readbacks count as progress only up to the number of pulses actually emitted. After every pulse/release has drained, Shifter allows 45 update-equivalents for delayed final telemetry; if the target is still missing, it releases only its own clutch and completes the remaining adjacent shifts through telemetry acknowledgements. Multi-gear downshifts are not burst: they still wait for each intermediate gear readback, and in-gear coasting rechecks live landing RPM before each remaining downshift. A separate single-step priority slot preserves safe post-neutral cruise recovery while cruise-resume retries are pending. Once telemetry reports a nonzero selected cruise speed, pending resume requests and remaining retries are cancelled; any already-delivered cruise button press is still released on the next input frame.
 
+### Logging and persistence boundaries
+
+`Telemetry` remains responsible for deciding *what* domain data to save and
+when. It serializes `AdaptiveLearner` profiles and `TruckKnowledgeCatalog`
+cards through their existing versioned stream APIs, but it no longer opens
+files, rotates logs, discovers its own DLL path, or owns a map of pending
+serialized writes. The two data families keep separate filenames and keys;
+their schemas and migration readers are deliberately unchanged.
+
+`PersistenceStore` owns the physical I/O boundary. It resolves the directory
+of the module containing EcoDrive (so a renamed DLL still writes beside
+itself), exposes the existing adaptive-profile and truck-catalogue path
+conventions, reads complete binary snapshots, and replaces saved snapshots
+through a sibling temporary file followed by a write-through atomic rename.
+Each temporary file has a process-local unique suffix so concurrent saves do
+not contend for one shared `.tmp` name. Failed replacement removes only the
+temporary file; the previous valid destination is left intact. Deferred
+snapshots are kept by destination path, latest value wins, and retry order is
+stable by path. Telemetry forces a final retry during shutdown.
+
+`FileLogger` owns `ecodrive.log` independently of the SCS logging callback.
+The active file is capped at 8 MiB and the previous generation is retained as
+`ecodrive.log.previous`. Informational messages flush in batches of 16;
+warnings and errors flush immediately, and shutdown always flushes/closes the
+stream. Rotation uses a same-directory replacement and does not delete the
+existing active log or backup if the rename fails. The file logger is
+synchronous and mutex-protected; no background thread or blocking disk work
+was added to the telemetry trace writer.
+
+`FilePathUtils` converts between UTF-8 service paths and native Windows
+wide-character paths. It uses address-based module discovery rather than a
+fixed DLL name and adds the Windows extended-length prefix for long absolute
+paths. The trace recorder uses the same native conversion for trace-file
+rotation so trace captures continue to work from non-ASCII and long plugin
+directories.
+
 ## Source map
 
 | File | Responsibility |
 | --- | --- |
 | `plugin.cpp` | SCS plugin lifecycle and exported entry points. |
-| `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots, frame-end orchestration, configuration events, and logs. |
+| `telemetry.h/.cpp` | Channel subscriptions, telemetry snapshots, frame-end orchestration, configuration events, and service coordination. |
+| `file_logger.h/.cpp` | Bounded `ecodrive.log` output, severity-aware flush policy, one-file rotation, and lifecycle flushing. |
+| `persistence_store.h/.cpp` | UTF-8 module-relative paths, binary reads, atomic snapshot writes, and deferred-write retries. |
+| `file_path_utils.h/.cpp` | Renamed-DLL-safe module discovery and UTF-8/extended-length Windows path conversion. |
 | `input_device.h/.cpp` | Semantic inputs, normal and recovery-priority command queues, clutch-held gear-up burst sequencing, cancellation, and press/release events. |
 | `shifter.h/.cpp` | RPM/load/cruise shift decisions, ratio-backed burst upshifts, acknowledged sequential fallback/downshifts, confirmation, and timeout handling. |
 | `coasting_controller.h/.cpp` | In-gear coasting eligibility and RPM-safe targets, authoritative `SailingPhase` lifecycle, neutral recovery, and manual override handling. |
