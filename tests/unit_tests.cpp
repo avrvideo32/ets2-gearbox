@@ -11269,6 +11269,7 @@ TEST_CASE(shifter_braking_downshifts_into_crawl_using_pedal_throttle_not_cruise_
 TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selected_launch_gear)
 {
     Config config;
+    config.brake_downshift_enabled = false; // isolate the post-stop latch
     Shifter shifter;
     InputDevice input;
     CoastingController coasting;
@@ -12369,7 +12370,6 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
 
-    config.brake_downshift_enabled = false; // isolate the post-stop latch
     for (int i = 0; i < 3; ++i)
         shifter.on_brake_sample(0.5f, config);
 
@@ -12400,7 +12400,7 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
         input, 0, 6, 6, config, coasting, learner, tracker,
         quiet_log, 119.0f, 9.8f, context);
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 3);
+    CHECK_EQ(shifter.requested_gear(), 2);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
