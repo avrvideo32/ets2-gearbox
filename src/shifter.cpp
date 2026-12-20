@@ -63,6 +63,7 @@ constexpr float MANUAL_BRAKE_MIN_SPEED = 4.0f;
 // Service-brake downshifts continue until the standstill controller takes
 // over at the same crawl threshold; do not leave a 1.5-to-0.5 m/s dead band.
 constexpr float BRAKE_DOWNSHIFT_MIN_SPEED_MPS = 0.50f;
+constexpr float BRAKE_NEUTRAL_RECOVERY_MAX_SPEED_MPS = 2.50f;
 constexpr float BRAKE_DOWNSHIFT_MIN_LANDING_RPM = 800.0f;
 // ATS/ETS can report Neutral for part of a sequential transmission transition.
 // Use the normal two-second acknowledgement window, but never send another
@@ -1006,7 +1007,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool brake_neutral_recovery_request =
         g == 0 && !effective_power_request && brake_launch_gear_pending_ &&
         std::isfinite(s) &&
-        std::fabs(s) <= NEUTRAL_COASTING_RESTORE_SPEED;
+        std::fabs(s) <= BRAKE_NEUTRAL_RECOVERY_MAX_SPEED_MPS;
     if (g == 0 && (effective_power_request || brake_neutral_recovery_request))
     {
         standstill_stable_updates_ = 0.0f;
