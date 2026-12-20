@@ -29,6 +29,10 @@ public:
     const std::string& executable_path() const noexcept { return executable_path_; }
 
     std::string log_file_path() const;
+    // Reserves a never-overwritten per-session log under <module>/logs/.
+    // Existing numbered logs determine the next ID, and CREATE_NEW closes
+    // the race between concurrent allocators.
+    std::string create_next_session_log_path() const;
     std::string learning_path_for_id(const std::string& id) const;
     std::string truck_knowledge_path() const;
     std::string pending_journal_path() const;

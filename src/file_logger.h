@@ -27,7 +27,10 @@ public:
     FileLogger& operator=(const FileLogger&) = delete;
     ~FileLogger();
 
-    bool open(const std::string& path, std::uint64_t maximum_bytes);
+    bool open(
+        const std::string& path,
+        std::uint64_t maximum_bytes,
+        bool rotate_on_limit = true);
     bool write(const char* message, FileLogSeverity severity = FileLogSeverity::info);
     void flush();
     void close();
@@ -49,6 +52,7 @@ private:
     std::string last_error_;
     std::uint64_t maximum_bytes_ = 0;
     std::uint64_t bytes_written_ = 0;
+    bool rotate_on_limit_ = true;
     std::size_t buffered_messages_ = 0;
 };
 

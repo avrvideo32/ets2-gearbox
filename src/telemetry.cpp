@@ -358,7 +358,6 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
         config_.truck_knowledge_export_request;
     last_processed_truck_knowledge_reset_request_ =
         config_.truck_knowledge_reset_request;
-    open_file_log();
     input_device_.set_logger([this](const char* message) { this->log(message); });
 
     const char* game_name = params.common.game_name
@@ -367,6 +366,7 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     const char* game_id = params.common.game_id
         ? params.common.game_id
         : "unknown";
+    open_file_log(game_name, game_id, params.common.game_version);
     char game_message[256];
     std::snprintf(
         game_message, sizeof(game_message),
@@ -1146,6 +1146,28 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
             learning_truck_id_.clear();
             learning_file_path_.clear();
             active_truck_card_index_ = TruckKnowledgeCatalog::invalid_index();
+        }
+        if (truck_metadata_ready && file_logger_.is_open())
+        {
+            std::size_t valid_ratios = 0;
+            for (int gear = 1; gear <= detected_forward_gears_; ++gear)
+            {
+                if (powertrain_context_.get_ratio(gear) > 0.0f)
+                    ++valid_ratios;
+            }
+            char session_context[768];
+            std::snprintf(session_context, sizeof(session_context),
+                "EcoDrive: SESSION TRUCK CONTEXT | truck=%s %s | id=%s | forward_gears=%d | valid_ratios=%zu | differential=%.3f | rpm_limit=%.0f | configured_launch_gear=%d | effective_launch_gear=%d | adaptive_learning=%s | local_observations=%llu | local_profile_has_data=%s | cargo_kg=%.0f",
+                truck_brand_.c_str(), truck_name_.c_str(), truck_id_.c_str(),
+                detected_forward_gears_, valid_ratios,
+                powertrain_context_.differential_ratio,
+                powertrain_context_.rpm_limit,
+                config_.takeoff_gear, calculate_dynamic_takeoff_gear(),
+                config_.adaptive_learning_enabled ? "on" : "off",
+                static_cast<unsigned long long>(adaptive_learner_.total_observations()),
+                adaptive_learner_.has_data() ? "yes" : "no",
+                powertrain_context_.cargo_mass_kg);
+            log(session_context);
         }
         if (!truck_message.empty())
             log(truck_message.c_str());
@@ -3180,6 +3202,17 @@ void Telemetry::log(const char* message, FileLogSeverity severity)
     if (!message)
         return;
 
+    session_log_event_count_.fetch_add(1, std::memory_order_relaxed);
+    if (severity != FileLogSeverity::info)
+        session_log_warning_count_.fetch_add(1, std::memory_order_relaxed);
+    if (std::strstr(message, "shift") || std::strstr(message, "SHIFT"))
+        session_log_shift_event_count_.fetch_add(1, std::memory_order_relaxed);
+    if (std::strstr(message, "brake") || std::strstr(message, "BRAKE"))
+        session_log_brake_event_count_.fetch_add(1, std::memory_order_relaxed);
+    if (std::strstr(message, "coast") || std::strstr(message, "COAST") ||
+        std::strstr(message, "sailing") || std::strstr(message, "SAILING"))
+        session_log_coast_event_count_.fetch_add(1, std::memory_order_relaxed);
+
     if (log_)
     {
         if (severity == FileLogSeverity::info)
@@ -3190,32 +3223,106 @@ void Telemetry::log(const char* message, FileLogSeverity severity)
     file_logger_.write(message, severity);
 }
 
-void Telemetry::open_file_log()
+void Telemetry::open_file_log(
+    const char* game_name,
+    const char* game_id,
+    scs_u32_t game_version)
 {
     if (!config_.telemetry_logging && !config_.shift_logging)
         return;
 
-    constexpr std::uint64_t MAXIMUM_LOG_BYTES = 8ull * 1024ull * 1024ull;
-    const std::string path = persistence_store_.log_file_path();
+    constexpr std::uint64_t MAXIMUM_SESSION_LOG_BYTES = 32ull * 1024ull * 1024ull;
+    const std::string path = persistence_store_.create_next_session_log_path();
     if (path.empty())
     {
         if (log_)
             log_(SCS_LOG_TYPE_warning,
-                 "EcoDrive: could not determine plugin DLL directory for ecodrive.log");
+                 "EcoDrive: could not reserve a unique session log under the plugin logs directory.");
         return;
     }
 
-    if (!file_logger_.open(path, MAXIMUM_LOG_BYTES) && log_)
+    if (!file_logger_.open(path, MAXIMUM_SESSION_LOG_BYTES, false))
     {
         const std::string error = file_logger_.last_error();
-        log_(SCS_LOG_TYPE_warning,
-             error.empty() ? "EcoDrive: failed to open ecodrive.log" : error.c_str());
+        if (log_)
+            log_(SCS_LOG_TYPE_warning,
+                 error.empty() ? "EcoDrive: failed to open the session log." : error.c_str());
+        return;
     }
+
+    const std::filesystem::path log_path = native_path_from_utf8(path);
+    session_log_id_ = log_path.stem().u8string();
+    session_log_event_count_.store(0, std::memory_order_relaxed);
+    session_log_shift_event_count_.store(0, std::memory_order_relaxed);
+    session_log_brake_event_count_.store(0, std::memory_order_relaxed);
+    session_log_coast_event_count_.store(0, std::memory_order_relaxed);
+    session_log_warning_count_.store(0, std::memory_order_relaxed);
+
+    const std::time_t now = std::time(nullptr);
+    std::tm local_time{};
+    char timestamp[64] = "unknown";
+    if (localtime_s(&local_time, &now) == 0)
+        std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &local_time);
+
+    char line[768];
+    file_logger_.write("=== ECODRIVE SESSION START ===", FileLogSeverity::warning);
+    std::snprintf(line, sizeof(line),
+        "Session: %s | Started local time: %s", session_log_id_.c_str(), timestamp);
+    file_logger_.write(line, FileLogSeverity::info);
+    std::snprintf(line, sizeof(line),
+        "Plugin build: %s | Game: %s (%s) | SCS game-data version: %u.%u",
+        ECODRIVE_BUILD_ID,
+        game_name ? game_name : "Unknown",
+        game_id ? game_id : "unknown",
+        SCS_GET_MAJOR_VERSION(game_version),
+        SCS_GET_MINOR_VERSION(game_version));
+    file_logger_.write(line, FileLogSeverity::info);
+    file_logger_.write(
+        "Transmission assumption: Sequential (EcoDrive gear commands require Sequential mode).",
+        FileLogSeverity::info);
+    std::snprintf(line, sizeof(line),
+        "Shift config: upshift_rpm=%.0f | downshift_rpm=%.0f | min_upshift_throttle=%.2f | cooldown_ms=%u | max_forward_gear=%d | launch_gear=%d | multi_upshift=%s | multi_upshift_max_gear=%d",
+        config_.upshift_rpm, config_.downshift_rpm,
+        config_.min_upshift_throttle, config_.automatic_shift_cooldown_ms,
+        config_.max_forward_gear, config_.takeoff_gear,
+        config_.multi_upshift_enabled ? "on" : "off",
+        config_.multi_upshift_max_gear);
+    file_logger_.write(line, FileLogSeverity::info);
+    std::snprintf(line, sizeof(line),
+        "Assistance config: brake_downshift=%s | in_gear_coasting=%s | cruise_sailing=%s | grade_detection=%s | load_adaptive=%s | adaptive_learning=%s",
+        config_.brake_downshift_enabled ? "on" : "off",
+        config_.in_gear_coasting_enabled ? "on" : "off",
+        config_.cruise_sailing_enabled ? "on" : "off",
+        config_.grade_detection_enabled ? "on" : "off",
+        config_.load_adaptive_shifting_enabled ? "on" : "off",
+        config_.adaptive_learning_enabled ? "on" : "off");
+    file_logger_.write(line, FileLogSeverity::info);
+    file_logger_.write(
+        "Initial telemetry: waiting for first SCS samples | initial truck identity and learning profile will be recorded when truck configuration arrives.",
+        FileLogSeverity::info);
+    file_logger_.flush();
 }
 
 void Telemetry::close_file_log()
 {
+    if (!file_logger_.is_open())
+        return;
+
+    char summary[512];
+    std::snprintf(summary, sizeof(summary),
+        "EcoDrive: SESSION SUMMARY | id=%s | events=%llu | shift_related=%llu | brake_related=%llu | coast_sailing_related=%llu | warnings_errors=%llu | final_gear=%d | final_speed_mps=%.2f | final_rpm=%.0f",
+        session_log_id_.empty() ? "unknown" : session_log_id_.c_str(),
+        static_cast<unsigned long long>(session_log_event_count_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(session_log_shift_event_count_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(session_log_brake_event_count_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(session_log_coast_event_count_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(session_log_warning_count_.load(std::memory_order_relaxed)),
+        gear_.load(std::memory_order_relaxed),
+        speed_.load(std::memory_order_relaxed),
+        rpm_.load(std::memory_order_relaxed));
+    file_logger_.write(summary, FileLogSeverity::warning);
     file_logger_.close();
+    session_log_id_.clear();
 }
 
 }

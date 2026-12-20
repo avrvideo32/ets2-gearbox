@@ -86,6 +86,97 @@ std::string PersistenceStore::log_file_path() const
     return directory.empty() ? std::string{} : directory + "ecodrive.log";
 }
 
+std::string PersistenceStore::create_next_session_log_path() const
+{
+    if (module_path_.empty())
+        return {};
+
+    const std::filesystem::path module_directory =
+        native_path_from_utf8(module_path_).parent_path();
+    if (module_directory.empty())
+        return {};
+
+    const std::filesystem::path log_directory = module_directory / L"logs";
+    std::error_code error;
+    std::filesystem::create_directories(log_directory, error);
+    if (error || !std::filesystem::is_directory(log_directory, error) || error)
+        return {};
+
+    constexpr wchar_t prefix[] = L"ecodrive";
+    constexpr wchar_t suffix[] = L".log";
+    std::uint64_t maximum_existing_id = 0;
+    std::filesystem::directory_iterator iterator(log_directory, error);
+    if (error)
+        return {};
+
+    for (const auto& entry : iterator)
+    {
+        const std::wstring filename = entry.path().filename().native();
+        if (filename.size() <= 8u + 4u ||
+            filename.compare(0, 8, prefix) != 0 ||
+            filename.compare(filename.size() - 4u, 4u, suffix) != 0)
+            continue;
+
+        const std::size_t digits_begin = 8u;
+        const std::size_t digits_end = filename.size() - 4u;
+        std::uint64_t value = 0;
+        bool valid = true;
+        for (std::size_t index = digits_begin; index < digits_end; ++index)
+        {
+            const wchar_t digit = filename[index];
+            if (digit < L'0' || digit > L'9')
+            {
+                valid = false;
+                break;
+            }
+            const unsigned number = static_cast<unsigned>(digit - L'0');
+            if (value > ((std::numeric_limits<std::uint64_t>::max)() - number) / 10u)
+            {
+                valid = false;
+                break;
+            }
+            value = value * 10u + number;
+        }
+        if (valid)
+            maximum_existing_id = (std::max)(maximum_existing_id, value);
+    }
+    if (error || maximum_existing_id ==
+        (std::numeric_limits<std::uint64_t>::max)())
+        return {};
+
+    std::uint64_t candidate_id = maximum_existing_id + 1u;
+    for (;;)
+    {
+        std::wstring digits = std::to_wstring(candidate_id);
+        if (digits.size() < 3u)
+            digits.insert(0, 3u - digits.size(), L'0');
+        const std::filesystem::path candidate =
+            log_directory / (std::wstring(prefix) + digits + suffix);
+
+        HANDLE reserved = CreateFileW(
+            candidate.c_str(),
+            GENERIC_WRITE,
+            0,
+            nullptr,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        if (reserved != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(reserved);
+            return candidate.u8string();
+        }
+
+        const DWORD last_error = GetLastError();
+        if (last_error != ERROR_FILE_EXISTS &&
+            last_error != ERROR_ALREADY_EXISTS)
+            return {};
+        if (candidate_id == (std::numeric_limits<std::uint64_t>::max)())
+            return {};
+        ++candidate_id;
+    }
+}
+
 std::string PersistenceStore::learning_path_for_id(const std::string& id) const
 {
     return learning_path_from_module_path(id, module_path_);
