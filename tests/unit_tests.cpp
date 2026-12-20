@@ -11265,6 +11265,71 @@ TEST_CASE(shifter_braking_prefers_lowest_ratio_safe_gear_over_economy_landing_fl
     CHECK(input.gear_burst_active());
 }
 
+TEST_CASE(shifter_brake_target_uses_1550_rpm_band_and_current_speed_1650_rpm_ceiling)
+{
+    Config config;
+    config.brake_downshift_threshold = 0.15f;
+    const auto make_cascadia_context = []
+    {
+        PowertrainContext context = standard_powertrain();
+        context.rpm_limit = 1800.0f;
+        context.differential_ratio = 3.55f;
+        context.wheel_radius = 0.51f;
+        context.forward_ratios = {
+            11.52f, 8.51f, 6.05f, 4.38f, 3.20f, 2.29f, 1.95f,
+            1.62f, 1.38f, 1.17f, 1.00f, 0.86f, 0.73f
+        };
+        return context;
+    };
+
+    {
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        const PowertrainContext context = make_cascadia_context();
+        for (int i = 0; i < 3; ++i)
+            shifter.on_brake_sample(0.8f, config);
+
+        // At the log's 17.90 m/s sample, gear 9 is about 1,642 RPM.
+        // Gear 8 is above the 1,650 RPM hard ceiling, so the target must be 9.
+        shifter.update_automatic_shifter(
+            input, 12, 971.0f, 17.90f, -0.02f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 13,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 1, 0.0f, true);
+        CHECK(shifter.is_shift_in_progress());
+        CHECK_EQ(shifter.requested_gear(), 9);
+        CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+        CHECK(input.gear_burst_active());
+        CHECK_EQ(input.gear_burst_steps_remaining(), 3u);
+    }
+
+    {
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        const PowertrainContext context = make_cascadia_context();
+        for (int i = 0; i < 3; ++i)
+            shifter.on_brake_sample(0.8f, config);
+
+        // At 12.39 m/s, gear 7 is about 1,618 RPM while gear 6 is above
+        // 1,650 RPM. Recompute from this current speed, not an extrapolated
+        // future speed based on braking deceleration.
+        shifter.update_automatic_shifter(
+            input, 10, 971.0f, 12.39f, -0.08f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 13,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 1, 0.0f, true);
+        CHECK(shifter.is_shift_in_progress());
+        CHECK_EQ(shifter.requested_gear(), 7);
+        CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+        CHECK(input.gear_burst_active());
+        CHECK_EQ(input.gear_burst_steps_remaining(), 3u);
+    }
+}
+
 TEST_CASE(shifter_braking_downshifts_into_crawl_using_pedal_throttle_not_cruise_demand)
 {
     Config config;
@@ -16024,6 +16089,42 @@ TEST_CASE(input_device_gear_burst_validates_steps_and_serializes_clutch_press_ga
     input.set_clutch_hold(false);
     CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(input.gear_commands_idle());
+}
+
+TEST_CASE(input_device_gear_down_burst_emits_geardown_pulses_and_preserves_clutch_release)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    InputDevice input;
+    input.set_time_source(clock);
+    CHECK(input.request_gear_burst(InputDevice::Command::gear_down, 3));
+    CHECK(input.is_clutch_held());
+
+    scs_input_event_t event{};
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch PRESS
+
+    for (unsigned pulse = 0; pulse < 3; ++pulse)
+    {
+        clock->advance(std::chrono::milliseconds(25));
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u); // geardown PRESS
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u); // geardown RELEASE
+        CHECK_EQ(event.value_bool.value, 0);
+    }
+
+    CHECK(input.gear_burst_pulses_complete());
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 3u);
+    CHECK(input.gear_burst_active());
+
+    input.complete_gear_burst();
+    input.set_clutch_hold(false);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch RELEASE
     CHECK_EQ(event.value_bool.value, 0);
     CHECK(input.gear_commands_idle());
 }
