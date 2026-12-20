@@ -11270,6 +11270,7 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
 {
     Config config;
     config.brake_downshift_enabled = false; // isolate the post-stop latch
+    config.brake_downshift_threshold = 0.15f;
     Shifter shifter;
     InputDevice input;
     CoastingController coasting;
@@ -11317,6 +11318,9 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
         shifter.on_brake_sample(0.8f, config, 1.0f);
     for (const float speed : {8.0f, 4.0f, 1.0f, 0.2f})
     {
+        // Brake telemetry is sampled continuously by the game, not just once
+        // when the pedal is first pressed.
+        shifter.on_brake_sample(0.8f, config, 1.0f);
         shifter.update_automatic_shifter(
             input, 7, 1200.0f, speed, 0.0f, 0.0f, 0.0f,
             false, 0.0f, false, 1, false, 6,
