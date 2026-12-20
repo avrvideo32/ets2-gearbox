@@ -13760,13 +13760,13 @@ TEST_CASE(shifter_does_not_upshift_on_simulated_throttle_without_pedal_input)
     AdaptiveLearner learner;
     const PowertrainContext context = standard_powertrain();
     CHECK(coasting.start_coasting(
-        4, 15.0f, 1500.0f, 1, 6, config, context, quiet_log));
+        6, 18.0f, 1200.0f, 1, 6, config, context, quiet_log));
 
     // ATS can report residual/effective throttle while the actual pedal is at
     // zero. During an active in-gear coast phase it must not cause an upshift
     // that restarts gear hunting.
     shifter.update_automatic_shifter(
-        input, 4, 1500.0f, 15.0f, 0.05f, 0.35f, 0.0f,
+        input, 6, 1200.0f, 18.0f, 0.05f, 0.35f, 0.0f,
         false, 0.0f, false, 1, false, 6,
         config, coasting, learner, quiet_log, context,
         1.0f, 0.0f, 1, 0.0f, true);
