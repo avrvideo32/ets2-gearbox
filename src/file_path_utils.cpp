@@ -23,7 +23,7 @@ std::wstring wide_from_utf8(const std::string& value)
     if (required <= 0)
         return {};
 
-    std::wstring result(static_cast<std::size_t>(required), L'\\0');
+    std::wstring result(static_cast<std::size_t>(required), L'\0');
     if (MultiByteToWideChar(
             CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
             static_cast<int>(value.size()), result.data(), required) != required)
@@ -43,7 +43,7 @@ std::string utf8_from_wide(const std::wstring& value)
     if (required <= 0)
         return {};
 
-    std::string result(static_cast<std::size_t>(required), '\\0');
+    std::string result(static_cast<std::size_t>(required), '\0');
     if (WideCharToMultiByte(
             CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
             static_cast<int>(value.size()), result.data(), required,
@@ -82,7 +82,7 @@ std::string module_path_from_handle(HMODULE module)
     if (!module)
         return {};
 
-    std::wstring buffer(32768, L'\\0');
+    std::wstring buffer(32768, L'\0');
     const DWORD length = GetModuleFileNameW(
         module, buffer.data(), static_cast<DWORD>(buffer.size()));
     if (length == 0 || length >= buffer.size())
