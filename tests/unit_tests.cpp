@@ -11194,6 +11194,76 @@ TEST_CASE(shifter_requests_brake_downshift_after_brake_debounce)
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
 }
 
+TEST_CASE(shifter_brake_downshift_cooldown_is_armed_after_confirmation)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 20.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 5);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 20.0f, context);
+
+    const auto update_gear_five = [&]()
+    {
+        shifter.update_automatic_shifter(
+            input, 5, 1600.0f, 20.0f, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context);
+    };
+
+    // The confirmed 6 -> 5 shift starts a 25-update ATS engagement settle.
+    update_gear_five();
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    shifter.on_rpm_tick(24.0f);
+    update_gear_five();
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    shifter.on_rpm_tick(1.0f);
+    update_gear_five();
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+}
+
 TEST_CASE(shifter_braking_prefers_lowest_ratio_safe_gear_over_economy_landing_floor)
 {
     Config config;
@@ -12459,33 +12529,61 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     for (int i = 0; i < 60; ++i)
         shifter.on_brake_sample(0.5f, config, 1.0f);
 
+    const auto update_at_gear = [&](int gear, float speed)
+    {
+        shifter.update_automatic_shifter(
+            input, gear, 1600.0f, speed, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 2, 0.0f, true);
+    };
+    const auto consume_geardown = [&]()
+    {
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u);
+        CHECK_EQ(event.value_bool.value, 0);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_not_found);
+    };
+    const auto wait_for_brake_settle = [&](int gear, float speed)
+    {
+        // The intermediate gear acknowledgement must not cause an immediate
+        // next geardown. The separate brake timer expires only after 25 updates.
+        update_at_gear(gear, speed);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_not_found);
+        shifter.on_rpm_tick(24.0f);
+        update_at_gear(gear, speed);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_not_found);
+        shifter.on_rpm_tick(1.0f);
+        update_at_gear(gear, speed);
+        consume_geardown();
+    };
+
     shifter.update_automatic_shifter(
         input, 6, 1600.0f, 10.0f, 0.0f, 0.0f, 0.0f,
         false, 0.0f, false, 1, false, 6,
         config, coasting, learner, quiet_log, context,
         1.0f, 0.0f, 2, 0.0f, true);
 
-    // At this road speed the selected 2nd launch gear is RPM-safe. EcoDrive
-    // may therefore request the full 6 -> 2 multi-downshift, but every
-    // intermediate gear must still be individually acknowledged.
+    // From 6th at 10 m/s the selected 2nd launch gear is RPM-safe.
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 2);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+    consume_geardown();
 
-    // First downshift pulse.
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
-    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
-
-    // ATS can briefly report Neutral during the sequential transmission
-    // change. This must not cancel the requested brake downshift.
+    // ATS briefly reports Neutral during the sequential transmission change.
     shifter.on_gear_update(
         input, 0, 6, 6, config, coasting, learner, tracker,
         quiet_log, 119.0f, 9.8f, context);
@@ -12495,50 +12593,37 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 
-    // The following forward-gear readback is interpreted relative to 6th,
-    // allowing gear 5 to acknowledge the first step and queue the next pulse.
+    // Gear 5 acknowledges the first adjacent step. EcoDrive waits before 5->4.
     shifter.on_gear_update(
         input, 5, 0, 6, config, coasting, learner, tracker,
         quiet_log, 1.0f, 9.5f, context);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(shifter.is_shift_in_progress());
+    wait_for_brake_settle(5, 9.5f);
 
-    // Gear 4 acknowledgement schedules the next pulse.
+    // Each subsequent step gets its own fresh settle window as well.
     shifter.on_gear_update(
-        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
+        input, 4, 5, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 9.0f, context);
+    wait_for_brake_settle(4, 9.0f);
 
     shifter.on_gear_update(
-        input, 3, 4, 6, config, coasting, learner, tracker, quiet_log);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK_EQ(event.value_bool.value, 1);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
+        input, 3, 4, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 8.5f, context);
+    wait_for_brake_settle(3, 8.5f);
+
     shifter.on_gear_update(
-        input, 2, 3, 6, config, coasting, learner, tracker, quiet_log);
+        input, 2, 3, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 8.0f, context);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(tracker.metrics().total_shifts, 4u);
     CHECK_EQ(tracker.metrics().automatic_downshifts, 4u);
+
+    // The final confirmation also starts a post-shift settle window.
+    update_at_gear(2, 8.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_abandons_brake_shift_if_neutral_readback_persists_beyond_grace)
