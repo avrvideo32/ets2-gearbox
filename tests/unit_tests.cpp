@@ -11312,7 +11312,8 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
 
     // Brake while moving. The driver releases the pedal only after reaching
     // zero speed, then waits without throttle or brake for the light to change.
-    shifter.on_brake_sample(0.6f, config, 6.0f);
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.6f, config, 6.0f);
     shifter.update_automatic_shifter(
         input, 7, 1200.0f, 8.0f, 0.0f, 0.0f, 1.0f,
         false, 0.0f, false, 1, false, 6,
