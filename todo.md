@@ -1,12 +1,23 @@
 # EcoDrive TODO — codebase and latest-log audit
 
 Audit date: 2026-12-20  
-Current source reviewed: `main` at `da8b080185fcf4e3eae851dab1b702360c9fb986` (PR #108 merged).  
-Latest log reviewed: `atsecodrive.log` (ATS; Volvo VNL 2014; 10 forward gears; all 10 ratios valid).  
+Current source reviewed: `main` at `5ce537b55090f2a757b6947b96e0710c973f59d5` (latest commit adds `ecodrivea3.log`).  
+Latest log reviewed: `ecodrivea3.log` (ATS; Freightliner Cascadia 2019; 13 forward gears; 18,575 kg cargo).  
 PR #45 trace capture and PR #46 injectable clocks are merged; their Debug/Release CI checks passed. The JSONL replay reader/driver remains open. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
-## Latest ATS trip review: `ecodrivea2.log` — RPM hunting and loaded upshift hold
+## Latest ATS trip review: `ecodrivea3.log` — service braking and stale startup gear
+
+- **Trip context:** ATS 1.55.2.2s, Freightliner Cascadia 2019, 13 forward gears with contiguous ratio telemetry, 18,575 kg cargo. The 194.9 km session recorded 192 shifts, 1,157 RPM average and 35.0 L/100 km. Gearup/geardown semantic inputs were active and acknowledged; this is not the earlier ATS controls-profile problem.
+- **Brake detection was present, but the service-brake window ended too early:** the log includes multiple BRAKE downshifts, so the brake channel and debounce work. The old implementation stopped issuing service-brake shifts below 4.0 m/s (14.4 km/h) and required at least 1,200 RPM landing. It also gated on simulated throttle, which can still contain cruise-control demand while the physical accelerator pedal is released. This can leave the truck in a tall gear as it crawls to a stop.
+- **Code correction in PR #110:** use the physical accelerator-pedal sample for service-brake gating (falling back to effective throttle when the optional pedal sample is unavailable/stale); continue service-brake downshifts down to 1.5 m/s; require a verified destination ratio with predicted landing RPM at least `max(800, downshift_rpm - 100)`; retain the configured engine RPM ceiling. Brake downshifts now take priority over the short shared load-shift cooldown. Retarder downshift speed/RPM protections remain unchanged.
+- **Confirmed repeated stop-gear correction:** ATS reported gear 10 while the engine was off. Telemetry retained that as `selected_start_gear_` for the whole session, and Shifter reused it as the desired gear on later standstill/Neutral stops. After a later Neutral restore, the controller repeatedly attempted 7→8→9→10 and then further corrections, with driver/game readbacks cancelling commands and two shift timeouts (both requested 5→6). The engine-off selection is now consumed once the game acknowledges that gear or the truck moves away from standstill; later stops respect the current selected gear.
+- **One interrupted brake transaction:** a BRAKE 11→9 request was cancelled after telemetry changed to Neutral. The log cannot establish whether the Neutral selection was a driver input or a game-side transition. Preserve the existing manual-override behavior rather than fighting an external gear selection; validate this transition in-game.
+- **Cruise-sailing note:** the log also shows long Neutral/Automatic handoff waits until a pedal request. This is consistent with the default `cruise_sailing_exit_on_brake=false`; brake-only exits remain opt-in. Enable that setting only when the driver wants service-brake application itself to exit Neutral sailing.
+- **Automated regression coverage added:** low-speed service-brake downshift with cruise-requested simulated throttle but released physical pedal; one-shot engine-off startup gear followed by a later Neutral stop in a different gear. The expanded PR still requires fresh Windows Debug/Release and CTest validation; the earlier upshift-only revision passed CI run #942.
+- **In-game follow-up:** confirm that service braking now downshifts during the crawl phase without over-revving, and that later stops no longer force the initial engine-off gear. Also identify whether the Neutral readback during the interrupted 11→9 brake transaction was driver-selected.
+
+## Prior ATS trip review: `ecodrivea2.log` — RPM hunting and loaded upshift hold
 
 - **ATS input now works:** after replacing the active ATS `controls.sii` with the working ETS profile, EcoDrive's `gearup` and `geardown` events are acknowledged by gear telemetry. Truck identification and all 10 forward ratios are valid. The earlier ATS semantic-input-profile problem is resolved.
 - **Trip context:** the completed run covered 258.0 km with a 17,350 kg cargo load in the 10-speed Volvo VNL 2014. The trip summary recorded 103 shifts and an average of 1,305 RPM.
