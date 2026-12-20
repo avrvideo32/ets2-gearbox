@@ -1146,7 +1146,7 @@ void CoastingController::update_restore_logic(
         requested_gear = next_gear;
         shift_purpose = ShiftPurpose::restore;
         shift_wait_updates = 0;
-        restore_wait_updates_ = config.restore_wait_updates;
+        restore_wait_updates_ = static_cast<float>(config.restore_wait_updates);
         restore_pending_gear_ = requested_gear;
         restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;
 
