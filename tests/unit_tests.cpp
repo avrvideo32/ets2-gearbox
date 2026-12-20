@@ -1725,8 +1725,8 @@ TEST_CASE(telemetry_preserves_the_gear_selected_while_engine_is_off)
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
 
-    // Later the driver/game stops in Neutral, then selects seventh gear.
-    // EcoDrive must not try to return to the original startup gear (third).
+    // Later the driver stops in Neutral, then the game reports seventh gear
+    // for the next launch. The session launch preference must still be third.
     for (int i = 0; i < 7; ++i)
     {
         clock->advance(std::chrono::milliseconds(16));
@@ -1736,14 +1736,25 @@ TEST_CASE(telemetry_preserves_the_gear_selected_while_engine_is_off)
         CHECK(fixture.host.emit_frame_end());
     }
 
-    clock->advance(std::chrono::milliseconds(16));
-    fixture.emit_required_samples(
-        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 7, 0.0f);
-    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
-    CHECK(fixture.host.emit_frame_end());
+    // Wait for the normal stable-standstill debounce while the game reports 7th.
+    for (int i = 0; i < 7; ++i)
+    {
+        clock->advance(std::chrono::milliseconds(16));
+        fixture.emit_required_samples(
+            900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 7, 0.0f);
+        CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+        CHECK(fixture.host.emit_frame_end());
+    }
     CHECK_EQ(
         poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_not_found);
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 0);
 }
 
 TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_channels)
@@ -10565,7 +10576,7 @@ TEST_CASE(shifter_corrects_stopped_high_gear_one_acknowledged_step_at_a_time)
     CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
 }
 
-TEST_CASE(shifter_post_neutral_stop_uses_configured_takeoff_not_stale_startup_gear)
+TEST_CASE(shifter_post_neutral_stop_uses_session_startup_gear_not_configured_takeoff)
 {
     Config config;
     config.takeoff_gear = 2;
@@ -10573,6 +10584,7 @@ TEST_CASE(shifter_post_neutral_stop_uses_configured_takeoff_not_stale_startup_ge
     InputDevice input;
     CoastingController coasting;
     AdaptiveLearner learner;
+    TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
 
     const auto update = [&](int gear)
@@ -10580,12 +10592,11 @@ TEST_CASE(shifter_post_neutral_stop_uses_configured_takeoff_not_stale_startup_ge
         shifter.update_automatic_shifter(
             input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
             false, 0.0f, false, 2, false, 6, config, coasting,
-            learner, quiet_log, context, 6.0f, -1.0f, 10);
+            learner, quiet_log, context, 6.0f, -1.0f, 3);
     };
 
-    // The truck reaches a stable stop through Neutral. The stale engine-off
-    // startup snapshot says tenth, but the configured/load-adjusted launch
-    // gear for this stop is second.
+    // A later Neutral stop must still use the third-gear launch preference
+    // captured before startup, even though takeoff_gear is configured as 2.
     update(0);
     CHECK(!shifter.is_shift_in_progress());
     update(5);
@@ -10600,6 +10611,18 @@ TEST_CASE(shifter_post_neutral_stop_uses_configured_takeoff_not_stale_startup_ge
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 1u);
     CHECK(event.value_bool.value != 0);
+
+    // Continue one acknowledged step at a time until the session launch gear
+    // (3rd) is reached; configured takeoff gear (2nd) must not be used.
+    CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(
+        input, 4, 5, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 0.0f, context);
+    update(4);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 3);
 }
 
 TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
@@ -10636,7 +10659,7 @@ TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
     CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 3);
 }
 
-TEST_CASE(shifter_standstill_neutral_stop_uses_configured_gear_not_engine_off_selection)
+TEST_CASE(shifter_standstill_neutral_stop_uses_session_launch_selection)
 {
     Config config;
     config.takeoff_gear = 2;
@@ -10653,7 +10676,7 @@ TEST_CASE(shifter_standstill_neutral_stop_uses_configured_gear_not_engine_off_se
         shifter.update_automatic_shifter(
             input, gear, 900.0f, speed, 0.0f, 0.0f, 1.0f,
             false, 0.0f, false, 2, false, 6, config, coasting,
-            learner, quiet_log, context, 6.0f, 0.0f, 6);
+            learner, quiet_log, context, 6.0f, 0.0f, 4);
     };
     const auto acknowledge = [&](int from, int to, float speed)
     {
@@ -10676,8 +10699,8 @@ TEST_CASE(shifter_standstill_neutral_stop_uses_configured_gear_not_engine_off_se
         acknowledge(from, to, 0.8f);
     };
 
-    // ETS2 reports Neutral at a later stop. Use the configured second-gear
-    // takeoff target, not the deliberately stale sixth-gear startup selection.
+    // ETS2 reports Neutral at a later stop. Keep the session's fourth-gear
+    // launch choice rather than falling back to configured takeoff gear 2.
     update(0, 0.20f);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(
@@ -10692,18 +10715,11 @@ TEST_CASE(shifter_standstill_neutral_stop_uses_configured_gear_not_engine_off_se
     expect_down_pulse(5, 4);
 
     update(4, 0.80f);
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 3);
-    expect_down_pulse(4, 3);
-
-    update(3, 0.90f);
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 2);
-    expect_down_pulse(3, 2);
-
-    update(2, 1.00f);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
@@ -10907,6 +10923,54 @@ TEST_CASE(shifter_honors_engine_off_launch_gear_through_initial_low_speed_crawl)
     update(3, 1.0f);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_does_not_override_managed_neutral_coast_recovery_with_session_launch_gear)
+{
+    Config config;
+    config.cruise_sailing_resume_cruise_after_demand = false;
+    InputDevice input;
+    CoastingController coasting;
+    Shifter shifter;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    CHECK(coasting.start_cruise_sailing(
+        input, 6, 23.5f, 1300.0f, 22.0f, config, quiet_log));
+    coasting.on_shift_confirmed(
+        input, ShiftPurpose::neutralize, 0, 6, config, quiet_log);
+    CHECK(coasting.is_cruise_sailing());
+
+    // The managed sailing restore chooses a ratio-safe cruising gear.
+    coasting.start_restore_if_needed(
+        input, 0, 23.5f, 0.20f, false, true, false,
+        1, 6, config, quiet_log, context, true, false,
+        "session launch separation test");
+    const int cruise_recovery_gear = coasting.restore_target_gear();
+    CHECK(cruise_recovery_gear >= 1);
+    complete_restore_with_fresh_clutch_readback(
+        coasting, input, cruise_recovery_gear, 6, 23.5f,
+        config, quiet_log);
+    CHECK(coasting.is_post_neutral_recovery());
+    CHECK(coasting.is_cruise_sailing_recovery());
+
+    // Even if speed has fallen into the standstill band, the speed-matched
+    // Neutral-coasting recovery owns this launch; the fixed session gear 3
+    // must not replace its restored gear.
+    const float low_speed = 0.20f;
+    const float low_speed_rpm =
+        context.calculate_engine_rpm(cruise_recovery_gear, low_speed);
+    shifter.update_automatic_shifter(
+        input, cruise_recovery_gear, low_speed_rpm, low_speed,
+        0.0f, 0.0f, 0.0f, false, 0.0f, false, 2, false, 6,
+        config, coasting, learner, quiet_log, context,
+        6.0f, -1.0f, 3);
+
+    CHECK(!shifter.is_shift_in_progress());
+    scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_not_found);
@@ -15962,6 +16026,7 @@ TEST_CASE(cruise_sailing_phase_machine_has_one_authoritative_restore_path)
         input, 0, 23.5f, 0.20f, false, true, false,
         1, 6, config, quiet_log, context, true, true,
         "phase-machine regression test");
+    CHECK(coasting.is_cruise_sailing_recovery());
     CHECK_EQ(
         coasting.sailing_phase(),
         ecodrive::SailingPhase::automatic_selection_pending);
@@ -15993,6 +16058,7 @@ TEST_CASE(cruise_sailing_phase_machine_has_one_authoritative_restore_path)
     CHECK(!coasting.is_restore_in_progress());
     CHECK(!coasting.is_automatic_gearbox_handoff());
     CHECK(coasting.is_post_neutral_recovery());
+    CHECK(coasting.is_cruise_sailing_recovery());
     CHECK(!input.is_clutch_held());
 }
 
