@@ -1845,11 +1845,16 @@ void Telemetry::on_frame_end()
             minimum_gear_locked_.store(false, std::memory_order_relaxed);
             minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
         }
-        // While the engine is off, the SDK still reports the selected gear.
-        // Keep the latest valid forward gear so startup cannot overwrite the
-        // driver's preselected launch gear with the default/configured first.
-        if (current_gear >= 1 && current_gear <= effective_max_gear())
+        // The session launch preference survives an engine stop/restart.
+        // While the engine is off, only a new gear readback (or the absence
+        // of any previous selection) changes that preference; an unchanged
+        // tall gear at a red light must not replace the original launch gear.
+        if (current_gear >= 1 &&
+            current_gear <= effective_max_gear() &&
+            (selected_start_gear_ == 0 || current_gear != previous_gear_))
+        {
             selected_start_gear_ = current_gear;
+        }
 
         previous_gear_ = current_gear;
         previous_cruise_ = cruise;
