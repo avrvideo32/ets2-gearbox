@@ -567,6 +567,7 @@ void Shifter::on_rpm_tick(float elapsed_updates)
     const float elapsed = std::max(0.0f, elapsed_updates);
     auto decay = [elapsed](float& timer) { timer = std::max(0.0f, timer - elapsed); };
     decay(post_shift_drive_grace_updates_);
+    decay(brake_downshift_cooldown_updates_);
     decay(load_downshift_cooldown_updates_);
     decay(load_downshift_upshift_block_updates_);
     decay(retarder_downshift_cooldown_updates_);
@@ -956,6 +957,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 {
     last_effective_clutch_ = std::isfinite(clutch)
         ? std::clamp(clutch, 0.0f, 1.0f) : 1.0f;
+    last_engine_rpm_ = std::isfinite(r) && r >= 0.0f ? r : 0.0f;
+    last_driver_clutch_input_ =
+        std::isfinite(driver_clutch_input) &&
+                driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
+            ? driver_clutch_input
+            : -1.0f;
     if (coasting.is_automatic_gearbox_handoff() ||
         coasting.is_cruise_resume_pending())
     {
@@ -971,7 +978,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
     const bool effective_power_request = t > THROTTLE_RELEASE_THRESHOLD;
     const bool manual_brake_active = is_brake_active();
-    const float brake_launch_accelerator_input =
+    // Use the physical accelerator pedal for driver-intent decisions. ATS can
+    // briefly report rev-match/engine torque as simulated throttle even while
+    // the pedal is released; fall back to the effective channel only when the
+    // optional pedal channel is genuinely unavailable.
+    const float driver_throttle_input =
         driver_throttle_available && std::isfinite(driver_throttle) &&
                 driver_throttle >= 0.0f && driver_throttle <= 1.0f
             ? driver_throttle
@@ -979,7 +990,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // Clear the latched brake-stop request only for a real accelerator-pedal
     // input. Effective torque can remain non-zero from cruise/engine control
     // even while the driver's physical throttle pedal is released.
-    if (brake_launch_accelerator_input > THROTTLE_RELEASE_THRESHOLD)
+    if (driver_throttle_input > THROTTLE_RELEASE_THRESHOLD)
     {
         brake_launch_gear_pending_ = false;
         brake_held_updates_ = 0.0f;
@@ -989,20 +1000,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
             ? driver_clutch_input
             : clutch;
-    const float braking_throttle =
-        driver_throttle_available && std::isfinite(driver_throttle) &&
-                driver_throttle >= 0.0f && driver_throttle <= 1.0f
-            ? driver_throttle
-            : t;
-    // Only use the physical pedal to suppress coast-induced upshift hunting
-    // while the in-gear coasting controller owns the current phase. Normal
-    // driven and cruise-controlled shifts retain the game's effective demand.
-    const float upshift_throttle =
-        coasting.is_in_gear_coasting() &&
-                driver_throttle_available && std::isfinite(driver_throttle) &&
-                driver_throttle >= 0.0f && driver_throttle <= 1.0f
-            ? driver_throttle
-            : t;
+    const float braking_throttle = driver_throttle_input;
+    // Shift thresholds must follow pedal intent, not ATS rev-match torque.
+    // Use the same pedal-or-fallback value in every phase, including just
+    // after a coasting downshift has completed its controller phase.
+    const float upshift_throttle = driver_throttle_input;
     const bool brake_downshift_auto_clutch_override =
         config.brake_downshift_enabled &&
         manual_brake_active &&
@@ -1014,13 +1016,13 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         brake_downshift_ratio_warning_active_ = false;
     const bool brake_launch_waiting_for_crawl =
         g == 0 && brake_launch_gear_pending_ &&
-        brake_launch_accelerator_input <= THROTTLE_RELEASE_THRESHOLD;
+        driver_throttle_input <= THROTTLE_RELEASE_THRESHOLD;
     const bool brake_neutral_recovery_request =
         brake_launch_waiting_for_crawl && std::isfinite(s) &&
         std::fabs(s) <= BRAKE_NEUTRAL_RECOVERY_MAX_SPEED_MPS;
     const bool regular_neutral_restore_request =
         (effective_power_request ||
-         brake_launch_accelerator_input > THROTTLE_RELEASE_THRESHOLD) &&
+         driver_throttle_input > THROTTLE_RELEASE_THRESHOLD) &&
         !brake_launch_waiting_for_crawl;
     if (g == 0 && (regular_neutral_restore_request || brake_neutral_recovery_request))
     {
@@ -1204,8 +1206,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (shift_in_progress_)
         return;
 
+    // `throttle_active` is derived from the game's effective signal and can
+    // be raised by rev-match blips. Driver intent is authoritative here.
+    (void)throttle_active;
     const bool is_coasting =
-        !throttle_active && !effective_power_request && !manual_brake_active;
+        driver_throttle_input <= THROTTLE_RELEASE_THRESHOLD &&
+        !manual_brake_active;
 
     // Only the first engine start receives this low-speed recovery grace.
     // Later ordinary red-light launches use the same session target, but only
@@ -1448,7 +1454,16 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         brake_neutral_readback_pending_ = false;
         brake_neutral_last_forward_gear_ = 0;
         brake_neutral_readback_updates_ = 0.0f;
-        load_downshift_cooldown_updates_ = cooldown_updates;
+        if (purpose == ShiftPurpose::brake_downshift)
+        {
+            brake_downshift_cooldown_updates_ = std::max(
+                brake_downshift_cooldown_updates_, cooldown_updates);
+            brake_downshift_step_pending_ = false;
+        }
+        else
+        {
+            load_downshift_cooldown_updates_ = cooldown_updates;
+        }
         set_multi_shift_active(steps > 1, g);
 
         if (block_upshifts)
@@ -1517,6 +1532,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (config.brake_downshift_enabled &&
         manual_brake_active &&
         braking_throttle < 0.10f &&
+        brake_downshift_cooldown_updates_ <= 0.0f &&
+        !brake_downshift_step_pending_ &&
         s >= BRAKE_DOWNSHIFT_MIN_SPEED_MPS &&
         g > 1)
     {
