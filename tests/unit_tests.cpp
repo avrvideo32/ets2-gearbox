@@ -11314,7 +11314,7 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
     // Model a real braking event: establish the brake debounce, decelerate
     // through the moving-speed range, reach a confirmed stop, then release.
     // 0.6 is below the configured service-brake activation threshold.
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 60; ++i)
         shifter.on_brake_sample(0.8f, config, 1.0f);
     for (const float speed : {8.0f, 4.0f, 1.0f, 0.2f})
     {
