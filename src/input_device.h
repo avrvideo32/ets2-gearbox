@@ -193,6 +193,9 @@ namespace ecodrive
             pulses_complete
         };
         GearBurstStage gear_burst_stage_ = GearBurstStage::idle;
+        // Protected by event_mutex_; direction determines which gear input
+        // every pulse and its matching release must use.
+        Command gear_burst_command_ = Command::none;
         std::atomic<bool> gear_burst_active_{false};
         std::atomic<bool> gear_burst_pulses_complete_{false};
         std::atomic<unsigned> gear_burst_steps_remaining_{0};
