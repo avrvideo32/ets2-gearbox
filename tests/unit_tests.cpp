@@ -10565,6 +10565,43 @@ TEST_CASE(shifter_corrects_stopped_high_gear_one_acknowledged_step_at_a_time)
     CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
 }
 
+TEST_CASE(shifter_post_neutral_stop_uses_configured_takeoff_not_stale_startup_gear)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    const auto update = [&](int gear)
+    {
+        shifter.update_automatic_shifter(
+            input, gear, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 2, false, 6, config, coasting,
+            learner, quiet_log, context, 6.0f, -1.0f, 10);
+    };
+
+    // The truck reaches a stable stop through Neutral. The stale engine-off
+    // startup snapshot says tenth, but the configured/load-adjusted launch
+    // gear for this stop is second.
+    update(0);
+    CHECK(!shifter.is_shift_in_progress());
+    update(5);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::automatic);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+}
+
 TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
 {
     Config config; config.takeoff_gear = 2;
