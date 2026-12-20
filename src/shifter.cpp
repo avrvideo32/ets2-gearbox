@@ -1012,12 +1012,17 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         player_clutch_input <= 0.10f;
     if (!manual_brake_active)
         brake_downshift_ratio_warning_active_ = false;
-    const bool brake_neutral_recovery_request =
+    const bool brake_launch_waiting_for_crawl =
         g == 0 && brake_launch_gear_pending_ &&
-        brake_launch_accelerator_input <= THROTTLE_RELEASE_THRESHOLD &&
-        std::isfinite(s) &&
+        brake_launch_accelerator_input <= THROTTLE_RELEASE_THRESHOLD;
+    const bool brake_neutral_recovery_request =
+        brake_launch_waiting_for_crawl && std::isfinite(s) &&
         std::fabs(s) <= BRAKE_NEUTRAL_RECOVERY_MAX_SPEED_MPS;
-    if (g == 0 && (effective_power_request || brake_neutral_recovery_request))
+    const bool regular_neutral_restore_request =
+        (effective_power_request ||
+         brake_launch_accelerator_input > THROTTLE_RELEASE_THRESHOLD) &&
+        !brake_launch_waiting_for_crawl;
+    if (g == 0 && (regular_neutral_restore_request || brake_neutral_recovery_request))
     {
         standstill_stable_updates_ = 0.0f;
         if (!shift_in_progress_ && !coasting.is_restore_in_progress())
@@ -1031,7 +1036,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             coasting.start_restore_if_needed(
                 input, g, s, t,
                 brake_neutral_recovery_request ? false : cruise,
-                brake_neutral_recovery_request ? false : effective_power_request,
+                brake_neutral_recovery_request ? false : regular_neutral_restore_request,
                 shift_in_progress_,
                 brake_neutral_recovery_request ? 1 : minimum_gear,
                 effective_max_gear, config, logger, context,
