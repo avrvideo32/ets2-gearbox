@@ -1512,10 +1512,21 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         ? std::max(normal_upshift_rpm, config.high_throttle_upshift_rpm)
         : normal_upshift_rpm;
     
+    // Leave a real RPM margin above the low-RPM downshift trigger. The
+    // old 850 RPM floor allowed a shift to land at ~900 RPM, then immediately
+    // satisfy the low-RPM downshift condition on the next telemetry samples
+    // (observed repeatedly in the ATS Volvo VNL trip log).
+    const float minimum_upshift_landing_rpm =
+        std::max(950.0f, config.downshift_rpm + 50.0f);
+    const float next_gear_landing_rpm =
+        context.has_ratio_for_gear(g + 1)
+            ? context.calculate_engine_rpm(g + 1, s)
+            : 0.0f;
     const bool exact_landing_ok =
         g >= effective_max_gear ||
         !context.has_ratio_for_gear(g + 1) ||
-        context.calculate_engine_rpm(g + 1, s) >= 850.0f;
+        (std::isfinite(next_gear_landing_rpm) &&
+         next_gear_landing_rpm >= minimum_upshift_landing_rpm);
     const auto now = time_source_->monotonic_now();
     const auto elapsed_shift_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_automatic_shift_time_).count();
     const bool normal_upshift_allowed =
