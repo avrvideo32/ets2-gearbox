@@ -971,11 +971,19 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
     const bool effective_power_request = t > THROTTLE_RELEASE_THRESHOLD;
     const bool manual_brake_active = is_brake_active();
-    // Only carry a braking event forward when it was applied at meaningful
-    // road speed. A short brake tap followed by continued driving is not a
-    // stop request; releasing the brake after reaching standstill is.
-    if (effective_power_request)
+    const float brake_launch_accelerator_input =
+        driver_throttle_available && std::isfinite(driver_throttle) &&
+                driver_throttle >= 0.0f && driver_throttle <= 1.0f
+            ? driver_throttle
+            : t;
+    // Clear the latched brake-stop request only for a real accelerator-pedal
+    // input. Effective torque can remain non-zero from cruise/engine control
+    // even while the driver's physical throttle pedal is released.
+    if (brake_launch_accelerator_input > THROTTLE_RELEASE_THRESHOLD)
+    {
         brake_launch_gear_pending_ = false;
+        brake_held_updates_ = 0.0f;
+    }
     const float player_clutch_input =
         std::isfinite(driver_clutch_input) &&
         driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
