@@ -3057,6 +3057,7 @@ void Shifter::reset()
     standstill_launch_correction_pending_ = false;
     brake_launch_gear_pending_ = false;
     brake_held_updates_ = 0.0f;
+    brake_downshift_step_pending_ = false;
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
@@ -3072,6 +3073,7 @@ void Shifter::reset()
     multi_upshift_log_cooldown_updates_ = 0.0f;
     last_automatic_shift_time_ = {};
 
+    brake_downshift_cooldown_updates_ = 0.0f;
     load_downshift_cooldown_updates_ = 0;
     load_downshift_upshift_block_updates_ = 0;
     retarder_downshift_cooldown_updates_ = 0;
