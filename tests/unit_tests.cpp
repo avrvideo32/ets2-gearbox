@@ -11926,6 +11926,80 @@ TEST_CASE(coasting_multi_step_downshift_rechecks_landing_rpm_after_first_ack)
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(coasting_multi_step_downshift_finishes_safe_target_after_brake_stops_coasting)
+{
+    Config config;
+    config.restore_wait_updates = 1;
+    CoastingController coasting;
+    InputDevice input;
+    Shifter shifter;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    CHECK(coasting.start_coasting(
+        6, 18.0f, 1200.0f, 1, 6, config, context, quiet_log));
+    CHECK_EQ(coasting.coast_target_gear(), 4);
+
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_gear_coasting(
+        input, 6, 18.0f, 1200.0f, 1, 6, 0.0f, config, quiet_log,
+        shift_in_progress, requested_gear, purpose, shift_wait_updates,
+        context, 1.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 4);
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(requested_gear);
+    shifter.set_shift_purpose(purpose);
+    shifter.set_multi_shift_active(true, 6);
+
+    // Consume the first adjacent step (6 -> 5).
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Service braking stops the coasting controller, but must not erase the
+    // already-armed, ratio-checked shift transaction.
+    coasting.stop_gear_coasting();
+    CHECK(!coasting.is_in_gear_coasting());
+    CHECK(shifter.is_multi_shift_active());
+
+    shifter.on_gear_update(
+        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 18.0f, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+
+    // The next pulse is sent only after the intermediate gear is confirmed.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    shifter.on_gear_update(
+        input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(coasting_partial_ratios_fall_back_only_one_gear_at_a_time)
 {
     Config config;
@@ -12184,7 +12258,7 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     // change. This must not cancel the requested brake downshift.
     shifter.on_gear_update(
         input, 0, 6, 6, config, coasting, learner, tracker,
-        quiet_log, 1.0f, 9.8f, context);
+        quiet_log, 119.0f, 9.8f, context);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 3);
     CHECK_EQ(
@@ -12259,12 +12333,18 @@ TEST_CASE(shifter_abandons_brake_shift_if_neutral_readback_persists_beyond_grace
         SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 0);
 
-    // The game remains in Neutral beyond the 45-update grace period. EcoDrive
-    // must eventually abandon the pending request instead of issuing more
-    // gear-down pulses while the gear readback is still zero.
+    // The game remains in Neutral for the full two-second acknowledgement
+    // window. The pending shift must survive until the final update, then
+    // cancel explicitly without issuing any additional gear-down pulses.
     shifter.on_gear_update(
         input, 0, 6, 6, config, coasting, learner, tracker,
-        quiet_log, 45.0f, 9.0f, context);
+        quiet_log, 119.0f, 9.0f, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 3);
+
+    shifter.on_gear_update(
+        input, 0, 0, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 9.0f, context);
 
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
