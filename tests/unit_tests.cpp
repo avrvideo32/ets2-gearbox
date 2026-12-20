@@ -10870,6 +10870,7 @@ TEST_CASE(shifter_honors_engine_off_launch_gear_through_initial_low_speed_crawl)
 {
     Config config;
     Shifter shifter;
+    shifter.begin_startup_launch_selection();
     InputDevice input;
     CoastingController coasting;
     AdaptiveLearner learner;
