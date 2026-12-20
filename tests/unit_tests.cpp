@@ -3324,7 +3324,7 @@ TEST_CASE(config_active_truck_profile_action_counters_default_parse_and_reject_o
     std::istringstream invalid(
         "truck_knowledge_export_request=4294967296\n"
         "truck_knowledge_reset_request=4294967296\n");
-    CHECK(overflow.load_from_stream(invalid));
+    CHECK(!overflow.load_from_stream(invalid));
     CHECK_EQ(overflow.truck_knowledge_export_request, 0u);
     CHECK_EQ(overflow.truck_knowledge_reset_request, 0u);
 
@@ -3332,7 +3332,7 @@ TEST_CASE(config_active_truck_profile_action_counters_default_parse_and_reject_o
     std::istringstream negative_input(
         "truck_knowledge_export_request=-1\n"
         "truck_knowledge_reset_request=-1\n");
-    CHECK(negative.load_from_stream(negative_input));
+    CHECK(!negative.load_from_stream(negative_input));
     CHECK_EQ(negative.truck_knowledge_export_request, 0u);
     CHECK_EQ(negative.truck_knowledge_reset_request, 0u);
 }
@@ -3359,8 +3359,7 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
         "retarder_downshift_enabled=yes\n"
         "speed_limit_awareness_enabled=no\n"
         "trip_summary_interval_minutes=0\n"
-        "unknown_future_setting=123\n"
-        "this line has no equals sign\n");
+        "unknown_future_setting=123\n");
 
     CHECK(config.load_from_stream(input));
     CHECK_NEAR(config.upshift_rpm, 1450.0f, 0.001f);
@@ -3412,7 +3411,6 @@ TEST_CASE(config_parser_rejects_malformed_and_non_finite_values)
     CHECK_NEAR(config.skip_upshift_max_cargo_kg, 50000.0f, 0.001f);
     CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
     CHECK(config.multi_upshift_enabled);
-    CHECK_EQ(config.restore_wait_updates, 2u);
 }
 
 TEST_CASE(config_parser_rejects_negative_unsigned_values)

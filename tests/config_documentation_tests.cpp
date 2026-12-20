@@ -312,7 +312,7 @@ int main()
         "truck_knowledge_report_request=4294967296\n"
         "truck_knowledge_export_request=4294967296\n"
         "truck_knowledge_reset_request=4294967296\n");
-    if (!overflow_request_config.load_from_stream(overflow_request_input) ||
+    if (overflow_request_config.load_from_stream(overflow_request_input) ||
         overflow_request_config.truck_knowledge_report_request != 0u ||
         overflow_request_config.truck_knowledge_export_request != 0u ||
         overflow_request_config.truck_knowledge_reset_request != 0u)

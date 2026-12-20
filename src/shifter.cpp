@@ -927,8 +927,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 driver_throttle >= 0.0f && driver_throttle <= 1.0f
             ? driver_throttle
             : t;
+    // Only use the physical pedal to suppress coast-induced upshift hunting
+    // while the in-gear coasting controller owns the current phase. Normal
+    // driven and cruise-controlled shifts retain the game's effective demand.
     const float upshift_throttle =
-        driver_throttle_available && std::isfinite(driver_throttle) &&
+        coasting.is_in_gear_coasting() &&
+                driver_throttle_available && std::isfinite(driver_throttle) &&
                 driver_throttle >= 0.0f && driver_throttle <= 1.0f
             ? driver_throttle
             : t;
