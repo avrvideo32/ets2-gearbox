@@ -106,46 +106,56 @@ std::string PersistenceStore::create_next_session_log_path() const
     constexpr wchar_t prefix[] = L"ecodrive";
     constexpr wchar_t suffix[] = L".log";
     std::uint64_t maximum_existing_id = 0;
-    std::filesystem::directory_iterator iterator(log_directory, error);
-    if (error)
-        return {};
-
-    const std::filesystem::directory_iterator end;
-    while (iterator != end)
+    const auto scan_directory = [&](const std::filesystem::path& directory) -> bool
     {
-        const std::wstring filename = iterator->path().filename().native();
-        if (filename.size() > 8u + 4u &&
-            filename.compare(0, 8, prefix) == 0 &&
-            filename.compare(filename.size() - 4u, 4u, suffix) == 0)
-        {
-            const std::size_t digits_begin = 8u;
-            const std::size_t digits_end = filename.size() - 4u;
-            std::uint64_t value = 0;
-            bool valid = true;
-            for (std::size_t index = digits_begin; index < digits_end; ++index)
-            {
-                const wchar_t digit = filename[index];
-                if (digit < L'0' || digit > L'9')
-                {
-                    valid = false;
-                    break;
-                }
-                const unsigned number = static_cast<unsigned>(digit - L'0');
-                if (value > ((std::numeric_limits<std::uint64_t>::max)() - number) / 10u)
-                {
-                    valid = false;
-                    break;
-                }
-                value = value * 10u + number;
-            }
-            if (valid)
-                maximum_existing_id = (std::max)(maximum_existing_id, value);
-        }
+        std::error_code scan_error;
+        std::filesystem::directory_iterator iterator(directory, scan_error);
+        if (scan_error)
+            return false;
 
-        iterator.increment(error);
-        if (error)
-            return {};
-    }
+        const std::filesystem::directory_iterator end;
+        while (iterator != end)
+        {
+            const std::wstring filename = iterator->path().filename().native();
+            if (filename.size() > 8u + 4u &&
+                filename.compare(0, 8, prefix) == 0 &&
+                filename.compare(filename.size() - 4u, 4u, suffix) == 0)
+            {
+                const std::size_t digits_begin = 8u;
+                const std::size_t digits_end = filename.size() - 4u;
+                std::uint64_t value = 0;
+                bool valid = true;
+                for (std::size_t index = digits_begin; index < digits_end; ++index)
+                {
+                    const wchar_t digit = filename[index];
+                    if (digit < L'0' || digit > L'9')
+                    {
+                        valid = false;
+                        break;
+                    }
+                    const unsigned number = static_cast<unsigned>(digit - L'0');
+                    if (value > ((std::numeric_limits<std::uint64_t>::max)() - number) / 10u)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    value = value * 10u + number;
+                }
+                if (valid)
+                    maximum_existing_id = (std::max)(maximum_existing_id, value);
+            }
+
+            iterator.increment(scan_error);
+            if (scan_error)
+                return false;
+        }
+        return true;
+    };
+
+    // Also recognize the old root-level ecodriveNN.log convention so the
+    // first session written into logs/ continues the user's existing sequence.
+    if (!scan_directory(module_directory) || !scan_directory(log_directory))
+        return {};
     if (maximum_existing_id ==
         (std::numeric_limits<std::uint64_t>::max)())
         return {};

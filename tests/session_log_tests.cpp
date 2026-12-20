@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -40,6 +41,11 @@ int main()
     const std::filesystem::path module = root / L"ecodrive.dll";
     const std::string module_utf8 = module.u8string();
     bool passed = true;
+    const std::filesystem::path legacy_log = root / L"ecodrive17.log";
+    {
+        std::ofstream legacy(legacy_log, std::ios::out | std::ios::binary);
+        legacy << "legacy session log";
+    }
 
     {
         ecodrive::PersistenceStore store(module_utf8, module_utf8);
@@ -54,9 +60,9 @@ int main()
             "session log paths should be allocated");
         passed &= check(first_path.parent_path().filename() == L"logs",
             "session logs should be placed in a logs directory");
-        passed &= check(first_path.filename() == L"ecodrive001.log",
-            "first session should receive ecodrive001.log");
-        passed &= check(second_path.filename() == L"ecodrive002.log",
+        passed &= check(first_path.filename() == L"ecodrive018.log",
+            "first new session should continue after legacy ecodrive17.log");
+        passed &= check(second_path.filename() == L"ecodrive019.log",
             "next session should increment the unique number");
         passed &= check(std::filesystem::exists(first_path) &&
                         std::filesystem::exists(second_path),
@@ -66,7 +72,7 @@ int main()
         const std::filesystem::path third_path =
             ecodrive::native_path_from_utf8(
                 restarted_store.create_next_session_log_path());
-        passed &= check(third_path.filename() == L"ecodrive003.log",
+        passed &= check(third_path.filename() == L"ecodrive020.log",
             "the next number should continue across PersistenceStore restarts");
 
         ecodrive::FileLogger logger;
