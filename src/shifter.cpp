@@ -1013,7 +1013,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (!manual_brake_active)
         brake_downshift_ratio_warning_active_ = false;
     const bool brake_neutral_recovery_request =
-        g == 0 && !effective_power_request && brake_launch_gear_pending_ &&
+        g == 0 && brake_launch_gear_pending_ &&
+        brake_launch_accelerator_input <= THROTTLE_RELEASE_THRESHOLD &&
         std::isfinite(s) &&
         std::fabs(s) <= BRAKE_NEUTRAL_RECOVERY_MAX_SPEED_MPS;
     if (g == 0 && (effective_power_request || brake_neutral_recovery_request))
@@ -1028,7 +1029,9 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                     ? selected_start_gear
                     : 0;
             coasting.start_restore_if_needed(
-                input, g, s, t, cruise, effective_power_request,
+                input, g, s, t,
+                brake_neutral_recovery_request ? false : cruise,
+                brake_neutral_recovery_request ? false : effective_power_request,
                 shift_in_progress_,
                 brake_neutral_recovery_request ? 1 : minimum_gear,
                 effective_max_gear, config, logger, context,
