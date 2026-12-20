@@ -1013,7 +1013,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // Shift thresholds must follow pedal intent, not ATS rev-match torque.
     // Use the same pedal-or-fallback value in every phase, including just
     // after a coasting downshift has completed its controller phase.
-    const float upshift_throttle = driver_throttle_input;
+    const float upshift_throttle =
+        coasting.is_in_gear_coasting() ? driver_throttle_input : t;
     const bool brake_downshift_auto_clutch_override =
         config.brake_downshift_enabled &&
         manual_brake_active &&
