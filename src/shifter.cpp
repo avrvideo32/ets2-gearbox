@@ -1620,7 +1620,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (target > 0 &&
             begin_downshift(
                 target, ShiftPurpose::brake_downshift, "BRAKE",
-                MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES, false))
+                0.0f, false))
         {
             brake_downshift_ratio_warning_active_ = false;
             return;
@@ -2400,27 +2400,37 @@ void Shifter::on_gear_update(
             burst_emitted_total >= multi_gear_burst_emitted_press_count_at_start_
                 ? burst_emitted_total - multi_gear_burst_emitted_press_count_at_start_
                 : 0;
-        const int maximum_pulse_confirmed_gear =
-            multi_shift_start_gear_ + static_cast<int>(
-                std::min<std::uint64_t>(
-                    burst_emitted_pulses, multi_gear_burst_expected_pulses_));
+        const bool burst_shifting_up =
+            requested_gear_ > multi_shift_start_gear_;
+        const int furthest_pulse_gear = burst_shifting_up
+            ? multi_shift_start_gear_ + static_cast<int>(burst_emitted_pulses)
+            : multi_shift_start_gear_ - static_cast<int>(burst_emitted_pulses);
+        const bool burst_gear_progress =
+            burst_shifting_up
+                ? (g > multi_gear_burst_last_confirmed_gear_ &&
+                   g < requested_gear_ &&
+                   g <= furthest_pulse_gear)
+                : (g < multi_gear_burst_last_confirmed_gear_ &&
+                   g > requested_gear_ &&
+                   g >= furthest_pulse_gear);
 
         if (multi_gear_burst_ &&
-            g > multi_gear_burst_last_confirmed_gear_ &&
-            g < requested_gear_ &&
-            g <= maximum_pulse_confirmed_gear &&
+            burst_gear_progress &&
+            g >= 1 &&
             g <= effective_max_gear)
         {
-            const int previous_progress_gear = multi_gear_burst_last_confirmed_gear_;
+            const int previous_progress_gear =
+                multi_gear_burst_last_confirmed_gear_;
             multi_gear_burst_last_confirmed_gear_ = g;
             shift_wait_updates_ = 0.0f;
             multi_gear_burst_drain_updates_ = 0.0f;
             if (config.shift_logging && logger)
             {
-                char message[192];
+                char message[208];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: MULTI UPSHIFT burst progress %d -> %d (target %d); no additional pulse queued.",
+                    "EcoDrive: MULTI %s BURST progress %d -> %d (target %d); no extra pulse queued.",
+                    burst_shifting_up ? "UPSHIFT" : "DOWNSHIFT",
                     previous_progress_gear, g, requested_gear_);
                 logger(message);
             }
@@ -2520,29 +2530,6 @@ void Shifter::on_gear_update(
                     learner.cancel_observation();
                     return;
                 }
-            }
-
-            // Unlike ordinary multi-step coasting, braking shifts need a
-            // confirmed engagement pause after every step. Do not send the
-            // next geardown from the gear-change callback itself.
-            if (cancelled_purpose == ShiftPurpose::brake_downshift)
-            {
-                brake_downshift_cooldown_updates_ = std::max(
-                    brake_downshift_cooldown_updates_,
-                    MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES);
-                brake_downshift_step_pending_ = true;
-                shift_wait_updates_ = 0.0f;
-                if (config.shift_logging && logger)
-                {
-                    char message[208];
-                    std::snprintf(
-                        message, sizeof(message),
-                        "EcoDrive: BRAKE multi-step confirmed gear %d; next geardown to %d waits %.0f updates for ATS engagement settle (final target %d).",
-                        g, g - 1, brake_downshift_cooldown_updates_,
-                        requested_gear_);
-                    logger(message);
-                }
-                return;
             }
 
             const bool shifting_up = requested_gear_ > multi_shift_start_gear_;
@@ -3053,7 +3040,6 @@ void Shifter::reset()
     standstill_launch_correction_pending_ = false;
     brake_launch_gear_pending_ = false;
     brake_held_updates_ = 0.0f;
-    brake_downshift_step_pending_ = false;
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
