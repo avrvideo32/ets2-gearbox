@@ -220,6 +220,11 @@ private:
     bool standstill_neutral_seen_ = false;
     int standstill_launch_gear_ = 0;
     float standstill_launch_grace_updates_ = 0.0f;
+    // A short Neutral readback during a pending service-brake shift is treated
+    // as a transmission transition, not an external gear selection.
+    bool brake_neutral_readback_pending_ = false;
+    int brake_neutral_last_forward_gear_ = 0;
+    float brake_neutral_readback_updates_ = 0.0f;
     bool startup_launch_selection_pending_ = false;
     // Once managed Neutral coasting has restored at crawl speed, preserve its
     // speed-matched gear until the vehicle moves clear of the launch zone.

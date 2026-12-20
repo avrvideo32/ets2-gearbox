@@ -64,6 +64,10 @@ constexpr float MANUAL_BRAKE_MIN_SPEED = 4.0f;
 // ratio before stopping; the final 1.5 m/s band is intentionally left alone.
 constexpr float BRAKE_DOWNSHIFT_MIN_SPEED_MPS = 1.5f;
 constexpr float BRAKE_DOWNSHIFT_MIN_LANDING_RPM = 800.0f;
+// ATS/ETS can briefly report Neutral while the transmission is executing a
+// sequential shift. Retain a pending service-brake downshift for this bounded
+// telemetry gap, but never keep issuing gear pulses while Neutral is unconfirmed.
+constexpr float BRAKE_NEUTRAL_READBACK_GRACE_UPDATES = 45.0f;
 constexpr float MANUAL_BRAKE_STABLE_UPDATES_REQUIRED = 3.0f;
 constexpr float MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
 constexpr float RETARDER_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
@@ -1304,6 +1308,9 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         requested_gear_ = target_gear;
         shift_purpose_ = purpose;
         shift_wait_updates_ = 0;
+        brake_neutral_readback_pending_ = false;
+        brake_neutral_last_forward_gear_ = 0;
+        brake_neutral_readback_updates_ = 0.0f;
         load_downshift_cooldown_updates_ = cooldown_updates;
         set_multi_shift_active(steps > 1, g);
 
@@ -1943,6 +1950,60 @@ void Shifter::on_gear_update(
         }
     };
 
+    // During a plugin-initiated service-brake downshift, a short Neutral
+    // telemetry readback can be part of the game's clutch/gear transition.
+    // Preserve the last confirmed forward gear so a subsequent intermediate
+    // readback can advance a multi-step shift instead of looking like a manual
+    // override from gear zero.
+    const float brake_gap_elapsed =
+        std::isfinite(elapsed_updates)
+            ? std::max(0.0f, elapsed_updates)
+            : 0.0f;
+    if (shift_in_progress_ &&
+        shift_purpose_ == ShiftPurpose::brake_downshift)
+    {
+        if (g == 0 &&
+            (previous_gear > 0 || brake_neutral_readback_pending_))
+        {
+            if (!brake_neutral_readback_pending_)
+            {
+                brake_neutral_readback_pending_ = true;
+                brake_neutral_last_forward_gear_ = previous_gear;
+                brake_neutral_readback_updates_ = 0.0f;
+                if (config.shift_logging && logger)
+                    logger("EcoDrive: brake downshift saw a transient Neutral gear readback; waiting briefly for the game's forward-gear confirmation.");
+            }
+
+            brake_neutral_readback_updates_ += brake_gap_elapsed;
+            shift_wait_updates_ += brake_gap_elapsed;
+            if (brake_neutral_readback_updates_ <
+                BRAKE_NEUTRAL_READBACK_GRACE_UPDATES)
+            {
+                return;
+            }
+
+            if (config.shift_logging && logger)
+                logger("EcoDrive: Neutral readback persisted beyond the brake-shift grace period; abandoning the pending downshift safely.");
+
+            // Let the existing mismatch/manual-override path cancel the stale
+            // request after the grace period. A sustained Neutral selection is
+            // not treated as a transient transmission transition.
+            previous_gear = brake_neutral_last_forward_gear_;
+            brake_neutral_readback_pending_ = false;
+            brake_neutral_last_forward_gear_ = 0;
+            brake_neutral_readback_updates_ = 0.0f;
+        }
+        else if (brake_neutral_readback_pending_ && g > 0)
+        {
+            // Resume normal acknowledgement logic from the last real forward
+            // gear, not from the one-frame Neutral telemetry value.
+            previous_gear = brake_neutral_last_forward_gear_;
+            brake_neutral_readback_pending_ = false;
+            brake_neutral_last_forward_gear_ = 0;
+            brake_neutral_readback_updates_ = 0.0f;
+        }
+    }
+
     if (g == 0 && previous_gear > 0 &&
         coasting.is_restore_in_progress() &&
         !coasting.is_automatic_gearbox_handoff())
@@ -2093,6 +2154,9 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0;
+            brake_neutral_readback_pending_ = false;
+            brake_neutral_last_forward_gear_ = 0;
+            brake_neutral_readback_updates_ = 0.0f;
             set_multi_shift_active(false, 0);
             learner.cancel_observation();
 
@@ -2263,6 +2327,9 @@ void Shifter::on_gear_update(
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
         shift_wait_updates_ = 0;
+        brake_neutral_readback_pending_ = false;
+        brake_neutral_last_forward_gear_ = 0;
+        brake_neutral_readback_updates_ = 0.0f;
         set_multi_shift_active(false, 0);
         if (cancelled_purpose == ShiftPurpose::restore)
         {
@@ -2332,6 +2399,9 @@ void Shifter::on_gear_update(
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
         shift_wait_updates_ = 0;
+        brake_neutral_readback_pending_ = false;
+        brake_neutral_last_forward_gear_ = 0;
+        brake_neutral_readback_updates_ = 0.0f;
         set_multi_shift_active(false, 0);
 
         if (config.shift_logging && logger)
@@ -2661,6 +2731,9 @@ void Shifter::reset()
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
+    brake_neutral_readback_pending_ = false;
+    brake_neutral_last_forward_gear_ = 0;
+    brake_neutral_readback_updates_ = 0.0f;
     startup_launch_selection_pending_ = false;
     neutral_coast_launch_suppressed_ = false;
     set_multi_shift_active(false, 0);

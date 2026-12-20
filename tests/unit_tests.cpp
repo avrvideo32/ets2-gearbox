@@ -12180,9 +12180,22 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     CHECK_EQ(event.value_bool.value, 0);
     CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
 
-    // Gear 5 acknowledgement is what schedules the second pulse.
+    // ATS can briefly report Neutral during the sequential transmission
+    // change. This must not cancel the requested brake downshift.
     shifter.on_gear_update(
-        input, 5, 6, 6, config, coasting, learner, tracker, quiet_log);
+        input, 0, 6, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 9.8f, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 3);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // The following forward-gear readback is interpreted relative to 6th,
+    // allowing gear 5 to acknowledge the first step and queue the next pulse.
+    shifter.on_gear_update(
+        input, 5, 0, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 9.5f, context);
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
@@ -12211,6 +12224,53 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(tracker.metrics().total_shifts, 3u);
     CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
+}
+
+TEST_CASE(shifter_abandons_brake_shift_if_neutral_readback_persists_beyond_grace)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 10.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 3);
+
+    // Consume the first geardown pulse.
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // The game remains in Neutral beyond the 45-update grace period. EcoDrive
+    // must eventually abandon the pending request instead of issuing more
+    // gear-down pulses while the gear readback is still zero.
+    shifter.on_gear_update(
+        input, 0, 6, 6, config, coasting, learner, tracker,
+        quiet_log, 45.0f, 9.0f, context);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_restore_pulses)
