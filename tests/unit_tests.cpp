@@ -14131,8 +14131,6 @@ TEST_CASE(trip_tracker_fuel_baseline_reset_commits_outgoing_vehicle_delta)
     CHECK_NEAR(tracker.metrics().fuel_consumed, 0.3f, 0.001f);
 }
 
-}
-
 int main(int argc, char** argv)
 {
     std::string filter;
