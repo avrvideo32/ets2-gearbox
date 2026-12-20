@@ -2831,38 +2831,28 @@ void Shifter::on_gear_update(
             if (input.gear_burst_pulses_complete() &&
                 emitted_pulses == multi_gear_burst_expected_pulses_)
             {
-                // All planned presses and their next-frame RELEASE edges have drained.
-                // Give SCS time to publish delayed gear telemetry before using
-                // the safe, acknowledged adjacent-step fallback.
+                // All presses and releases have been delivered. Wait for the
+                // final forward-gear acknowledgement; never send a fallback
+                // pulse merely because ATS has delayed the target readback.
                 multi_gear_burst_drain_updates_ += elapsed;
-                shift_wait_updates_ = 0.0f;
-                if (multi_gear_burst_drain_updates_ >= 45.0f)
+                if (multi_gear_burst_drain_updates_ >=
+                    MAX_SHIFT_WAIT_GEAR_UPDATES)
                 {
-                    input.complete_gear_burst();
+                    if (config.shift_logging && logger)
+                        logger(requested_gear_ > multi_shift_start_gear_
+                            ? "EcoDrive: MULTI UPSHIFT pulses completed but final gear acknowledgement timed out; cancelling safely."
+                            : "EcoDrive: MULTI DOWNSHIFT pulses completed but final gear acknowledgement timed out; cancelling safely.");
+                    input.cancel_gear_command();
                     if (multi_gear_burst_clutch_owned_ &&
                         !coasting.is_restore_in_progress())
-                    {
                         input.set_clutch_hold(false);
-                    }
-                    multi_gear_burst_ = false;
-                    multi_gear_burst_clutch_owned_ = false;
-                    multi_gear_burst_drain_updates_ = 0.0f;
-                    multi_gear_burst_fallback_ = true;
-                    multi_gear_burst_fallback_step_queued_ = false;
+                    reset_multi_gear_burst_state();
+                    learner.cancel_observation();
+                    shift_in_progress_ = false;
+                    requested_gear_ = 0;
+                    shift_purpose_ = ShiftPurpose::none;
                     shift_wait_updates_ = 0.0f;
-                    if (config.shift_logging && logger)
-                    {
-                        char message[192];
-                        std::snprintf(
-                            message, sizeof(message),
-                            requested_gear_ > multi_shift_start_gear_
-                                ? "EcoDrive: MULTI UPSHIFT burst drained (%u/%u pulses) at gear %d; sequential fallback to %d."
-                                : "EcoDrive: MULTI DOWNSHIFT burst drained (%u/%u pulses) at gear %d; sequential fallback to %d.",
-                            static_cast<unsigned>(emitted_pulses),
-                            multi_gear_burst_expected_pulses_,
-                            multi_gear_burst_last_confirmed_gear_, requested_gear_);
-                        logger(message);
-                    }
+                    set_multi_shift_active(false, 0);
                 }
             }
             else
@@ -2884,19 +2874,16 @@ void Shifter::on_gear_update(
                     input.cancel_gear_command();
                     if (multi_gear_burst_clutch_owned_ &&
                         !coasting.is_restore_in_progress())
-                    {
                         input.set_clutch_hold(false);
-                    }
                     multi_gear_burst_ = false;
                     multi_gear_burst_clutch_owned_ = false;
                     multi_gear_burst_drain_updates_ = 0.0f;
+
                     if (emitted_pulses == 0 ||
                         last_readback_matches_emitted_pulses)
                     {
                         // Fallback is permitted only from a gear readback that
                         // proves every emitted pulse has been accounted for.
-                        // If any press may have shifted without acknowledgement,
-                        // stay fail-closed instead of risking a duplicate pulse.
                         multi_gear_burst_fallback_ = true;
                         multi_gear_burst_fallback_step_queued_ = false;
                         shift_wait_updates_ = 0.0f;
@@ -2916,6 +2903,8 @@ void Shifter::on_gear_update(
                     }
                     else
                     {
+                        // A pulse may have shifted without telemetry confirming
+                        // it. Do not risk duplicating that pulse with fallback.
                         if (config.shift_logging && logger)
                             logger("EcoDrive: multi-gear burst timed out with an unacknowledged pulse; cancelling without a speculative sequential retry.");
                         reset_multi_gear_burst_state();
