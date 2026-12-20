@@ -1,11 +1,19 @@
 # EcoDrive TODO — codebase and latest-log audit
 
-Audit date: 2026-12-17  
-Current source reviewed: `main` at `ef8070f541078d0d52fe3ffb2bbd691504e65265` (PR #51 merged before the log-volume follow-up).  
-Latest log reviewed: `ecodrive12.log` (19,827 lines; 12-gear Mercedes-Benz New Actros; 20,991 kg cargo).  
+Audit date: 2026-12-20  
+Current source reviewed: `main` at `da8b080185fcf4e3eae851dab1b702360c9fb986` (PR #108 merged).  
+Latest log reviewed: `atsecodrive.log` (ATS; Volvo VNL 2014; 10 forward gears; all 10 ratios valid).  
 PR #45 trace capture and PR #46 injectable clocks are merged; their Debug/Release CI checks passed. The JSONL replay reader/driver remains open. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
+## Latest ATS smoke test: `atsecodrive.log`
+
+- **Startup succeeds:** the telemetry subsystem initializes, the SCS semantic input device becomes active, and required telemetry recovers from its initial stale/missing state.
+- **Truck metadata succeeds:** ATS reports Volvo VNL 2014 (`vehicle.volvo.vnl`), 10 forward gears, and 10/10 valid contiguous ratios. Cargo telemetry is also received. This is not a plugin-load, truck-detection, or missing-ratio failure.
+- **Gear commands are emitted but not acknowledged:** EcoDrive repeatedly requests 2nd→3rd, logs `INPUT gearup -> PRESS` and `RELEASE`, but telemetry remains in 2nd until the two-second shift timeout. The SCS callback's event emission is not proof that the game applied the shift.
+- **Multi-upshift is a separate limitation:** the 2nd→4th candidate is repeatedly rejected because the ratio-derived landing window is infeasible; other attempts fail the throttle or positive-speed-trend gates. The planner therefore falls back to ordinary adjacent shifting, which also receives no gear acknowledgement in this run.
+- **No confirmed ATS-only code defect yet:** the log does not include SCS `game_id` / game-data version or the active game transmission mode. The code assumes the session starts in Sequential mode. The next diagnostics record game identity, print an ATS-specific Sequential-mode reminder, and make shift timeouts identify the expected semantic action.
+- **Manual ATS follow-up:** verify the ATS session starts in Sequential mode, then test in a stock truck as well as the Volvo VNL. If `gearup` still times out, inspect the active ATS profile's `controls.sii` for `semantical.gearup?0` and `semantical.geardown?0`. Keep this item open until a real gear change is confirmed in ATS.
 
 ## Log-volume follow-up: `ecodrive12.log`
 
