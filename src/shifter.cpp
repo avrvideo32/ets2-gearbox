@@ -279,6 +279,28 @@ int find_safe_downshift_target(
 // accepting the first gear that merely clears the normal 1,200 RPM floor.
 // The hard over-rev ceiling is always calculated from the CURRENT road speed;
 // every candidate and intermediate ratio must be known and <= rpm_limit - 150.
+bool is_next_brake_downshift_rpm_safe(
+    int current_gear,
+    float current_speed,
+    const PowertrainContext& context)
+{
+    if (current_gear <= 1 || !std::isfinite(current_speed))
+        return false;
+
+    const float hard_rpm_ceiling =
+        std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+            ? context.rpm_limit - 150.0f
+            : 2150.0f;
+    const int next_gear = current_gear - 1;
+    const float landing_rpm =
+        context.calculate_engine_rpm(next_gear, current_speed);
+    return context.has_ratio_for_gear(next_gear) &&
+           std::isfinite(landing_rpm) &&
+           landing_rpm > 0.0f &&
+           std::isfinite(hard_rpm_ceiling) &&
+           landing_rpm <= hard_rpm_ceiling;
+}
+
 int find_lowest_safe_brake_gear(
     int current_gear,
     float speed,
@@ -2502,36 +2524,66 @@ void Shifter::on_gear_update(
         {
             // Road speed may change while a multi-step shift is running.
             // Revalidate the next adjacent ratio at the latest CURRENT speed.
-            if (cancelled_purpose == ShiftPurpose::brake_downshift ||
-                cancelled_purpose == ShiftPurpose::coast_downshift)
+            if (cancelled_purpose == ShiftPurpose::brake_downshift &&
+                !is_next_brake_downshift_rpm_safe(g, current_speed, context))
+            {
+                if (config.shift_logging && logger)
+                {
+                    const int next_gear = g - 1;
+                    const float landing_rpm =
+                        context.calculate_engine_rpm(next_gear, current_speed);
+                    const float ceiling =
+                        std::isfinite(context.rpm_limit) &&
+                                context.rpm_limit > 500.0f
+                            ? context.rpm_limit - 150.0f
+                            : 2150.0f;
+                    char message[240];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "EcoDrive: BRAKE multi-step stopped at confirmed gear %d; next gear %d would land at %.0f RPM at current speed %.2f m/s (hard ceiling %.0f).",
+                        g, next_gear, landing_rpm, std::fabs(current_speed),
+                        ceiling);
+                    logger(message);
+                }
+                tracker.on_shift_confirmed(
+                    cancelled_purpose, multi_shift_start_gear_, g);
+                post_shift_drive_grace_updates_ =
+                    POST_SHIFT_DRIVE_GRACE_UPDATES;
+                input.cancel_gear_command();
+                shift_in_progress_ = false;
+                requested_gear_ = 0;
+                shift_purpose_ = ShiftPurpose::none;
+                shift_wait_updates_ = 0.0f;
+                set_multi_shift_active(false, 0);
+                coasting.set_remembered_gear(g);
+                learner.cancel_observation();
+                reset_multi_gear_burst_state();
+                return;
+            }
+
+            if (cancelled_purpose == ShiftPurpose::coast_downshift)
             {
                 const int next_gear = g - 1;
-                const bool brake_shift =
-                    cancelled_purpose == ShiftPurpose::brake_downshift;
                 const float rpm_limit =
                     std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
                         ? context.rpm_limit
                         : 2300.0f;
-                const float hard_landing_rpm_limit = brake_shift
-                    ? rpm_limit - 150.0f
-                    : std::max(800.0f, rpm_limit - 200.0f);
+                const float safe_landing_rpm_limit =
+                    std::max(800.0f, rpm_limit - 200.0f);
                 const float landing_rpm =
                     context.calculate_engine_rpm(next_gear, current_speed);
                 if (!context.has_ratio_for_gear(next_gear) ||
                     !std::isfinite(landing_rpm) ||
                     landing_rpm <= 0.0f ||
-                    !std::isfinite(hard_landing_rpm_limit) ||
-                    landing_rpm > hard_landing_rpm_limit)
+                    landing_rpm > safe_landing_rpm_limit)
                 {
                     if (config.shift_logging && logger)
                     {
-                        char message[240];
+                        char message[220];
                         std::snprintf(
                             message, sizeof(message),
-                            "EcoDrive: %s multi-step stopped at confirmed gear %d; next gear %d would land at %.0f RPM at current speed %.2f m/s (ceiling %.0f).",
-                            brake_shift ? "BRAKE" : "COAST",
-                            g, next_gear, landing_rpm, std::fabs(current_speed),
-                            hard_landing_rpm_limit);
+                            "EcoDrive: COAST multi-step stopped at gear %d; next gear %d is no longer RPM-safe at %.2f m/s.",
+                            g, next_gear, std::fabs(current_speed));
                         logger(message);
                     }
                     tracker.on_shift_confirmed(
@@ -2544,11 +2596,9 @@ void Shifter::on_gear_update(
                     shift_purpose_ = ShiftPurpose::none;
                     shift_wait_updates_ = 0.0f;
                     set_multi_shift_active(false, 0);
-                    if (cancelled_purpose == ShiftPurpose::coast_downshift)
-                        coasting.stop_gear_coasting();
+                    coasting.stop_gear_coasting();
                     coasting.set_remembered_gear(g);
                     learner.cancel_observation();
-                    reset_multi_gear_burst_state();
                     return;
                 }
             }
