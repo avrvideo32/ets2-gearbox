@@ -11360,34 +11360,69 @@ TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_witho
     InputDevice input;
     CoastingController coasting;
     AdaptiveLearner learner;
+    TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
 
-    // Simulate the continuous one-second brake hold which remains pending
-    // after ATS has timed out a downshift while reporting Neutral.
+    // Hold the service brake for one continuous second. The launch request
+    // must survive the subsequent brake release.
     for (int i = 0; i < 60; ++i)
         shifter.on_brake_sample(0.8f, config, 1.0f);
-    // The driver then releases the brake; recovery must remain latched.
+
+    // From 6th at 10 m/s the safe braking target is 2nd, so this creates a
+    // real multi-step brake-downshift transaction.
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 10.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context,
+        1.0f, 0.0f, 2, 0.0f, true);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+
+    // Consume the first geardown pulse.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // ATS reports Neutral for the whole two-second grace and never confirms
+    // the forward gear. The transaction must be cancelled without another
+    // blind gear-down pulse.
+    shifter.on_gear_update(
+        input, 0, 6, 6, config, coasting, learner, tracker,
+        quiet_log, 120.0f, 0.68f, context);
+    CHECK(!shifter.is_shift_in_progress());
+
+    // Brake release must not discard the one-second request.
     shifter.on_brake_sample(0.0f, config, 1.0f);
 
+    // At 12 m/s a launch gear is not safe to engage; at the observed 0.68 m/s
+    // the protected Neutral recovery should start without throttle and prefer
+    // the live selected 2nd gear over config.takeoff_gear=1.
     const auto update_neutral = [&](float speed)
     {
         shifter.update_automatic_shifter(
             input, 0, 549.0f, speed, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 13,
+            false, 0.0f, false, 1, false, 6,
             config, coasting, learner, quiet_log, context,
             1.0f, 0.0f, 2, 0.0f, true);
     };
-
-    // Do not engage the launch ratio while the truck is still moving too fast.
     update_neutral(12.0f);
     CHECK(!coasting.is_restore_in_progress());
 
-    // At 0.68 m/s, recover automatically without requiring throttle. The
-    // selected 2nd launch gear overrides config.takeoff_gear=1.
     update_neutral(0.68f);
     CHECK(coasting.is_restore_in_progress());
     CHECK_EQ(coasting.restore_target_gear(), 2);
     CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_brake_tap_while_continuing_to_drive_does_not_latch_a_stop)
