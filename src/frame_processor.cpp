@@ -160,20 +160,31 @@ void TelemetryFrameProcessor::update_shift_control(
 
     const bool coast_shift_in_progress =
         shift_prog && purpose == ShiftPurpose::coast_downshift;
+    const bool brake_takes_over_coast =
+        shifter_.is_brake_active();
+    const bool driver_takes_over_coast =
+        driver_throttle > THROTTLE_RELEASE_THRESHOLD ||
+        (!coast_shift_in_progress &&
+         sim_throttle > THROTTLE_RELEASE_THRESHOLD) ||
+        (cruise_active && !brake_takes_over_coast);
     if (coasting_.is_in_gear_coasting() &&
-        (driver_throttle > THROTTLE_RELEASE_THRESHOLD ||
-         (!coast_shift_in_progress &&
-          sim_throttle > THROTTLE_RELEASE_THRESHOLD) ||
-         cruise_active ||
-         shifter_.is_brake_active()))
+        (driver_takes_over_coast || brake_takes_over_coast))
     {
         coasting_.stop_gear_coasting();
-        if (coast_shift_in_progress)
+        if (coast_shift_in_progress && driver_takes_over_coast)
         {
-            // Let any delivered pulse release normally, but do not continue
-            // the remaining sequence after the driver or brakes intervene.
+            // A physical-pedal or cruise takeover cancels any remaining
+            // coast sequence. A pulse already emitted cannot be recalled.
             input_device_.cancel_gear_command();
             shifter_.set_multi_shift_active(false, 0);
+        }
+        else if (coast_shift_in_progress &&
+                 brake_takes_over_coast && logger)
+        {
+            // Braking uses the same safe downshift direction. Let the already
+            // armed, ratio-checked sequence finish; the brake controller will
+            // resume from its confirmed destination on the next frame.
+            logger("EcoDrive: braking began during in-gear coasting; completing the already-selected safe downshift before brake control resumes.");
         }
     }
 

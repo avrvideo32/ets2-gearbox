@@ -64,10 +64,10 @@ constexpr float MANUAL_BRAKE_MIN_SPEED = 4.0f;
 // ratio before stopping; the final 1.5 m/s band is intentionally left alone.
 constexpr float BRAKE_DOWNSHIFT_MIN_SPEED_MPS = 1.5f;
 constexpr float BRAKE_DOWNSHIFT_MIN_LANDING_RPM = 800.0f;
-// ATS/ETS can briefly report Neutral while the transmission is executing a
-// sequential shift. Retain a pending service-brake downshift for this bounded
-// telemetry gap, but never keep issuing gear pulses while Neutral is unconfirmed.
-constexpr float BRAKE_NEUTRAL_READBACK_GRACE_UPDATES = 45.0f;
+// ATS/ETS can report Neutral for part of a sequential transmission transition.
+// Use the normal two-second acknowledgement window, but never send another
+// gear pulse until a forward gear is actually confirmed.
+constexpr float BRAKE_NEUTRAL_READBACK_GRACE_UPDATES = 120.0f;
 constexpr float MANUAL_BRAKE_STABLE_UPDATES_REQUIRED = 3.0f;
 constexpr float MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
 constexpr float RETARDER_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
@@ -1983,15 +1983,32 @@ void Shifter::on_gear_update(
             }
 
             if (config.shift_logging && logger)
-                logger("EcoDrive: Neutral readback persisted beyond the brake-shift grace period; abandoning the pending downshift safely.");
+            {
+                char message[200];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: brake downshift timed out after %.2f seconds in Neutral (last confirmed gear %d); cancelling safely.",
+                    BRAKE_NEUTRAL_READBACK_GRACE_UPDATES / 60.0f,
+                    brake_neutral_last_forward_gear_);
+                logger(message);
+            }
 
-            // Let the existing mismatch/manual-override path cancel the stale
-            // request after the grace period. A sustained Neutral selection is
-            // not treated as a transient transmission transition.
-            previous_gear = brake_neutral_last_forward_gear_;
+            // No forward-gear acknowledgement arrived inside the ordinary
+            // shift window. Cancel explicitly; gear 0 is not proof of a manual
+            // takeover, and no further gear pulse is safe without confirmation.
+            input.cancel_gear_command();
+            shift_in_progress_ = false;
+            requested_gear_ = 0;
+            shift_purpose_ = ShiftPurpose::none;
+            shift_wait_updates_ = 0.0f;
+            set_multi_shift_active(false, 0);
+            if (coasting.is_in_gear_coasting())
+                coasting.stop_gear_coasting();
             brake_neutral_readback_pending_ = false;
             brake_neutral_last_forward_gear_ = 0;
             brake_neutral_readback_updates_ = 0.0f;
+            learner.cancel_observation();
+            return;
         }
         else if (brake_neutral_readback_pending_ && g > 0)
         {
