@@ -19,6 +19,14 @@ class Shifter
 {
 public:
     Shifter() = default;
+
+    // Called on the engine-off -> engine-running transition. This enables
+    // one bounded correction toward the game-selected startup gear without
+    // making the session launch preference act as a rolling-speed target.
+    void begin_startup_launch_selection() noexcept
+    {
+        startup_launch_selection_pending_ = true;
+    }
     void set_time_source(std::shared_ptr<const TimeSource> time_source)
     {
         time_source_ = time_source ? time_source : default_time_source();
@@ -212,6 +220,10 @@ private:
     bool standstill_neutral_seen_ = false;
     int standstill_launch_gear_ = 0;
     float standstill_launch_grace_updates_ = 0.0f;
+    bool startup_launch_selection_pending_ = false;
+    // Once managed Neutral coasting has restored at crawl speed, preserve its
+    // speed-matched gear until the vehicle moves clear of the launch zone.
+    bool neutral_coast_launch_suppressed_ = false;
 
     std::chrono::steady_clock::time_point last_automatic_shift_time_{};
 

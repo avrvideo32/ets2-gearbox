@@ -988,8 +988,12 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
     {
         if (truck_identity_changed)
         {
+            // The session launch preference and any pending standstill latch
+            // belong to the outgoing truck and must not cross a vehicle swap.
+            selected_start_gear_ = 0;
+            shifter_.reset();
             coasting_.invalidate_cruise_sailing_ratio_snapshot();
-            log("EcoDrive: truck identity changed during recovery; discarding the previous vehicle's cached cruise-sailing ratios.");
+            log("EcoDrive: truck identity changed; cleared the previous truck's session launch gear and invalidated its cruise-sailing ratio snapshot.");
         }
         bool restored_catalog_wheel_radius = false;
         // Fuel values belong to the selected vehicle. Wait for a fresh channel
@@ -1775,6 +1779,8 @@ void Telemetry::on_frame_end()
 
     const bool engine_was_running = engine_running_;
     engine_running_ = rpm >= ENGINE_RUNNING_RPM_THRESHOLD;
+    if (!engine_was_running && engine_running_)
+        shifter_.begin_startup_launch_selection();
 
     auto logger = [this](const char* msg) { this->log(msg); };
 
@@ -1839,11 +1845,16 @@ void Telemetry::on_frame_end()
             minimum_gear_locked_.store(false, std::memory_order_relaxed);
             minimum_gear_.store(calculate_dynamic_takeoff_gear(), std::memory_order_relaxed);
         }
-        // While the engine is off, the SDK still reports the selected gear.
-        // Keep the latest valid forward gear so startup cannot overwrite the
-        // driver's preselected launch gear with the default/configured first.
-        if (current_gear >= 1 && current_gear <= effective_max_gear())
+        // The session launch preference survives an engine stop/restart.
+        // While the engine is off, only a new gear readback (or the absence
+        // of any previous selection) changes that preference; an unchanged
+        // tall gear at a red light must not replace the original launch gear.
+        if (current_gear >= 1 &&
+            current_gear <= effective_max_gear() &&
+            (selected_start_gear_ == 0 || current_gear != previous_gear_))
+        {
             selected_start_gear_ = current_gear;
+        }
 
         previous_gear_ = current_gear;
         previous_cruise_ = cruise;
@@ -1852,6 +1863,11 @@ void Telemetry::on_frame_end()
         record_trace_frame("engine_stopped", elapsed_updates);
         return;
     }
+
+    // selected_start_gear_ intentionally remains unchanged while this truck
+    // is powered. It is the session launch preference for ordinary standstill
+    // starts; managed Neutral cruise coasting uses a separate ratio/speed-
+    // matched recovery selector.
 
     if (current_gear > 0 && current_gear >= minimum_gear_.load(std::memory_order_relaxed)) minimum_gear_locked_.store(true, std::memory_order_relaxed);
     if (speed_abs <= STANDSTILL_SPEED_THRESHOLD && !throttle_active_)

@@ -60,6 +60,10 @@ constexpr float MULTI_UPSHIFT_MIN_SPEED_GAIN = 0.01f;
 constexpr float LOAD_DOWNSHIFT_COOLDOWN_UPDATES = 30.0f;
 constexpr float LOAD_DOWNSHIFT_UPSHIFT_BLOCK_UPDATES = 180.0f;
 constexpr float MANUAL_BRAKE_MIN_SPEED = 4.0f;
+// Service-brake downshifts continue into crawl so the truck reaches a low
+// ratio before stopping; the final 1.5 m/s band is intentionally left alone.
+constexpr float BRAKE_DOWNSHIFT_MIN_SPEED_MPS = 1.5f;
+constexpr float BRAKE_DOWNSHIFT_MIN_LANDING_RPM = 800.0f;
 constexpr float MANUAL_BRAKE_STABLE_UPDATES_REQUIRED = 3.0f;
 constexpr float MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
 constexpr float RETARDER_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
@@ -219,9 +223,10 @@ int find_safe_downshift_target(
     float speed,
     float current_rpm,
     float minimum_landing_rpm,
-    const PowertrainContext& context)
+    const PowertrainContext& context,
+    float minimum_speed = MANUAL_BRAKE_MIN_SPEED)
 {
-    if (current_gear <= 1 || speed < MANUAL_BRAKE_MIN_SPEED)
+    if (current_gear <= 1 || speed < minimum_speed)
         return 0;
 
     const float rpm_limit = context.rpm_limit > 500.0f
@@ -945,6 +950,22 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         return;
     }
 
+    // Cruise Neutral sailing owns its own current-speed/cruise-target gear
+    // selection. If that recovery reaches crawl speed, do not immediately
+    // replace its verified gear with the session's fixed launch preference.
+    if (coasting.is_cruise_sailing_recovery() &&
+        std::isfinite(s) &&
+        std::fabs(s) <= STANDSTILL_LAUNCH_GRACE_SPEED_MPS)
+    {
+        neutral_coast_launch_suppressed_ = true;
+    }
+    else if (neutral_coast_launch_suppressed_ &&
+             (!std::isfinite(s) ||
+              std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS))
+    {
+        neutral_coast_launch_suppressed_ = false;
+    }
+
     const float safe_elapsed_updates =
         std::isfinite(elapsed_updates)
             ? std::clamp(elapsed_updates, 0.0f, 15.0f)
@@ -955,7 +976,34 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool valid_start_gear =
         selected_start_gear >= 1 && selected_start_gear <= safe_maximum_gear;
 
-    if (at_standstill)
+    // The initial crawl correction is one-shot. Once the startup ratio is
+    // acknowledged (or the truck has left the low-speed startup window), stop
+    // using the startup grace; the persistent session launch gear is still
+    // used later when a genuine standstill is confirmed.
+    if (startup_launch_selection_pending_ &&
+        (!valid_start_gear ||
+         g == selected_start_gear ||
+         !std::isfinite(s) ||
+         std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS))
+    {
+        startup_launch_selection_pending_ = false;
+    }
+
+    // The engine-off selection is the session launch gear for ordinary
+    // stops. If no valid selection was captured, preserve the game's current
+    // gear rather than guessing from config or a speed-derived minimum.
+    const int session_launch_gear =
+        valid_start_gear ? selected_start_gear : g;
+
+    if (neutral_coast_launch_suppressed_)
+    {
+        standstill_stable_updates_ = 0.0f;
+        standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
+        standstill_launch_gear_ = 0;
+        standstill_launch_grace_updates_ = 0.0f;
+    }
+    else if (at_standstill)
     {
         standstill_stable_updates_ += safe_elapsed_updates;
         if (g == 0)
@@ -964,15 +1012,15 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // Only a stable stop that actually passed through Neutral gets the
         // post-stop crawl grace. Ordinary forward-gear stops retain their
         // historical one-step-at-a-time standstill behaviour.
-        if (standstill_neutral_seen_ && valid_start_gear &&
+        if (standstill_neutral_seen_ &&
             standstill_stable_updates_ >=
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
         {
             const bool newly_latched =
                 !standstill_launch_correction_pending_ ||
-                standstill_launch_gear_ != selected_start_gear;
+                standstill_launch_gear_ != session_launch_gear;
             standstill_launch_correction_pending_ = true;
-            standstill_launch_gear_ = selected_start_gear;
+            standstill_launch_gear_ = session_launch_gear;
             standstill_launch_grace_updates_ =
                 STANDSTILL_LAUNCH_GRACE_UPDATES;
 
@@ -1022,16 +1070,29 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool is_coasting =
         !throttle_active && !effective_power_request && !manual_brake_active;
 
+    // Only the first engine start receives this low-speed recovery grace.
+    // Later ordinary red-light launches use the same session target, but only
+    // after the normal standstill debounce below.
+    const bool startup_launch_grace =
+        startup_launch_selection_pending_ &&
+        valid_start_gear &&
+        !neutral_coast_launch_suppressed_ &&
+        !standstill_neutral_seen_ &&
+        !at_standstill &&
+        std::isfinite(s) &&
+        std::fabs(s) <= STANDSTILL_LAUNCH_GRACE_SPEED_MPS;
+
     // A stop can be followed by a Neutral sample and then a too-tall game
     // takeoff selection just after the 0.50 m/s standstill boundary. Keep the
-    // remembered launch gear actionable for a short, low-speed grace window.
+    // configured post-stop launch gear actionable for the same low-speed window.
     const bool post_stop_launch_grace =
         standstill_launch_correction_pending_ &&
         !at_standstill &&
         std::isfinite(s) &&
         std::fabs(s) <= STANDSTILL_LAUNCH_GRACE_SPEED_MPS &&
         standstill_launch_grace_updates_ > 0.0f;
-    if (at_standstill || post_stop_launch_grace)
+    if (!neutral_coast_launch_suppressed_ &&
+        (at_standstill || post_stop_launch_grace || startup_launch_grace))
     {
         const int takeoff_gear = standstill_launch_correction_pending_
             ? std::clamp(standstill_launch_gear_, 1, safe_maximum_gear)
@@ -1085,7 +1146,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                         message, sizeof(message),
                         "EcoDrive: STANDSTILL TAKEOFF gear correction %d -> %d | launch gear %d | %s | %.0f grace updates",
                         g, requested_gear_, takeoff_gear,
-                        post_stop_launch_grace ? "post-stop crawl recovery" : "stable standstill",
+                        post_stop_launch_grace
+                            ? "post-stop crawl recovery"
+                            : (startup_launch_grace
+                                   ? "startup launch recovery"
+                                   : "stable standstill"),
                         standstill_launch_grace_updates_);
                     logger(message);
                 }
@@ -1302,19 +1367,36 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         return true;
     };
 
-    // Driver braking has priority. The requested landing RPM is checked against
-    // the truck's configured engine RPM limit.
+    // Brake/retarder assistance follows the physical pedal, not simulated
+    // throttle requested by cruise control. If the optional pedal channel is
+    // unavailable or stale, Telemetry has already supplied the safe fallback.
+    const float braking_throttle =
+        driver_throttle_available && std::isfinite(driver_throttle) &&
+                driver_throttle >= 0.0f
+            ? std::clamp(driver_throttle, 0.0f, 1.0f)
+            : t;
+
+    // Driver braking has priority, including during a short load-shift cooldown.
+    // Continue down to crawl speed, selecting a ratio whose predicted landing
+    // stays above the low-speed floor and below the engine's RPM safety limit.
     if (config.brake_downshift_enabled &&
         manual_brake_active &&
-        t < 0.10f &&
-        s >= MANUAL_BRAKE_MIN_SPEED &&
-        g > 1 &&
-        load_downshift_cooldown_updates_ == 0)
+        braking_throttle < 0.10f &&
+        s >= BRAKE_DOWNSHIFT_MIN_SPEED_MPS &&
+        g > 1)
     {
-        const float target_rpm =
-            std::max(1200.0f, config.downshift_rpm + 250.0f);
-        const int target =
-            find_safe_downshift_target(g, s, r, target_rpm, context);
+        // Preserve the established brake-shift landing target at normal
+        // road speeds. Relax it only in the final crawl band, where ratios
+        // otherwise fall below the old 1,200 RPM floor before a safe shift
+        // can be selected.
+        const float target_rpm = s < MANUAL_BRAKE_MIN_SPEED
+            ? std::max(
+                  BRAKE_DOWNSHIFT_MIN_LANDING_RPM,
+                  config.downshift_rpm - 100.0f)
+            : std::max(1200.0f, config.downshift_rpm + 250.0f);
+        const int target = find_safe_downshift_target(
+            g, s, r, target_rpm, context,
+            BRAKE_DOWNSHIFT_MIN_SPEED_MPS);
 
         if (target > 0 &&
             begin_downshift(
@@ -1329,7 +1411,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // engine contributes useful braking without approaching the RPM limit.
     if (config.retarder_downshift_enabled &&
         engine_brake_active &&
-        t < 0.10f &&
+        braking_throttle < 0.10f &&
         s >= MANUAL_BRAKE_MIN_SPEED &&
         g > 1 &&
         load_downshift_cooldown_updates_ == 0 &&
@@ -1512,10 +1594,21 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         ? std::max(normal_upshift_rpm, config.high_throttle_upshift_rpm)
         : normal_upshift_rpm;
     
+    // Leave a real RPM margin above the low-RPM downshift trigger. The
+    // old 850 RPM floor allowed a shift to land at ~900 RPM, then immediately
+    // satisfy the low-RPM downshift condition on the next telemetry samples
+    // (observed repeatedly in the ATS Volvo VNL trip log).
+    const float minimum_upshift_landing_rpm =
+        std::max(950.0f, config.downshift_rpm + 50.0f);
+    const float next_gear_landing_rpm =
+        context.has_ratio_for_gear(g + 1)
+            ? context.calculate_engine_rpm(g + 1, s)
+            : 0.0f;
     const bool exact_landing_ok =
         g >= effective_max_gear ||
         !context.has_ratio_for_gear(g + 1) ||
-        context.calculate_engine_rpm(g + 1, s) >= 850.0f;
+        (std::isfinite(next_gear_landing_rpm) &&
+         next_gear_landing_rpm >= minimum_upshift_landing_rpm);
     const auto now = time_source_->monotonic_now();
     const auto elapsed_shift_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_automatic_shift_time_).count();
     const bool normal_upshift_allowed =
@@ -2568,6 +2661,8 @@ void Shifter::reset()
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
+    startup_launch_selection_pending_ = false;
+    neutral_coast_launch_suppressed_ = false;
     set_multi_shift_active(false, 0);
     reset_multi_upshift_burst_state();
     multi_upshift_waiting_target_ = 0;
