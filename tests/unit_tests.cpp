@@ -11267,7 +11267,79 @@ TEST_CASE(shifter_braking_downshifts_into_crawl_using_pedal_throttle_not_cruise_
     CHECK(event.value_bool.value != 0);
 }
 
-TEST_CASE(shifter_braking_at_a_red_light_corrects_tall_forward_gear_without_neutral)
+TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selected_launch_gear)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    const auto update = [&](int gear, float speed)
+    {
+        shifter.update_automatic_shifter(
+            input, gear, 900.0f, speed, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context,
+            6.0f, 0.0f, 2, 0.0f, true);
+    };
+    const auto acknowledge = [&](int from, int to)
+    {
+        shifter.on_gear_update(
+            input, to, from, 6, config, coasting, learner, tracker,
+            quiet_log, 1.0f, 0.0f, context);
+    };
+    const auto expect_downshift = [&](int from, int to)
+    {
+        CHECK(shifter.is_shift_in_progress());
+        CHECK_EQ(shifter.requested_gear(), to);
+        CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::automatic);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u);
+        CHECK_EQ(event.value_bool.value, 0);
+        acknowledge(from, to);
+    };
+
+    // Brake while moving. The driver releases the pedal only after reaching
+    // zero speed, then waits without throttle or brake for the light to change.
+    shifter.on_brake_sample(0.6f, config, 6.0f);
+    update(7, 8.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    shifter.on_brake_sample(0.0f, config, 1.0f);
+
+    for (int i = 0; i < 6; ++i)
+        update(7, 0.0f);
+    expect_downshift(7, 6);
+
+    update(6, 0.0f);
+    expect_downshift(6, 5);
+    update(5, 0.0f);
+    expect_downshift(5, 4);
+    update(4, 0.0f);
+    expect_downshift(4, 3);
+    update(3, 0.0f);
+    expect_downshift(3, 2);
+
+    // Once the selected launch gear is confirmed, it remains there while
+    // waiting; no extra shift pulse is generated without driver input.
+    update(2, 0.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_brake_tap_while_continuing_to_drive_does_not_latch_a_stop)
 {
     Config config;
     Shifter shifter;
@@ -11275,30 +11347,33 @@ TEST_CASE(shifter_braking_at_a_red_light_corrects_tall_forward_gear_without_neut
     CoastingController coasting;
     AdaptiveLearner learner;
     const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
 
-    // The driver remains in 7th, holds the service brake, and never selects
-    // Neutral or touches the throttle. After the stable-stop debounce the
-    // controller must begin returning to the selected 2nd-gear launch ratio.
-    for (int i = 0; i < 6; ++i)
-    {
-        shifter.on_brake_sample(0.5f, config);
+    shifter.on_brake_sample(0.6f, config, 3.0f);
+    shifter.update_automatic_shifter(
+        input, 7, 1200.0f, 12.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context,
+        3.0f, 0.0f, 2, 0.0f, true);
+    shifter.on_brake_sample(0.0f, config, 1.0f);
+
+    // Releasing the brake while still moving cancels the pending stop intent.
+    shifter.update_automatic_shifter(
+        input, 7, 1200.0f, 8.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context,
+        6.0f, 0.0f, 2, 0.0f, true);
+    for (int i = 0; i < 8; ++i)
         shifter.update_automatic_shifter(
-            input, 7, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            input, 7, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
             false, 0.0f, false, 1, false, 6,
             config, coasting, learner, quiet_log, context,
-            1.0f, 0.0f, 2, 0.0f, true);
-    }
+            6.0f, 0.0f, 2, 0.0f, true);
 
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 6);
-    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::automatic);
-
-    scs_input_event_t event{};
+    CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK(event.value_bool.value != 0);
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_requests_retarder_downshift_when_engine_brake_is_active)
