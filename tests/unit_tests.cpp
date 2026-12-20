@@ -11413,7 +11413,7 @@ TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_witho
             config, coasting, learner, quiet_log, context,
             1.0f, 0.0f, 2, 0.0f, true);
     };
-    update_neutral(12.0f, 0.0f);
+    update_neutral(12.0f, 0.13f);
     CHECK(!coasting.is_restore_in_progress());
 
     // Residual simulated torque must not override a zero physical pedal or
