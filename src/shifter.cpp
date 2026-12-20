@@ -1202,6 +1202,33 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (g == 0)
         return;
 
+    // Brake multi-downshifts pause after every confirmed gear so ATS has time
+    // to finish clutch/rev-match engagement before the next geardown pulse.
+    // The target stays latched, but exactly one next step may be outstanding.
+    if (shift_in_progress_ &&
+        shift_purpose_ == ShiftPurpose::brake_downshift &&
+        brake_downshift_step_pending_)
+    {
+        if (brake_downshift_cooldown_updates_ <= 0.0f &&
+            g > requested_gear_ &&
+            g > 1 &&
+            input.request_command(InputDevice::Command::gear_down))
+        {
+            brake_downshift_step_pending_ = false;
+            shift_wait_updates_ = 0.0f;
+            if (config.shift_logging && logger)
+            {
+                char message[192];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: BRAKE settle complete -> queued next gear step %d -> %d (final target %d).",
+                    g, g - 1, requested_gear_);
+                logger(message);
+            }
+        }
+        return;
+    }
+
     // A selected step must be acknowledged before another can be sent.
     if (shift_in_progress_)
         return;
