@@ -11206,17 +11206,16 @@ TEST_CASE(shifter_braking_prefers_lowest_ratio_safe_gear_over_economy_landing_fl
     for (int i = 0; i < 3; ++i)
         shifter.on_brake_sample(0.5f, config);
 
-    // At 10 m/s, gear 1 remains below the 2,150 RPM safety ceiling.
-    // The old 1,200+ RPM landing floor stopped at gear 2; braking should
-    // deliberately choose gear 1 for stronger engine braking and readiness
-    // for the next stop.
+    // At 10 m/s, gear 2 is the lowest ratio that remains below the
+    // 2,150 RPM safety ceiling for this test transmission. Gear 1 would
+    // overspeed, so the aggressive braking target must still be safety-bound.
     shifter.update_automatic_shifter(
         input, 6, 500.0f, 10.0f, 0.0f, 0.0f, 0.0f,
         false, 0.0f, false, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 1);
+    CHECK_EQ(shifter.requested_gear(), 2);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
 }
 
@@ -12370,6 +12369,7 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
 
+    config.brake_downshift_enabled = false; // isolate the post-stop latch
     for (int i = 0; i < 3; ++i)
         shifter.on_brake_sample(0.5f, config);
 
@@ -12379,7 +12379,7 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
         config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 3);
+    CHECK_EQ(shifter.requested_gear(), 2);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
 
     // First downshift pulse.
@@ -12420,7 +12420,7 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
         SCS_RESULT_ok);
     CHECK_EQ(event.value_bool.value, 0);
 
-    // Gear 4 acknowledgement schedules the final pulse.
+    // Gear 4 acknowledgement schedules the next pulse.
     shifter.on_gear_update(
         input, 4, 5, 6, config, coasting, learner, tracker, quiet_log);
     CHECK_EQ(
@@ -12435,9 +12435,20 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
 
     shifter.on_gear_update(
         input, 3, 4, 6, config, coasting, learner, tracker, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 1);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.value_bool.value, 0);
+    shifter.on_gear_update(
+        input, 2, 3, 6, config, coasting, learner, tracker, quiet_log);
     CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(tracker.metrics().total_shifts, 3u);
-    CHECK_EQ(tracker.metrics().automatic_downshifts, 3u);
+    CHECK_EQ(tracker.metrics().total_shifts, 4u);
+    CHECK_EQ(tracker.metrics().automatic_downshifts, 4u);
 }
 
 TEST_CASE(shifter_abandons_brake_shift_if_neutral_readback_persists_beyond_grace)
@@ -12459,7 +12470,7 @@ TEST_CASE(shifter_abandons_brake_shift_if_neutral_readback_persists_beyond_grace
         config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 3);
+    CHECK_EQ(shifter.requested_gear(), 2);
 
     // Consume the first geardown pulse.
     scs_input_event_t event{};
@@ -12480,7 +12491,7 @@ TEST_CASE(shifter_abandons_brake_shift_if_neutral_readback_persists_beyond_grace
         input, 0, 6, 6, config, coasting, learner, tracker,
         quiet_log, 119.0f, 9.0f, context);
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 3);
+    CHECK_EQ(shifter.requested_gear(), 2);
 
     shifter.on_gear_update(
         input, 0, 0, 6, config, coasting, learner, tracker,
