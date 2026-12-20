@@ -13992,7 +13992,7 @@ TEST_CASE(shifter_brake_downshift_continues_through_crawl_band)
     CoastingController coasting;
     AdaptiveLearner learner;
     PowertrainContext context = standard_powertrain();
-    context.forward_ratios = {10.0f, 6.0f, 4.0f, 2.2f, 1.3f, 1.0f};
+    context.forward_ratios = {15.0f, 6.0f, 4.0f, 2.2f, 1.3f, 1.0f};
 
     for (int i = 0; i < 3; ++i)
         shifter.on_brake_sample(0.5f, config);
