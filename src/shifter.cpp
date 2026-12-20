@@ -1022,9 +1022,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (!shift_in_progress_ && !coasting.is_restore_in_progress())
         {
             const int preferred_takeoff_gear =
-                selected_start_gear >= 1 && selected_start_gear <= effective_max_gear
+                brake_neutral_recovery_request &&
+                        selected_start_gear >= 1 &&
+                        selected_start_gear <= effective_max_gear
                     ? selected_start_gear
-                    : config.takeoff_gear;
+                    : 0;
             coasting.start_restore_if_needed(
                 input, g, s, t, cruise, effective_power_request,
                 shift_in_progress_,
