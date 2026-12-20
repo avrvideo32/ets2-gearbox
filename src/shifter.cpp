@@ -2231,7 +2231,7 @@ void Shifter::on_gear_update(
                         std::fabs(current_speed), last_engine_rpm_,
                         last_brake_sample_, last_effective_clutch_,
                         last_driver_clutch_input_,
-                        shift_wait_updates_ / 60.0f);
+                        brake_neutral_readback_updates_ / 60.0f);
                     logger(message);
                 }
             }
