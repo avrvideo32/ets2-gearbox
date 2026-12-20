@@ -221,6 +221,7 @@ private:
     // the selected launch gear, including after brake release at a stop.
     bool brake_launch_gear_pending_ = false;
     float brake_held_updates_ = 0.0f;
+    bool brake_downshift_step_pending_ = false;
     bool standstill_neutral_seen_ = false;
     int standstill_launch_gear_ = 0;
     float standstill_launch_grace_updates_ = 0.0f;
@@ -239,6 +240,7 @@ private:
 
 
 
+    float brake_downshift_cooldown_updates_ = 0.0f;
     float load_downshift_cooldown_updates_ = 0.0f;
     float retarder_downshift_cooldown_updates_ = 0.0f;
     float load_downshift_upshift_block_updates_ = 0.0f;
@@ -286,6 +288,8 @@ private:
     float post_shift_drive_grace_updates_ = 0.0f;
     float last_brake_sample_ = 0.0f;
     float last_effective_clutch_ = 0.0f;
+    float last_engine_rpm_ = 0.0f;
+    float last_driver_clutch_input_ = -1.0f;
     int last_quality_guidance_from_gear_ = 0;
     int last_quality_guidance_to_gear_ = 0;
     int last_quality_guidance_nudge_rpm_ = 0;
