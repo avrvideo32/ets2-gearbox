@@ -11194,6 +11194,32 @@ TEST_CASE(shifter_requests_brake_downshift_after_brake_debounce)
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
 }
 
+TEST_CASE(shifter_braking_prefers_lowest_ratio_safe_gear_over_economy_landing_floor)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    // At 10 m/s, gear 1 remains below the 2,150 RPM safety ceiling.
+    // The old 1,200+ RPM landing floor stopped at gear 2; braking should
+    // deliberately choose gear 1 for stronger engine braking and readiness
+    // for the next stop.
+    shifter.update_automatic_shifter(
+        input, 6, 500.0f, 10.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 1);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+}
+
 TEST_CASE(shifter_braking_downshifts_into_crawl_using_pedal_throttle_not_cruise_demand)
 {
     Config config;
@@ -11230,8 +11256,42 @@ TEST_CASE(shifter_braking_downshifts_into_crawl_using_pedal_throttle_not_cruise_
         1.0f, -1.0f, 0, 0.0f, true);
 
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK_EQ(shifter.requested_gear(), 1);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+}
+
+TEST_CASE(shifter_braking_at_a_red_light_corrects_tall_forward_gear_without_neutral)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    // The driver remains in 7th, holds the service brake, and never selects
+    // Neutral or touches the throttle. After the stable-stop debounce the
+    // controller must begin returning to the selected 2nd-gear launch ratio.
+    for (int i = 0; i < 6; ++i)
+    {
+        shifter.on_brake_sample(0.5f, config);
+        shifter.update_automatic_shifter(
+            input, 7, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 2, 0.0f, true);
+    }
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 6);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::automatic);
 
     scs_input_event_t event{};
     CHECK_EQ(
