@@ -2447,11 +2447,15 @@ void Shifter::on_gear_update(
         {
             if (config.shift_logging && logger)
             {
-                char message[180];
+                char message[240];
+                const char* expected_input =
+                    shift_purpose_ == ShiftPurpose::neutralize
+                        ? "gear0"
+                        : (requested_gear_ > g ? "gearup" : "geardown");
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: shift timeout -> requested %d, actual %d",
-                    requested_gear_, g);
+                    "EcoDrive: shift timeout -> requested %d, actual %d (expected SCS input %s; no gear telemetry acknowledgement; check for matching INPUT %s -> PRESS).",
+                    requested_gear_, g, expected_input, expected_input);
                 logger(message);
             }
 
