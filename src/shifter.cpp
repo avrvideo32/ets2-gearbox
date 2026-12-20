@@ -71,7 +71,6 @@ constexpr float BRAKE_DOWNSHIFT_MIN_LANDING_RPM = 800.0f;
 constexpr float BRAKE_NEUTRAL_READBACK_GRACE_UPDATES = 120.0f;
 constexpr float MANUAL_BRAKE_STABLE_UPDATES_REQUIRED = 3.0f;
 constexpr float BRAKE_LAUNCH_GEAR_HOLD_UPDATES_REQUIRED = 60.0f;
-constexpr float MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
 constexpr float RETARDER_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
 constexpr float NORMAL_DOWNSHIFT_STABLE_UPDATES_REQUIRED = 4.0f;
 constexpr float CRUISE_ECONOMY_COOLDOWN_UPDATES = 25.0f;
@@ -550,16 +549,16 @@ void Shifter::record_trace_skip_rejection(const char* code)
     ++trace_skip_rejection_sequence_;
 }
 
-void Shifter::reset_multi_upshift_burst_state()
+void Shifter::reset_multi_gear_burst_state()
 {
-    multi_upshift_burst_ = false;
-    multi_upshift_burst_clutch_owned_ = false;
-    multi_upshift_fallback_ = false;
-    multi_upshift_fallback_step_queued_ = false;
-    multi_upshift_last_confirmed_gear_ = 0;
-    multi_upshift_expected_pulses_ = 0;
-    multi_upshift_emitted_press_count_at_start_ = 0;
-    multi_upshift_burst_drain_updates_ = 0.0f;
+    multi_gear_burst_ = false;
+    multi_gear_burst_clutch_owned_ = false;
+    multi_gear_burst_fallback_ = false;
+    multi_gear_burst_fallback_step_queued_ = false;
+    multi_gear_burst_last_confirmed_gear_ = 0;
+    multi_gear_burst_expected_pulses_ = 0;
+    multi_gear_burst_emitted_press_count_at_start_ = 0;
+    multi_gear_burst_drain_updates_ = 0.0f;
 }
 
 void Shifter::on_rpm_tick(float elapsed_updates)
@@ -567,7 +566,6 @@ void Shifter::on_rpm_tick(float elapsed_updates)
     const float elapsed = std::max(0.0f, elapsed_updates);
     auto decay = [elapsed](float& timer) { timer = std::max(0.0f, timer - elapsed); };
     decay(post_shift_drive_grace_updates_);
-    decay(brake_downshift_cooldown_updates_);
     decay(load_downshift_cooldown_updates_);
     decay(load_downshift_upshift_block_updates_);
     decay(retarder_downshift_cooldown_updates_);
@@ -1202,33 +1200,6 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (g == 0)
         return;
 
-    // Brake multi-downshifts pause after every confirmed gear so ATS has time
-    // to finish clutch/rev-match engagement before the next geardown pulse.
-    // The target stays latched, but exactly one next step may be outstanding.
-    if (shift_in_progress_ &&
-        shift_purpose_ == ShiftPurpose::brake_downshift &&
-        brake_downshift_step_pending_)
-    {
-        if (brake_downshift_cooldown_updates_ <= 0.0f &&
-            g > requested_gear_ &&
-            g > 1 &&
-            input.request_command(InputDevice::Command::gear_down))
-        {
-            brake_downshift_step_pending_ = false;
-            shift_wait_updates_ = 0.0f;
-            if (config.shift_logging && logger)
-            {
-                char message[192];
-                std::snprintf(
-                    message, sizeof(message),
-                    "EcoDrive: BRAKE settle complete -> queued next gear step %d -> %d (final target %d).",
-                    g, g - 1, requested_gear_);
-                logger(message);
-            }
-        }
-        return;
-    }
-
     // A selected step must be acknowledged before another can be sent.
     if (shift_in_progress_)
         return;
@@ -1470,7 +1441,17 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
             return false;
 
         const unsigned steps = static_cast<unsigned>(g - target_gear);
-        if (!input.request_command(InputDevice::Command::gear_down))
+        const bool brake_burst_eligible =
+            purpose == ShiftPurpose::brake_downshift &&
+            steps >= 2 &&
+            steps <= InputDevice::MAX_GEAR_BURST_STEPS;
+        const std::uint64_t emitted_press_count_before =
+            input.gear_burst_emitted_press_count();
+        const bool brake_burst_started =
+            brake_burst_eligible &&
+            input.request_gear_burst(InputDevice::Command::gear_down, steps);
+        if (!brake_burst_started &&
+            !input.request_command(InputDevice::Command::gear_down))
             return false;
 
         record_trace_decision("shift.accepted.downshift");
@@ -1481,17 +1462,21 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         brake_neutral_readback_pending_ = false;
         brake_neutral_last_forward_gear_ = 0;
         brake_neutral_readback_updates_ = 0.0f;
-        if (purpose == ShiftPurpose::brake_downshift)
-        {
-            brake_downshift_cooldown_updates_ = std::max(
-                brake_downshift_cooldown_updates_, cooldown_updates);
-            brake_downshift_step_pending_ = false;
-        }
-        else
-        {
+        if (purpose != ShiftPurpose::brake_downshift)
             load_downshift_cooldown_updates_ = cooldown_updates;
-        }
         set_multi_shift_active(steps > 1, g);
+        if (brake_burst_started)
+        {
+            multi_gear_burst_ = true;
+            multi_gear_burst_clutch_owned_ = true;
+            multi_gear_burst_fallback_ = false;
+            multi_gear_burst_fallback_step_queued_ = false;
+            multi_gear_burst_last_confirmed_gear_ = g;
+            multi_gear_burst_expected_pulses_ = steps;
+            multi_gear_burst_emitted_press_count_at_start_ =
+                emitted_press_count_before;
+            multi_gear_burst_drain_updates_ = 0.0f;
+        }
 
         if (block_upshifts)
             load_downshift_upshift_block_updates_ = LOAD_DOWNSHIFT_UPSHIFT_BLOCK_UPDATES;
@@ -1559,8 +1544,6 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     if (config.brake_downshift_enabled &&
         manual_brake_active &&
         braking_throttle < 0.10f &&
-        brake_downshift_cooldown_updates_ <= 0.0f &&
-        !brake_downshift_step_pending_ &&
         s >= BRAKE_DOWNSHIFT_MIN_SPEED_MPS &&
         g > 1)
     {
@@ -1894,15 +1877,15 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                     shift_wait_updates_ = 0.0f;
                     last_automatic_shift_time_ = now;
                     set_multi_shift_active(true, g);
-                    multi_upshift_burst_ = true;
-                    multi_upshift_burst_clutch_owned_ = true;
-                    multi_upshift_fallback_ = false;
-                    multi_upshift_fallback_step_queued_ = false;
-                    multi_upshift_last_confirmed_gear_ = g;
-                    multi_upshift_expected_pulses_ = steps;
-                    multi_upshift_emitted_press_count_at_start_ =
+                    multi_gear_burst_ = true;
+                    multi_gear_burst_clutch_owned_ = true;
+                    multi_gear_burst_fallback_ = false;
+                    multi_gear_burst_fallback_step_queued_ = false;
+                    multi_gear_burst_last_confirmed_gear_ = g;
+                    multi_gear_burst_expected_pulses_ = steps;
+                    multi_gear_burst_emitted_press_count_at_start_ =
                         emitted_press_count_before;
-                    multi_upshift_burst_drain_updates_ = 0.0f;
+                    multi_gear_burst_drain_updates_ = 0.0f;
                     multi_upshift_waiting_target_ = 0;
                     if (config.shift_logging && logger)
                     {
@@ -2234,7 +2217,6 @@ void Shifter::on_gear_update(
                 requested_gear_ = 0;
                 shift_purpose_ = ShiftPurpose::none;
                 shift_wait_updates_ = 0.0f;
-                brake_downshift_step_pending_ = false;
                 set_multi_shift_active(false, 0);
                 if (coasting.is_in_gear_coasting())
                     coasting.stop_gear_coasting();
@@ -2273,7 +2255,6 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0.0f;
-            brake_downshift_step_pending_ = false;
             set_multi_shift_active(false, 0);
             if (coasting.is_in_gear_coasting())
                 coasting.stop_gear_coasting();
@@ -2308,7 +2289,7 @@ void Shifter::on_gear_update(
         set_multi_shift_active(false, 0);
         coasting.on_manual_override(
             input, 0, effective_max_gear, config, logger);
-        reset_multi_upshift_burst_state();
+        reset_multi_gear_burst_state();
         multi_upshift_waiting_target_ = 0;
         learner.cancel_observation();
         if (config.shift_logging && logger)
@@ -2316,18 +2297,18 @@ void Shifter::on_gear_update(
         return;
     }
 
-    if ((multi_upshift_burst_ || multi_upshift_fallback_) &&
+    if ((multi_gear_burst_ || multi_gear_burst_fallback_) &&
         (g < 0 || g > effective_max_gear))
     {
         if (config.shift_logging && logger)
             logger("EcoDrive: multi-upshift aborted because gear telemetry is outside the configured forward range.");
         input.cancel_gear_command();
-        if (multi_upshift_burst_clutch_owned_ &&
+        if (multi_gear_burst_clutch_owned_ &&
             !coasting.is_restore_in_progress())
         {
             input.set_clutch_hold(false);
         }
-        reset_multi_upshift_burst_state();
+        reset_multi_gear_burst_state();
         multi_upshift_waiting_target_ = 0;
         shift_in_progress_ = false;
         requested_gear_ = 0;
@@ -2338,18 +2319,18 @@ void Shifter::on_gear_update(
         return;
     }
 
-    if ((multi_upshift_burst_ || multi_upshift_fallback_) &&
+    if ((multi_gear_burst_ || multi_gear_burst_fallback_) &&
         (coasting.is_restore_in_progress() ||
          coasting.is_automatic_gearbox_handoff() ||
          coasting.is_in_gear_coasting()))
     {
         input.cancel_gear_command();
-        if (multi_upshift_burst_clutch_owned_ &&
+        if (multi_gear_burst_clutch_owned_ &&
             !coasting.is_restore_in_progress())
         {
             input.set_clutch_hold(false);
         }
-        reset_multi_upshift_burst_state();
+        reset_multi_gear_burst_state();
         multi_upshift_waiting_target_ = 0;
         shift_in_progress_ = false;
         requested_gear_ = 0;
@@ -2390,24 +2371,24 @@ void Shifter::on_gear_update(
         const std::uint64_t burst_emitted_total =
             input.gear_burst_emitted_press_count();
         const std::uint64_t burst_emitted_pulses =
-            burst_emitted_total >= multi_upshift_emitted_press_count_at_start_
-                ? burst_emitted_total - multi_upshift_emitted_press_count_at_start_
+            burst_emitted_total >= multi_gear_burst_emitted_press_count_at_start_
+                ? burst_emitted_total - multi_gear_burst_emitted_press_count_at_start_
                 : 0;
         const int maximum_pulse_confirmed_gear =
             multi_shift_start_gear_ + static_cast<int>(
                 std::min<std::uint64_t>(
-                    burst_emitted_pulses, multi_upshift_expected_pulses_));
+                    burst_emitted_pulses, multi_gear_burst_expected_pulses_));
 
-        if (multi_upshift_burst_ &&
-            g > multi_upshift_last_confirmed_gear_ &&
+        if (multi_gear_burst_ &&
+            g > multi_gear_burst_last_confirmed_gear_ &&
             g < requested_gear_ &&
             g <= maximum_pulse_confirmed_gear &&
             g <= effective_max_gear)
         {
-            const int previous_progress_gear = multi_upshift_last_confirmed_gear_;
-            multi_upshift_last_confirmed_gear_ = g;
+            const int previous_progress_gear = multi_gear_burst_last_confirmed_gear_;
+            multi_gear_burst_last_confirmed_gear_ = g;
             shift_wait_updates_ = 0.0f;
-            multi_upshift_burst_drain_updates_ = 0.0f;
+            multi_gear_burst_drain_updates_ = 0.0f;
             if (config.shift_logging && logger)
             {
                 char message[192];
@@ -2421,7 +2402,7 @@ void Shifter::on_gear_update(
         }
 
         const bool multi_shift_progress =
-            !multi_upshift_burst_ &&
+            !multi_gear_burst_ &&
             multi_shift_active_ &&
             ((requested_gear_ > multi_shift_start_gear_ &&
               g > previous_gear &&
@@ -2444,7 +2425,6 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0;
-            brake_downshift_step_pending_ = false;
             brake_neutral_readback_pending_ = false;
             brake_neutral_last_forward_gear_ = 0;
             brake_neutral_readback_updates_ = 0.0f;
@@ -2543,21 +2523,21 @@ void Shifter::on_gear_update(
             const InputDevice::Command next_command = shifting_up
                 ? InputDevice::Command::gear_up
                 : InputDevice::Command::gear_down;
-            if (multi_upshift_fallback_)
-                multi_upshift_fallback_step_queued_ = false;
+            if (multi_gear_burst_fallback_)
+                multi_gear_burst_fallback_step_queued_ = false;
             const bool queued =
-                multi_upshift_fallback_ && !input.gear_commands_idle()
+                multi_gear_burst_fallback_ && !input.gear_commands_idle()
                     ? false
                     : multi_shift_priority_
                         ? input.request_priority_gear_step(next_command)
                         : input.request_command(next_command);
 
-            if (!queued && multi_upshift_fallback_)
+            if (!queued && multi_gear_burst_fallback_)
             {
                 // A competing input owns the slot. Keep the original target
                 // and retry on the next telemetry update; never overwrite it.
                 shift_wait_updates_ = 0.0f;
-                multi_upshift_fallback_step_queued_ = false;
+                multi_gear_burst_fallback_step_queued_ = false;
                 if (config.shift_logging && logger &&
                     multi_upshift_log_cooldown_updates_ <= 0.0f)
                 {
@@ -2589,8 +2569,8 @@ void Shifter::on_gear_update(
             }
 
             shift_wait_updates_ = 0;
-            if (multi_upshift_fallback_)
-                multi_upshift_fallback_step_queued_ = true;
+            if (multi_gear_burst_fallback_)
+                multi_gear_burst_fallback_step_queued_ = true;
             if (config.shift_logging && logger)
             {
                 char message[192];
@@ -2627,16 +2607,16 @@ void Shifter::on_gear_update(
             logger(message);
         }
 
-        const bool aborted_multi_upshift_burst = multi_upshift_burst_;
+        const bool aborted_multi_upshift_burst = multi_gear_burst_;
         input.cancel_gear_command();
         if (aborted_multi_upshift_burst &&
-            multi_upshift_burst_clutch_owned_ &&
+            multi_gear_burst_clutch_owned_ &&
             !coasting.is_restore_in_progress())
         {
             input.set_clutch_hold(false);
         }
-        if (aborted_multi_upshift_burst || multi_upshift_fallback_)
-            reset_multi_upshift_burst_state();
+        if (aborted_multi_upshift_burst || multi_gear_burst_fallback_)
+            reset_multi_gear_burst_state();
         shift_in_progress_ = false;
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
@@ -2670,14 +2650,14 @@ void Shifter::on_gear_update(
     if (plugin_shift && g == requested_gear_)
     {
         const ShiftPurpose purpose = shift_purpose_;
-        const bool completed_multi_upshift_burst = multi_upshift_burst_;
+        const bool completed_multi_upshift_burst = multi_gear_burst_;
         if (completed_multi_upshift_burst)
         {
             const std::uint64_t emitted_total =
                 input.gear_burst_emitted_press_count();
             const std::uint64_t emitted_pulses =
-                emitted_total >= multi_upshift_emitted_press_count_at_start_
-                    ? emitted_total - multi_upshift_emitted_press_count_at_start_
+                emitted_total >= multi_gear_burst_emitted_press_count_at_start_
+                    ? emitted_total - multi_gear_burst_emitted_press_count_at_start_
                     : 0;
             if (config.shift_logging && logger)
             {
@@ -2687,20 +2667,20 @@ void Shifter::on_gear_update(
                     "EcoDrive: MULTI UPSHIFT BURST complete at gear %d (%llu/%u pulses emitted).",
                     g,
                     static_cast<unsigned long long>(emitted_pulses),
-                    multi_upshift_expected_pulses_);
+                    multi_gear_burst_expected_pulses_);
                 logger(message);
             }
             input.complete_gear_burst();
-            if (multi_upshift_burst_clutch_owned_ &&
+            if (multi_gear_burst_clutch_owned_ &&
                 !coasting.is_restore_in_progress())
             {
                 input.set_clutch_hold(false);
             }
-            reset_multi_upshift_burst_state();
+            reset_multi_gear_burst_state();
         }
-        else if (multi_upshift_fallback_)
+        else if (multi_gear_burst_fallback_)
         {
-            reset_multi_upshift_burst_state();
+            reset_multi_gear_burst_state();
         }
         const bool post_neutral_recovery_shift =
             purpose == ShiftPurpose::automatic &&
@@ -2709,15 +2689,6 @@ void Shifter::on_gear_update(
             multi_shift_active_ ? multi_shift_start_gear_ : previous_gear;
 
         const float acknowledged_wait_updates = shift_wait_updates_;
-        if (purpose == ShiftPurpose::brake_downshift)
-        {
-            // Start the post-confirmation settle window only after ATS has
-            // reported the requested forward gear, not when the pulse is sent.
-            brake_downshift_cooldown_updates_ = std::max(
-                brake_downshift_cooldown_updates_,
-                MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES);
-            brake_downshift_step_pending_ = false;
-        }
         shift_in_progress_ = false;
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
@@ -2790,25 +2761,25 @@ void Shifter::on_gear_update(
     {
         const float elapsed = std::max(0.0f, elapsed_updates);
 
-        if (multi_upshift_burst_)
+        if (multi_gear_burst_)
         {
             const std::uint64_t emitted_total =
                 input.gear_burst_emitted_press_count();
             const std::uint64_t emitted_pulses =
-                emitted_total >= multi_upshift_emitted_press_count_at_start_
-                    ? emitted_total - multi_upshift_emitted_press_count_at_start_
+                emitted_total >= multi_gear_burst_emitted_press_count_at_start_
+                    ? emitted_total - multi_gear_burst_emitted_press_count_at_start_
                     : 0;
-            if (emitted_pulses > multi_upshift_expected_pulses_)
+            if (emitted_pulses > multi_gear_burst_expected_pulses_)
             {
                 if (config.shift_logging && logger)
                     logger("EcoDrive: MULTI UPSHIFT burst aborted; emitted pulse count exceeded the planned step count.");
                 input.cancel_gear_command();
-                if (multi_upshift_burst_clutch_owned_ &&
+                if (multi_gear_burst_clutch_owned_ &&
                     !coasting.is_restore_in_progress())
                 {
                     input.set_clutch_hold(false);
                 }
-                reset_multi_upshift_burst_state();
+                reset_multi_gear_burst_state();
                 shift_in_progress_ = false;
                 requested_gear_ = 0;
                 shift_purpose_ = ShiftPurpose::none;
@@ -2818,26 +2789,26 @@ void Shifter::on_gear_update(
             }
 
             if (input.gear_burst_pulses_complete() &&
-                emitted_pulses == multi_upshift_expected_pulses_)
+                emitted_pulses == multi_gear_burst_expected_pulses_)
             {
                 // All planned presses and their next-frame RELEASE edges have drained.
                 // Give SCS time to publish delayed gear telemetry before using
                 // the safe, acknowledged adjacent-step fallback.
-                multi_upshift_burst_drain_updates_ += elapsed;
+                multi_gear_burst_drain_updates_ += elapsed;
                 shift_wait_updates_ = 0.0f;
-                if (multi_upshift_burst_drain_updates_ >= 45.0f)
+                if (multi_gear_burst_drain_updates_ >= 45.0f)
                 {
                     input.complete_gear_burst();
-                    if (multi_upshift_burst_clutch_owned_ &&
+                    if (multi_gear_burst_clutch_owned_ &&
                         !coasting.is_restore_in_progress())
                     {
                         input.set_clutch_hold(false);
                     }
-                    multi_upshift_burst_ = false;
-                    multi_upshift_burst_clutch_owned_ = false;
-                    multi_upshift_burst_drain_updates_ = 0.0f;
-                    multi_upshift_fallback_ = true;
-                    multi_upshift_fallback_step_queued_ = false;
+                    multi_gear_burst_ = false;
+                    multi_gear_burst_clutch_owned_ = false;
+                    multi_gear_burst_drain_updates_ = 0.0f;
+                    multi_gear_burst_fallback_ = true;
+                    multi_gear_burst_fallback_step_queued_ = false;
                     shift_wait_updates_ = 0.0f;
                     if (config.shift_logging && logger)
                     {
@@ -2846,8 +2817,8 @@ void Shifter::on_gear_update(
                             message, sizeof(message),
                             "EcoDrive: MULTI UPSHIFT burst drained (%u/%u pulses) at gear %d; falling back sequentially to target %d.",
                             static_cast<unsigned>(emitted_pulses),
-                            multi_upshift_expected_pulses_,
-                            multi_upshift_last_confirmed_gear_, requested_gear_);
+                            multi_gear_burst_expected_pulses_,
+                            multi_gear_burst_last_confirmed_gear_, requested_gear_);
                         logger(message);
                     }
                 }
@@ -2860,12 +2831,12 @@ void Shifter::on_gear_update(
                     if (config.shift_logging && logger)
                         logger("EcoDrive: MULTI UPSHIFT burst aborted; input pulses did not drain before the safety timeout.");
                     input.cancel_gear_command();
-                    if (multi_upshift_burst_clutch_owned_ &&
+                    if (multi_gear_burst_clutch_owned_ &&
                         !coasting.is_restore_in_progress())
                     {
                         input.set_clutch_hold(false);
                     }
-                    reset_multi_upshift_burst_state();
+                    reset_multi_gear_burst_state();
                     learner.cancel_observation();
                     shift_in_progress_ = false;
                     requested_gear_ = 0;
@@ -2880,13 +2851,13 @@ void Shifter::on_gear_update(
         // After the pulse sequence has ended, retry only when the ordinary
         // command slot is idle. Keep a single queued fallback step outstanding
         // until telemetry acknowledges it.
-        if (multi_upshift_fallback_ && !multi_upshift_fallback_step_queued_)
+        if (multi_gear_burst_fallback_ && !multi_gear_burst_fallback_step_queued_)
         {
             if (g < requested_gear_ &&
                 input.gear_commands_idle() &&
                 input.request_command(InputDevice::Command::gear_up))
             {
-                multi_upshift_fallback_step_queued_ = true;
+                multi_gear_burst_fallback_step_queued_ = true;
                 shift_wait_updates_ = 0.0f;
                 if (config.shift_logging && logger)
                 {
@@ -2909,7 +2880,7 @@ void Shifter::on_gear_update(
                 {
                     if (config.shift_logging && logger)
                         logger("EcoDrive: MULTI UPSHIFT fallback abandoned after the input slot remained occupied; competing command preserved.");
-                    reset_multi_upshift_burst_state();
+                    reset_multi_gear_burst_state();
                     multi_upshift_waiting_target_ = 0;
                     shift_in_progress_ = false;
                     requested_gear_ = 0;
@@ -2946,8 +2917,8 @@ void Shifter::on_gear_update(
             }
 
             input.cancel_gear_command();
-            if (multi_upshift_fallback_)
-                reset_multi_upshift_burst_state();
+            if (multi_gear_burst_fallback_)
+                reset_multi_gear_burst_state();
             if (shift_purpose_ == ShiftPurpose::cruise_economy)
                 learner.record_shift_acknowledgement_failure();
             learner.cancel_observation();
@@ -2975,7 +2946,6 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0;
-            brake_downshift_step_pending_ = false;
             brake_neutral_readback_pending_ = false;
             brake_neutral_last_forward_gear_ = 0;
             brake_neutral_readback_updates_ = 0.0f;
@@ -3068,12 +3038,11 @@ void Shifter::reset()
     startup_launch_selection_pending_ = false;
     neutral_coast_launch_suppressed_ = false;
     set_multi_shift_active(false, 0);
-    reset_multi_upshift_burst_state();
+    reset_multi_gear_burst_state();
     multi_upshift_waiting_target_ = 0;
     multi_upshift_log_cooldown_updates_ = 0.0f;
     last_automatic_shift_time_ = {};
 
-    brake_downshift_cooldown_updates_ = 0.0f;
     load_downshift_cooldown_updates_ = 0;
     load_downshift_upshift_block_updates_ = 0;
     retarder_downshift_cooldown_updates_ = 0;
