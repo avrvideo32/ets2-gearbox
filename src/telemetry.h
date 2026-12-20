@@ -180,6 +180,11 @@ private:
     FileLogger file_logger_;
     PersistenceStore persistence_store_;
     std::string session_log_id_;
+    std::string session_game_name_;
+    std::string session_game_id_;
+    scs_u32_t session_game_version_ = 0;
+    std::atomic<bool> session_log_writing_enabled_{false};
+    bool session_initial_sample_logged_ = false;
     std::atomic<std::uint64_t> session_log_event_count_{0};
     std::atomic<std::uint64_t> session_log_shift_event_count_{0};
     std::atomic<std::uint64_t> session_log_brake_event_count_{0};

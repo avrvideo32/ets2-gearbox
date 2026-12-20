@@ -1615,9 +1615,12 @@ void Telemetry::on_frame_end()
     if (config_reloaded)
     {
         if (!config_.telemetry_logging && !config_.shift_logging)
-            close_file_log();
+            session_log_writing_enabled_.store(false, std::memory_order_release);
         else
-            open_file_log();
+            open_file_log(
+                session_game_name_.c_str(),
+                session_game_id_.c_str(),
+                session_game_version_);
         // Export precedes reset, so one config save can archive a profile and
         // then clear it deliberately.
         process_truck_knowledge_report_request();
@@ -1718,6 +1721,25 @@ void Telemetry::on_frame_end()
     {
         log("EcoDrive: telemetry is current again; automatic control resumed.");
         telemetry_stale_warning_active_ = false;
+    }
+
+    if (!session_initial_sample_logged_ &&
+        session_log_writing_enabled_.load(std::memory_order_acquire))
+    {
+        char initial_sample[512];
+        std::snprintf(initial_sample, sizeof(initial_sample),
+            "EcoDrive: SESSION FIRST SAMPLE | gear=%d | speed_mps=%.2f | rpm=%.0f | effective_throttle=%.3f | pedal_throttle=%.3f | brake=%.3f | pedal_clutch=%.3f | effective_clutch=%.3f | cruise_target_mps=%.2f",
+            gear_.load(std::memory_order_relaxed),
+            std::fabs(speed_.load(std::memory_order_relaxed)),
+            rpm_.load(std::memory_order_relaxed),
+            throttle_.load(std::memory_order_relaxed),
+            input_throttle_.load(std::memory_order_relaxed),
+            input_brake_.load(std::memory_order_relaxed),
+            input_clutch_.load(std::memory_order_relaxed),
+            clutch_.load(std::memory_order_relaxed),
+            cruise_control_.load(std::memory_order_relaxed));
+        log(initial_sample);
+        session_initial_sample_logged_ = true;
     }
 
     // SCS can emit a placeholder truck configuration before the real truck
@@ -3204,16 +3226,20 @@ void Telemetry::log(const char* message, FileLogSeverity severity)
     if (!message)
         return;
 
-    session_log_event_count_.fetch_add(1, std::memory_order_relaxed);
-    if (severity != FileLogSeverity::info)
-        session_log_warning_count_.fetch_add(1, std::memory_order_relaxed);
-    if (std::strstr(message, "shift") || std::strstr(message, "SHIFT"))
-        session_log_shift_event_count_.fetch_add(1, std::memory_order_relaxed);
-    if (std::strstr(message, "brake") || std::strstr(message, "BRAKE"))
-        session_log_brake_event_count_.fetch_add(1, std::memory_order_relaxed);
-    if (std::strstr(message, "coast") || std::strstr(message, "COAST") ||
-        std::strstr(message, "sailing") || std::strstr(message, "SAILING"))
-        session_log_coast_event_count_.fetch_add(1, std::memory_order_relaxed);
+    if (session_log_writing_enabled_.load(std::memory_order_acquire))
+    {
+        session_log_event_count_.fetch_add(1, std::memory_order_relaxed);
+        if (severity != FileLogSeverity::info)
+            session_log_warning_count_.fetch_add(1, std::memory_order_relaxed);
+        if (std::strstr(message, "shift") || std::strstr(message, "SHIFT"))
+            session_log_shift_event_count_.fetch_add(1, std::memory_order_relaxed);
+        if (std::strstr(message, "brake") || std::strstr(message, "BRAKE"))
+            session_log_brake_event_count_.fetch_add(1, std::memory_order_relaxed);
+        if (std::strstr(message, "coast") || std::strstr(message, "COAST") ||
+            std::strstr(message, "sailing") || std::strstr(message, "SAILING"))
+            session_log_coast_event_count_.fetch_add(1, std::memory_order_relaxed);
+        file_logger_.write(message, severity);
+    }
 
     if (log_)
     {
@@ -3222,7 +3248,6 @@ void Telemetry::log(const char* message, FileLogSeverity severity)
         else
             log_(SCS_LOG_TYPE_warning, message);
     }
-    file_logger_.write(message, severity);
 }
 
 void Telemetry::open_file_log(
@@ -3230,8 +3255,24 @@ void Telemetry::open_file_log(
     const char* game_id,
     scs_u32_t game_version)
 {
+    session_game_name_ = game_name ? game_name : "Unknown SCS game";
+    session_game_id_ = game_id ? game_id : "unknown";
+    session_game_version_ = game_version;
+
     if (!config_.telemetry_logging && !config_.shift_logging)
+    {
+        session_log_writing_enabled_.store(false, std::memory_order_release);
         return;
+    }
+
+    if (file_logger_.is_open())
+    {
+        const bool was_enabled =
+            session_log_writing_enabled_.exchange(true, std::memory_order_acq_rel);
+        if (!was_enabled)
+            log("EcoDrive: SESSION LOGGING RESUMED after a configuration change; continuing in the same session file.");
+        return;
+    }
 
     constexpr std::uint64_t MAXIMUM_SESSION_LOG_BYTES = 32ull * 1024ull * 1024ull;
     const std::string path = persistence_store_.create_next_session_log_path();
@@ -3245,6 +3286,7 @@ void Telemetry::open_file_log(
 
     if (!file_logger_.open(path, MAXIMUM_SESSION_LOG_BYTES, false))
     {
+        session_log_writing_enabled_.store(false, std::memory_order_release);
         const std::string error = file_logger_.last_error();
         if (log_)
             log_(SCS_LOG_TYPE_warning,
@@ -3259,6 +3301,7 @@ void Telemetry::open_file_log(
     session_log_brake_event_count_.store(0, std::memory_order_relaxed);
     session_log_coast_event_count_.store(0, std::memory_order_relaxed);
     session_log_warning_count_.store(0, std::memory_order_relaxed);
+    session_initial_sample_logged_ = false;
 
     const std::time_t now = std::time(nullptr);
     std::tm local_time{};
@@ -3299,14 +3342,25 @@ void Telemetry::open_file_log(
         config_.load_adaptive_shifting_enabled ? "on" : "off",
         config_.adaptive_learning_enabled ? "on" : "off");
     file_logger_.write(line, FileLogSeverity::info);
+    std::snprintf(line, sizeof(line),
+        "Additional config: brake_threshold=%.2f | coast_downshift_gears=%u | coast_zero_throttle_delay_updates=%u | restore_throttle=%.2f | restore_wait_updates=%u | hillclimb_downshift=%s | hillclimb_rpm=%.0f | load_downshift_rpm=%.0f | cruise_economy_min_rpm=%.0f",
+        config_.brake_downshift_threshold, config_.coast_downshift_gears,
+        config_.coast_zero_throttle_delay_updates, config_.restore_throttle,
+        config_.restore_wait_updates,
+        config_.hillclimb_downshift_enabled ? "on" : "off",
+        config_.hillclimb_rpm_threshold, config_.load_downshift_rpm,
+        config_.cruise_economy_min_rpm);
+    file_logger_.write(line, FileLogSeverity::info);
     file_logger_.write(
-        "Initial telemetry: waiting for first SCS samples | initial truck identity and learning profile will be recorded when truck configuration arrives.",
+        "Initial telemetry: first valid SCS sample and truck/transmission/learning context will be recorded as they arrive.",
         FileLogSeverity::info);
     file_logger_.flush();
+    session_log_writing_enabled_.store(true, std::memory_order_release);
 }
 
 void Telemetry::close_file_log()
 {
+    session_log_writing_enabled_.store(false, std::memory_order_release);
     if (!file_logger_.is_open())
         return;
 
