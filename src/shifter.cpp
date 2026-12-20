@@ -975,6 +975,20 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const int safe_maximum_gear = std::max(1, effective_max_gear);
     const bool valid_start_gear =
         selected_start_gear >= 1 && selected_start_gear <= safe_maximum_gear;
+
+    // The initial crawl correction is one-shot. Once the startup ratio is
+    // acknowledged (or the truck has left the low-speed startup window), stop
+    // using the startup grace; the persistent session launch gear is still
+    // used later when a genuine standstill is confirmed.
+    if (startup_launch_selection_pending_ &&
+        (!valid_start_gear ||
+         g == selected_start_gear ||
+         !std::isfinite(s) ||
+         std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS))
+    {
+        startup_launch_selection_pending_ = false;
+    }
+
     // The engine-off selection is the session launch gear for ordinary
     // stops. The configured/load-adjusted gear is only the fallback when the
     // game did not expose a valid preselected forward gear.
@@ -1060,10 +1074,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool is_coasting =
         !throttle_active && !effective_power_request && !manual_brake_active;
 
-    // Keep the game-selected engine-off gear authoritative through the
-    // initial crawl. This is separate from later Neutral-stop recovery, which
-    // uses the configured/load-adjusted takeoff gear.
+    // Only the first engine start receives this low-speed recovery grace.
+    // Later ordinary red-light launches use the same session target, but only
+    // after the normal standstill debounce below.
     const bool startup_launch_grace =
+        startup_launch_selection_pending_ &&
         valid_start_gear &&
         !neutral_coast_launch_suppressed_ &&
         !standstill_neutral_seen_ &&
@@ -2650,6 +2665,7 @@ void Shifter::reset()
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
+    startup_launch_selection_pending_ = false;
     neutral_coast_launch_suppressed_ = false;
     set_multi_shift_active(false, 0);
     reset_multi_upshift_burst_state();
