@@ -59,6 +59,9 @@ void TripTracker::on_rpm_sample(
 
 void TripTracker::reset_fuel_baseline()
 {
+    // A vehicle change invalidates the next fuel baseline, but the outgoing
+    // truck's final partial interval still belongs in the trip/session totals.
+    flush_pending_fuel_accounting();
     metrics_.initial_fuel = -1.0f;
     metrics_.current_fuel = -1.0f;
     metrics_.last_fuel_delta = 0.0f;

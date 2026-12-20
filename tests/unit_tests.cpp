@@ -14112,6 +14112,24 @@ TEST_CASE(adaptive_learner_rejects_oversized_and_excess_records_transactionally)
     CHECK_EQ(learner.total_observations(), before);
 }
 
+
+TEST_CASE(trip_tracker_fuel_baseline_reset_commits_outgoing_vehicle_delta)
+{
+    TripTracker tracker;
+    const auto start = std::chrono::steady_clock::time_point(std::chrono::seconds(300));
+    tracker.on_fuel_sample(60.0f, start);
+    tracker.on_fuel_sample(59.7f, start + std::chrono::seconds(35));
+
+    tracker.reset_fuel_baseline();
+
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.3f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.3f, 0.001f);
+    CHECK_NEAR(tracker.metrics().current_fuel, -1.0f, 0.001f);
+
+    tracker.on_fuel_sample(140.0f, start + std::chrono::seconds(40));
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.3f, 0.001f);
+}
+
 }
 
 int main(int argc, char** argv)
