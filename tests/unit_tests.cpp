@@ -2431,12 +2431,12 @@ TEST_CASE(telemetry_intermitent_driver_throttle_callback_uses_last_fresh_physica
     CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
 
     fixture.emit_required_samples(
-        1000.0f, 15.0f, 0.0f, 0.0f, 0.0f, 3, 0.0f, true);
+        1000.0f, 15.0f, 0.0f, 0.65f, 0.0f, 3, 0.0f, true);
     CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
     CHECK(fixture.host.emit_frame_end());
 
     // A single missed per-frame physical-pedal callback does not immediately
-    // invalidate the last good sample. It remains usable inside the 2s TTL.
+    // invalidate the last positive pedal sample. It remains usable inside the 2s TTL.
     std::this_thread::sleep_for(std::chrono::milliseconds(1000));
     fixture.emit_required_samples(
         1800.0f, 15.0f, 0.65f, 0.0f, 0.0f, 3, 0.0f, false);
@@ -11252,15 +11252,15 @@ TEST_CASE(shifter_braking_prefers_lowest_ratio_safe_gear_over_economy_landing_fl
     for (int i = 0; i < 3; ++i)
         shifter.on_brake_sample(0.5f, config);
 
-    // At 10 m/s, gear 4 is the first ratio in the stronger braking band
-    // below the 2,150 RPM safety ceiling; gear 3 would exceed that ceiling.
+    // At 10 m/s, gear 2 is the first ratio in the stronger braking band
+    // below the 2,150 RPM safety ceiling; gear 1 would exceed that ceiling.
     shifter.update_automatic_shifter(
         input, 6, 500.0f, 10.0f, 0.0f, 0.0f, 0.0f,
         false, 0.0f, false, 1, false, 6,
         config, coasting, learner, quiet_log, context);
 
     CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(shifter.requested_gear(), 2);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
     CHECK(input.gear_burst_active());
 }
