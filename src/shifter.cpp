@@ -1325,9 +1325,15 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         s >= BRAKE_DOWNSHIFT_MIN_SPEED_MPS &&
         g > 1)
     {
-        const float target_rpm = std::max(
-            BRAKE_DOWNSHIFT_MIN_LANDING_RPM,
-            config.downshift_rpm - 100.0f);
+        // Preserve the established brake-shift landing target at normal
+        // road speeds. Relax it only in the final crawl band, where ratios
+        // otherwise fall below the old 1,200 RPM floor before a safe shift
+        // can be selected.
+        const float target_rpm = s < MANUAL_BRAKE_MIN_SPEED
+            ? std::max(
+                  BRAKE_DOWNSHIFT_MIN_LANDING_RPM,
+                  config.downshift_rpm - 100.0f)
+            : std::max(1200.0f, config.downshift_rpm + 250.0f);
         const int target = find_safe_downshift_target(
             g, s, r, target_rpm, context,
             BRAKE_DOWNSHIFT_MIN_SPEED_MPS);
