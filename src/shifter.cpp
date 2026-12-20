@@ -2207,7 +2207,8 @@ void Shifter::on_gear_update(
                         brake_neutral_last_forward_gear_, requested_gear_,
                         std::fabs(current_speed), last_engine_rpm_,
                         last_brake_sample_, last_effective_clutch_,
-                        last_driver_clutch_input_, 0.0f);
+                        last_driver_clutch_input_,
+                        shift_wait_updates_ / 60.0f);
                     logger(message);
                 }
             }
@@ -2234,11 +2235,16 @@ void Shifter::on_gear_update(
                         std::fabs(current_speed), last_engine_rpm_,
                         last_brake_sample_, last_effective_clutch_,
                         last_driver_clutch_input_,
-                        brake_neutral_readback_updates_ / 60.0f);
+                        shift_wait_updates_ / 60.0f);
                     logger(message);
                 }
 
+                const bool release_burst_clutch =
+                    multi_gear_burst_clutch_owned_;
                 input.cancel_gear_command();
+                if (release_burst_clutch)
+                    input.set_clutch_hold(false);
+                reset_multi_gear_burst_state();
                 shift_in_progress_ = false;
                 requested_gear_ = 0;
                 shift_purpose_ = ShiftPurpose::none;
@@ -2269,14 +2275,19 @@ void Shifter::on_gear_update(
                     std::fabs(current_speed), last_engine_rpm_,
                     last_brake_sample_, last_effective_clutch_,
                     last_driver_clutch_input_,
-                    brake_neutral_readback_updates_ / 60.0f);
+                    shift_wait_updates_ / 60.0f);
                 logger(message);
             }
 
             // No forward-gear acknowledgement arrived inside the ordinary
             // shift window. Cancel explicitly; gear 0 is not proof of a manual
             // takeover, and no further gear pulse is safe without confirmation.
+            const bool release_burst_clutch =
+                multi_gear_burst_clutch_owned_;
             input.cancel_gear_command();
+            if (release_burst_clutch)
+                input.set_clutch_hold(false);
+            reset_multi_gear_burst_state();
             shift_in_progress_ = false;
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
