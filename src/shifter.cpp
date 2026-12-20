@@ -959,6 +959,13 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const int safe_maximum_gear = std::max(1, effective_max_gear);
     const bool valid_start_gear =
         selected_start_gear >= 1 && selected_start_gear <= safe_maximum_gear;
+    // Once a stop has passed through Neutral, the next launch must use the
+    // configured/load-adjusted takeoff selection. The engine-off startup gear
+    // is a one-time startup fact and may be stale after a long driving session.
+    const int post_stop_takeoff_gear =
+        minimum_gear >= 1 && minimum_gear <= safe_maximum_gear
+            ? minimum_gear
+            : std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
 
     if (at_standstill)
     {
@@ -969,15 +976,15 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // Only a stable stop that actually passed through Neutral gets the
         // post-stop crawl grace. Ordinary forward-gear stops retain their
         // historical one-step-at-a-time standstill behaviour.
-        if (standstill_neutral_seen_ && valid_start_gear &&
+        if (standstill_neutral_seen_ &&
             standstill_stable_updates_ >=
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
         {
             const bool newly_latched =
                 !standstill_launch_correction_pending_ ||
-                standstill_launch_gear_ != selected_start_gear;
+                standstill_launch_gear_ != post_stop_takeoff_gear;
             standstill_launch_correction_pending_ = true;
-            standstill_launch_gear_ = selected_start_gear;
+            standstill_launch_gear_ = post_stop_takeoff_gear;
             standstill_launch_grace_updates_ =
                 STANDSTILL_LAUNCH_GRACE_UPDATES;
 
