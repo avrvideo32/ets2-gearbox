@@ -1073,7 +1073,8 @@ struct TelemetryIntegrationFixture
     explicit TelemetryIntegrationFixture(
         const std::string& failed_channel = {},
         const std::string& config_path = {},
-        std::shared_ptr<const TimeSource> injected_time_source = {})
+        std::shared_ptr<const TimeSource> injected_time_source = {},
+        const std::string& game_id = "eurotrucks2")
         : time_source(injected_time_source
               ? injected_time_source
               : default_time_source()),
@@ -1085,9 +1086,11 @@ struct TelemetryIntegrationFixture
         CHECK_EQ(input.register_device(fake_input_register_device), SCS_RESULT_ok);
         input_host.set_active(true);
         scs_telemetry_init_params_v100_t params{};
-        params.common.game_name = "Euro Truck Simulator 2";
-        params.common.game_id = "eurotrucks2";
-        params.common.game_version = 1;
+        params.common.game_name = game_id == "ats"
+            ? "American Truck Simulator"
+            : "Euro Truck Simulator 2";
+        params.common.game_id = game_id.c_str();
+        params.common.game_version = SCS_MAKE_VERSION(1, 0);
         params.common.log = fake_host_log;
         params.register_for_channel = fake_host_register_channel;
         params.unregister_from_channel = fake_host_unregister_channel;
@@ -2380,6 +2383,31 @@ TEST_CASE(telemetry_intermitent_driver_throttle_callback_uses_last_fresh_physica
         fixture.host.log_messages.begin(), fixture.host.log_messages.end(),
         [](const std::string& message) {
             return message.find("driver-throttle telemetry unavailable or stale") != std::string::npos;
+        }));
+}
+
+TEST_CASE(telemetry_initialization_logs_ats_game_identity_and_sequential_prerequisite)
+{
+    TelemetryIntegrationFixture fixture({}, {}, {}, "ats");
+    CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(),
+        fixture.host.log_messages.end(),
+        [](const std::string& message)
+        {
+            return message.find(
+                "Game detected: American Truck Simulator (ats)") !=
+                std::string::npos;
+        }));
+    CHECK(std::any_of(
+        fixture.host.log_messages.begin(),
+        fixture.host.log_messages.end(),
+        [](const std::string& message)
+        {
+            return message.find(
+                "ATS requires the game to start in Sequential mode") !=
+                std::string::npos;
         }));
 }
 
