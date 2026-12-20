@@ -524,9 +524,11 @@ void Telemetry::shutdown()
             unsaved_snapshots);
         log(message, FileLogSeverity::warning);
     }
+    // Write the final summary while the last telemetry snapshot is still
+    // available; reset_runtime_state() deliberately clears gear/speed/RPM.
+    close_file_log();
     reset_runtime_state();
     input_device_.set_logger({});
-    close_file_log();
     unregister_from_channel_ = nullptr;
     unregister_from_event_ = nullptr;
     log_ = nullptr;
