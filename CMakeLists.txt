@@ -51,6 +51,7 @@ function(ecodrive_configure_compile_target target)
         # Force the legacy preprocessor; the SCS SDK headers predate
         # /Zc:preprocessor.
         target_compile_options(${target} PRIVATE
+            /W3
             /Zc:preprocessor-
             /permissive
         )

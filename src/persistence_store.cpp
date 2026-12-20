@@ -7,9 +7,11 @@
 
 #include <atomic>
 #include <cctype>
+#include <cwchar>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -169,26 +171,48 @@ bool PersistenceStore::write_atomically_unlocked(
     const std::filesystem::path native_destination =
         native_path_from_utf8(path);
 
-    {
-        std::ofstream output(
-            native_temporary,
-            std::ios::out | std::ios::trunc | std::ios::binary);
-        if (!output.is_open())
-        {
-            DeleteFileW(native_temporary.c_str());
-            return false;
-        }
+    HANDLE temporary_file = CreateFileW(
+        native_temporary.c_str(),
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (temporary_file == INVALID_HANDLE_VALUE)
+        return false;
 
-        output.write(
-            contents.data(), static_cast<std::streamsize>(contents.size()));
-        output.flush();
-        const bool write_succeeded = output.good();
-        output.close();
-        if (!write_succeeded || !output.good())
+    bool write_succeeded = true;
+    std::size_t offset = 0;
+    while (offset < contents.size())
+    {
+        const DWORD chunk_size = static_cast<DWORD>(
+            std::min<std::size_t>(
+                contents.size() - offset,
+                static_cast<std::size_t>((std::numeric_limits<DWORD>::max)())));
+        DWORD bytes_written = 0;
+        if (!WriteFile(
+                temporary_file,
+                contents.data() + offset,
+                chunk_size,
+                &bytes_written,
+                nullptr) ||
+            bytes_written == 0)
         {
-            DeleteFileW(native_temporary.c_str());
-            return false;
+            write_succeeded = false;
+            break;
         }
+        offset += bytes_written;
+    }
+
+    if (write_succeeded && !FlushFileBuffers(temporary_file))
+        write_succeeded = false;
+    if (!CloseHandle(temporary_file))
+        write_succeeded = false;
+    if (!write_succeeded)
+    {
+        DeleteFileW(native_temporary.c_str());
+        return false;
     }
 
     // MoveFileEx with REPLACE_EXISTING performs a same-volume replacement.
@@ -218,36 +242,50 @@ bool PersistenceStore::is_managed_snapshot_path(const std::string& path) const
         native_path_from_utf8(path).lexically_normal();
     const std::filesystem::path managed_directory =
         native_path_from_utf8(module_path_).parent_path().lexically_normal();
-    if (!destination.is_absolute() || !managed_directory.is_absolute() ||
-        destination.parent_path() != managed_directory)
+    if (!destination.is_absolute() || !managed_directory.is_absolute())
         return false;
 
-    // A corrupted or hand-edited journal may only target files owned by this
-    // persistence layer, never the DLL, config, log, or unrelated plugin data.
-    const std::string filename = destination.filename().u8string();
-    if (filename == "ecodrive-trucks.dat")
+    const std::wstring destination_parent =
+        destination.parent_path().native();
+    const std::wstring managed_parent = managed_directory.native();
+    if (destination_parent.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()) ||
+        managed_parent.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()) ||
+        CompareStringOrdinal(
+            destination_parent.c_str(),
+            static_cast<int>(destination_parent.size()),
+            managed_parent.c_str(),
+            static_cast<int>(managed_parent.size()),
+            TRUE) != CSTR_EQUAL)
+        return false;
+
+    // Use native wide filenames: this is case-insensitive like Windows paths
+    // and avoids the C++20 char8_t return type of path::u8string().
+    const std::wstring filename = destination.filename().native();
+    if (_wcsicmp(filename.c_str(), L"ecodrive-trucks.dat") == 0)
         return true;
 
-    constexpr char learning_prefix[] = "ecodrive-learning-";
+    constexpr wchar_t learning_prefix[] = L"ecodrive-learning-";
     constexpr std::size_t learning_hash_digits = 16;
-    constexpr char learning_suffix[] = ".dat";
+    constexpr wchar_t learning_suffix[] = L".dat";
+    const std::size_t prefix_size = (sizeof(learning_prefix) / sizeof(wchar_t)) - 1;
+    const std::size_t suffix_size = (sizeof(learning_suffix) / sizeof(wchar_t)) - 1;
     const std::size_t expected_size =
-        sizeof(learning_prefix) - 1 + learning_hash_digits +
-        sizeof(learning_suffix) - 1;
+        prefix_size + learning_hash_digits + suffix_size;
     if (filename.size() != expected_size ||
-        filename.compare(
-            0, sizeof(learning_prefix) - 1, learning_prefix) != 0 ||
-        filename.compare(
-            filename.size() - (sizeof(learning_suffix) - 1),
-            sizeof(learning_suffix) - 1, learning_suffix) != 0)
+        _wcsnicmp(filename.c_str(), learning_prefix, prefix_size) != 0 ||
+        _wcsicmp(filename.c_str() + prefix_size + learning_hash_digits,
+                 learning_suffix) != 0)
         return false;
 
-    const std::size_t hash_offset = sizeof(learning_prefix) - 1;
+    const std::size_t hash_offset = prefix_size;
     for (std::size_t i = 0; i < learning_hash_digits; ++i)
     {
-        const unsigned char character =
-            static_cast<unsigned char>(filename[hash_offset + i]);
-        if (!std::isxdigit(character))
+        const wchar_t character = filename[hash_offset + i];
+        const bool hexadecimal =
+            (character >= L'0' && character <= L'9') ||
+            (character >= L'a' && character <= L'f') ||
+            (character >= L'A' && character <= L'F');
+        if (!hexadecimal)
             return false;
     }
     return true;

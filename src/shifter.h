@@ -220,8 +220,9 @@ private:
     bool standstill_neutral_seen_ = false;
     int standstill_launch_gear_ = 0;
     float standstill_launch_grace_updates_ = 0.0f;
-    // A Neutral readback during a pending service-brake shift is treated as a
-    // transmission transition for up to the normal two-second shift window.
+    // A Neutral readback during a plugin downshift is treated as a
+    // transmission transition for the normal two-second shift window.
+    bool brake_downshift_ratio_warning_active_ = false;
     bool brake_neutral_readback_pending_ = false;
     int brake_neutral_last_forward_gear_ = 0;
     float brake_neutral_readback_updates_ = 0.0f;

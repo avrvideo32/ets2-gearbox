@@ -28,6 +28,7 @@ constexpr float ADAPTIVE_MAX_SPEED_LOSS_FOR_LOWER_FLOOR = 0.10f;
 constexpr float ADAPTIVE_RPM_STEP = 100.0f;
 constexpr float ECONOMY_FLOOR_MIN_RPM = 950.0f;
 constexpr float ECONOMY_FLOOR_MAX_RPM = 1200.0f;
+constexpr std::size_t MAX_LEARNING_RECORD_LINE_BYTES = 1024;
 constexpr float LEARNING_LOAD_1 = 0.10f;
 constexpr float LEARNING_LOAD_2 = 0.35f;
 constexpr float LEARNING_LOAD_3 = 0.70f;
@@ -655,6 +656,7 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
 
     std::string header;
     if (!std::getline(stream, header) ||
+        header.size() > 64 ||
         (header != "ECODRIVE_LEARNING 1" &&
          header != "ECODRIVE_LEARNING 2" &&
          header != "ECODRIVE_LEARNING 3"))
@@ -670,10 +672,22 @@ bool AdaptiveLearner::load_from_stream(std::istream& stream)
     std::string line;
     while (std::getline(stream, line))
     {
+        if (line.size() > MAX_LEARNING_RECORD_LINE_BYTES)
+        {
+            ++last_load_report_.rejected_records;
+            last_load_report_.stream_error = true;
+            return false;
+        }
         if (line.find_first_not_of(" \t\r\n") == std::string::npos)
             continue;
 
         ++last_load_report_.rows_seen;
+        if (last_load_report_.rows_seen > loaded.size())
+        {
+            ++last_load_report_.rejected_records;
+            last_load_report_.stream_error = true;
+            return false;
+        }
         std::istringstream row(line);
         std::size_t index = 0;
         ShiftLearning value{};

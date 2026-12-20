@@ -59,6 +59,9 @@ void TripTracker::on_rpm_sample(
 
 void TripTracker::reset_fuel_baseline()
 {
+    // A vehicle change invalidates the next fuel baseline, but the outgoing
+    // truck's final partial interval still belongs in the trip/session totals.
+    flush_pending_fuel_accounting();
     metrics_.initial_fuel = -1.0f;
     metrics_.current_fuel = -1.0f;
     metrics_.last_fuel_delta = 0.0f;
@@ -75,6 +78,11 @@ void TripTracker::update_fuel_accounting(
     float fuel_amount,
     std::chrono::steady_clock::time_point sample_time)
 {
+    // Ignore out-of-order samples so shutdown/report flushing always uses the
+    // most recent valid fuel reading observed for this accounting window.
+    if (state.initialized && sample_time < state.latest_sample_time)
+        return;
+
     // Keep the latest valid reading visible in telemetry, but only use it for
     // trip accounting once per minute. Measure net change between checkpoints.
     metrics.current_fuel = fuel_amount;
@@ -84,12 +92,14 @@ void TripTracker::update_fuel_accounting(
         state.initialized = true;
         state.baseline = fuel_amount;
         state.last_accounted_time = sample_time;
+        state.latest_sample_time = sample_time;
         metrics.initial_fuel = fuel_amount;
         metrics.last_fuel_delta = 0.0f;
         ++metrics.fuel_sample_count;
         return;
     }
 
+    state.latest_sample_time = sample_time;
     if (sample_time < state.last_accounted_time ||
         sample_time - state.last_accounted_time < std::chrono::seconds(60))
         return;
@@ -103,6 +113,34 @@ void TripTracker::update_fuel_accounting(
     state.baseline = fuel_amount;
     state.last_accounted_time = sample_time;
     ++metrics.fuel_sample_count;
+}
+
+void TripTracker::flush_fuel_accounting(
+    Metrics& metrics,
+    FuelAccountingState& state)
+{
+    if (!state.initialized ||
+        !std::isfinite(metrics.current_fuel) ||
+        metrics.current_fuel < 0.0f ||
+        state.latest_sample_time <= state.last_accounted_time)
+        return;
+
+    const float delta = state.baseline - metrics.current_fuel;
+    metrics.last_fuel_delta = delta;
+    if (delta > 0.0f)
+        metrics.fuel_consumed += delta;
+
+    // Commit the partial interval once; repeated report/shutdown flushes are
+    // idempotent until another later fuel sample arrives.
+    state.baseline = metrics.current_fuel;
+    state.last_accounted_time = state.latest_sample_time;
+    ++metrics.fuel_sample_count;
+}
+
+void TripTracker::flush_pending_fuel_accounting()
+{
+    flush_fuel_accounting(metrics_, job_fuel_state_);
+    flush_fuel_accounting(session_metrics_, session_fuel_state_);
 }
 
 void TripTracker::on_fuel_sample(
@@ -189,6 +227,7 @@ void TripTracker::log_report(
     int max_gears,
     const std::function<void(const char*)>& logger)
 {
+    flush_pending_fuel_accounting();
     if (!logger)
         return;
 
@@ -256,10 +295,20 @@ void TripTracker::log_report(
 
         if (metrics_.fuel_consumed > 0.0f)
         {
-            std::snprintf(
-                line, sizeof(line),
-                "EcoDrive: Fuel Consumed: %.2f L (avg %.1f L/100km)",
-                metrics_.fuel_consumed, l_per_100km);
+            if (distance_km > 1.0f)
+            {
+                std::snprintf(
+                    line, sizeof(line),
+                    "EcoDrive: Fuel Consumed: %.2f L (avg %.1f L/100km)",
+                    metrics_.fuel_consumed, l_per_100km);
+            }
+            else
+            {
+                std::snprintf(
+                    line, sizeof(line),
+                    "EcoDrive: Fuel Consumed: %.2f L (avg n/a)",
+                    metrics_.fuel_consumed);
+            }
             logger(line);
         }
         logger(
@@ -279,18 +328,31 @@ void TripTracker::log_report(
                 : 0.0f;
 
         char session_line[320];
-        std::snprintf(
-            session_line, sizeof(session_line),
-            "EcoDrive Session: %.1f km | %.1f%% coasting | %u shifts (%u restore) | %.2f L fuel (%.1f L/100km)",
-            session_distance_km, session_coast_pct, session_metrics_.total_shifts,
-            session_metrics_.restore_shifts,
-            session_metrics_.fuel_consumed, session_l_per_100km);
+        if (session_distance_km > 1.0f)
+        {
+            std::snprintf(
+                session_line, sizeof(session_line),
+                "EcoDrive Session: %.1f km | %.1f%% coasting | %u shifts (%u restore) | %.2f L fuel (%.1f L/100km)",
+                session_distance_km, session_coast_pct, session_metrics_.total_shifts,
+                session_metrics_.restore_shifts,
+                session_metrics_.fuel_consumed, session_l_per_100km);
+        }
+        else
+        {
+            std::snprintf(
+                session_line, sizeof(session_line),
+                "EcoDrive Session: %.1f km | %.1f%% coasting | %u shifts (%u restore) | %.2f L fuel (n/a)",
+                session_distance_km, session_coast_pct, session_metrics_.total_shifts,
+                session_metrics_.restore_shifts,
+                session_metrics_.fuel_consumed);
+        }
         logger(session_line);
     }
 }
 
 void TripTracker::reset_job()
 {
+    flush_pending_fuel_accounting();
     metrics_ = {};
     job_fuel_state_ = {};
     last_periodic_summary_time_ = {};

@@ -506,6 +506,9 @@ void Telemetry::shutdown()
         unregister_from_event_,
         [this](const char* message) { this->log(message); });
 
+    // Commit the latest fuel reading even when the last 60-second accounting
+    // checkpoint was not reached before plugin shutdown.
+    trip_tracker_.flush_pending_fuel_accounting();
     save_learning_for_current_truck();
     flush_active_truck_card();
     save_truck_knowledge_catalog();
