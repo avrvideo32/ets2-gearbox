@@ -212,6 +212,9 @@ private:
     bool standstill_neutral_seen_ = false;
     int standstill_launch_gear_ = 0;
     float standstill_launch_grace_updates_ = 0.0f;
+    // Once managed Neutral coasting has restored at crawl speed, preserve its
+    // speed-matched gear until the vehicle moves clear of the launch zone.
+    bool neutral_coast_launch_suppressed_ = false;
 
     std::chrono::steady_clock::time_point last_automatic_shift_time_{};
 
