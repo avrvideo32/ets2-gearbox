@@ -732,6 +732,33 @@ struct TelemetryTestAccess
         telemetry.last_processed_truck_knowledge_reset_request_ = reset_request;
     }
 
+    static unsigned profile_admin_export_baseline(const Telemetry& telemetry)
+    {
+        return telemetry.last_processed_truck_knowledge_export_request_;
+    }
+
+    static unsigned profile_admin_reset_baseline(const Telemetry& telemetry)
+    {
+        return telemetry.last_processed_truck_knowledge_reset_request_;
+    }
+
+    static void set_learning_file_path(
+        Telemetry& telemetry, const std::string& path)
+    {
+        telemetry.learning_file_path_ = path;
+    }
+
+    static bool adaptive_profile_has_data(const Telemetry& telemetry)
+    {
+        return telemetry.adaptive_learner_.has_data();
+    }
+
+    static const TruckKnowledgeCatalog& truck_knowledge_catalog(
+        const Telemetry& telemetry)
+    {
+        return telemetry.truck_knowledge_catalog_;
+    }
+
     static void set_truck_configuration_incomplete(
         Telemetry& telemetry, bool incomplete)
     {
@@ -15998,6 +16025,121 @@ TEST_CASE(telemetry_input_shutdown_during_post_neutral_recovery_still_requires_m
 }
 
 
+TEST_CASE(telemetry_active_profile_admin_counters_use_startup_baseline_and_monotonic_tokens)
+{
+    const auto config_path =
+        std::filesystem::temp_directory_path() /
+        ("ecodrive_profile_admin_counters_" +
+         std::to_string(GetCurrentProcessId()) + ".cfg");
+    {
+        std::ofstream config_file(config_path);
+        config_file
+            << "truck_knowledge_report_request=13\n"
+            << "truck_knowledge_export_request=17\n"
+            << "truck_knowledge_reset_request=29\n";
+        CHECK(config_file.good());
+    }
+
+    {
+        TelemetryIntegrationFixture fixture({}, config_path.string());
+        CHECK_EQ(fixture.initialization_result, SCS_RESULT_ok);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_export_baseline(fixture.telemetry),
+            17u);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_reset_baseline(fixture.telemetry),
+            29u);
+
+        // Startup values are baselines, not delayed commands. Incomplete truck
+        // metadata ensures later increments are consumed without side effects.
+        TelemetryTestAccess::set_truck_configuration_incomplete(
+            fixture.telemetry, true);
+        TelemetryTestAccess::set_profile_admin_requests(
+            fixture.telemetry, 17u, 29u);
+        TelemetryTestAccess::process_profile_export(fixture.telemetry);
+        TelemetryTestAccess::process_profile_reset(fixture.telemetry);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_export_baseline(fixture.telemetry),
+            17u);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_reset_baseline(fixture.telemetry),
+            29u);
+
+        // Each increase is consumed once; repeating the same token is inert.
+        TelemetryTestAccess::set_profile_admin_requests(
+            fixture.telemetry, 18u, 30u);
+        TelemetryTestAccess::process_profile_export(fixture.telemetry);
+        TelemetryTestAccess::process_profile_reset(fixture.telemetry);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_export_baseline(fixture.telemetry),
+            18u);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_reset_baseline(fixture.telemetry),
+            30u);
+        TelemetryTestAccess::process_profile_export(fixture.telemetry);
+        TelemetryTestAccess::process_profile_reset(fixture.telemetry);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_export_baseline(fixture.telemetry),
+            18u);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_reset_baseline(fixture.telemetry),
+            30u);
+
+        // A decrease establishes a new baseline but is not itself a command.
+        TelemetryTestAccess::set_profile_admin_requests(
+            fixture.telemetry, 17u, 29u);
+        TelemetryTestAccess::process_profile_export(fixture.telemetry);
+        TelemetryTestAccess::process_profile_reset(fixture.telemetry);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_export_baseline(fixture.telemetry),
+            17u);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_reset_baseline(fixture.telemetry),
+            29u);
+
+        TelemetryTestAccess::set_profile_admin_requests(
+            fixture.telemetry, 18u, 30u);
+        TelemetryTestAccess::process_profile_export(fixture.telemetry);
+        TelemetryTestAccess::process_profile_reset(fixture.telemetry);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_export_baseline(fixture.telemetry),
+            18u);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_reset_baseline(fixture.telemetry),
+            30u);
+
+        // Unsigned counter rollover is treated as a baseline decrease. The
+        // following increment is then a fresh, valid one-shot request.
+        const unsigned maximum = std::numeric_limits<unsigned>::max();
+        TelemetryTestAccess::set_profile_admin_baselines(
+            fixture.telemetry, maximum, maximum);
+        TelemetryTestAccess::set_profile_admin_requests(
+            fixture.telemetry, 0u, 0u);
+        TelemetryTestAccess::process_profile_export(fixture.telemetry);
+        TelemetryTestAccess::process_profile_reset(fixture.telemetry);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_export_baseline(fixture.telemetry),
+            0u);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_reset_baseline(fixture.telemetry),
+            0u);
+
+        TelemetryTestAccess::set_profile_admin_requests(
+            fixture.telemetry, 1u, 1u);
+        TelemetryTestAccess::process_profile_export(fixture.telemetry);
+        TelemetryTestAccess::process_profile_reset(fixture.telemetry);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_export_baseline(fixture.telemetry),
+            1u);
+        CHECK_EQ(
+            TelemetryTestAccess::profile_admin_reset_baseline(fixture.telemetry),
+            1u);
+    }
+
+    std::filesystem::remove(config_path);
+}
+
+
 TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persisted)
 {
     InputDevice input;
@@ -16223,6 +16365,40 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     }
     std::cerr << "[PROFILE ADMIN] export files reloaded successfully\n";
 
+    // Even when a path contains parent-directory components, the export
+    // accepts only the canonical learning filename and a hexadecimal profile
+    // hash. A malformed leaf must not create an archive directory.
+    const unsigned invalid_hash_request = successful_request + 1u;
+    const std::string invalid_hash_filename =
+        "ecodrive-learning-0123456789abcdeg.dat";
+    const std::string invalid_hash_directory =
+        export_root + "request-" + std::to_string(invalid_hash_request) + "-" +
+        invalid_hash_filename.substr(0, invalid_hash_filename.size() - 4u) + "\\";
+    TelemetryTestAccess::set_learning_file_path(
+        telemetry, export_root + "..\\" + invalid_hash_filename);
+    TelemetryTestAccess::set_profile_admin_requests(
+        telemetry, invalid_hash_request, request);
+    TelemetryTestAccess::process_profile_export(telemetry);
+    CHECK(!std::filesystem::exists(
+        native_path_from_utf8(invalid_hash_directory)));
+
+    const unsigned invalid_suffix_request = successful_request + 2u;
+    const std::string invalid_suffix_filename =
+        "ecodrive-learning-0123456789abcdef.tmp";
+    const std::string invalid_suffix_directory =
+        export_root + "request-" + std::to_string(invalid_suffix_request) + "-" +
+        invalid_suffix_filename.substr(0, invalid_suffix_filename.size() - 4u) + "\\";
+    TelemetryTestAccess::set_learning_file_path(
+        telemetry, export_root + "nested\\" + invalid_suffix_filename);
+    TelemetryTestAccess::set_profile_admin_requests(
+        telemetry, invalid_suffix_request, request);
+    TelemetryTestAccess::process_profile_export(telemetry);
+    CHECK(!std::filesystem::exists(
+        native_path_from_utf8(invalid_suffix_directory)));
+
+    // Restore the canonical path before testing reset and restart persistence.
+    TelemetryTestAccess::set_learning_file_path(telemetry, adaptive_path);
+
     // Reset remains independently protected by the same complete-metadata
     // requirement. The incomplete request above was consumed without mutation;
     // a later increment performs the reset after the archive is safely written.
@@ -16269,6 +16445,72 @@ TEST_CASE(telemetry_active_truck_profile_export_then_reset_is_scoped_and_persist
     std::istringstream reloaded_adaptive_input(saved_adaptive);
     CHECK(reloaded_adaptive.load_from_stream(reloaded_adaptive_input));
     CHECK(!reloaded_adaptive.has_data());
+
+    // Reconstruct telemetry from scratch and load the reset snapshots through
+    // the production persistence loaders, not just standalone parsers.
+    InputDevice restarted_input;
+    Telemetry restarted_telemetry(restarted_input);
+    TelemetryTestAccess::load_learning_for_truck(
+        restarted_telemetry, profile_key);
+    CHECK(!TelemetryTestAccess::adaptive_profile_has_data(restarted_telemetry));
+    CHECK_EQ(
+        TelemetryTestAccess::adaptive_profile_snapshot(restarted_telemetry),
+        saved_adaptive);
+
+    TelemetryTestAccess::load_truck_knowledge_catalog(restarted_telemetry);
+    const auto& restarted_cards =
+        TelemetryTestAccess::truck_knowledge_catalog(restarted_telemetry).cards();
+    CHECK_EQ(restarted_cards.size(), 2u);
+    if (restarted_cards.size() == 2u)
+    {
+        CHECK_EQ(restarted_cards[0].descriptor.identity, active.identity);
+        CHECK_EQ(restarted_cards[0].valid_driving_seconds, 0u);
+        CHECK_EQ(restarted_cards[0].wheel_radius_samples, 0u);
+        CHECK(restarted_cards[0].shift_quality.empty());
+        CHECK_EQ(restarted_cards[1].descriptor.identity, other.identity);
+        CHECK_EQ(restarted_cards[1].valid_driving_seconds, 120u);
+    }
+
+    // Invalid adaptive and catalogue snapshots must be rejected transactionally
+    // and left untouched on disk for recovery rather than silently overwritten.
+    const std::string corrupt_adaptive = "not an EcoDrive learning snapshot\\n";
+    {
+        std::ofstream output(
+            native_path_from_utf8(adaptive_path),
+            std::ios::out | std::ios::binary | std::ios::trunc);
+        output << corrupt_adaptive;
+        CHECK(output.good());
+    }
+    InputDevice corrupt_adaptive_input;
+    Telemetry corrupt_adaptive_telemetry(corrupt_adaptive_input);
+    TelemetryTestAccess::load_learning_for_truck(
+        corrupt_adaptive_telemetry, profile_key);
+    CHECK(!TelemetryTestAccess::adaptive_profile_has_data(
+        corrupt_adaptive_telemetry));
+    CHECK_EQ(
+        TelemetryTestAccess::read_persistence_file(
+            corrupt_adaptive_telemetry, adaptive_path),
+        corrupt_adaptive);
+
+    const std::string corrupt_catalogue = "not an EcoDrive truck catalogue\\n";
+    {
+        std::ofstream output(
+            native_path_from_utf8(catalogue_path),
+            std::ios::out | std::ios::binary | std::ios::trunc);
+        output << corrupt_catalogue;
+        CHECK(output.good());
+    }
+    InputDevice corrupt_catalogue_input;
+    Telemetry corrupt_catalogue_telemetry(corrupt_catalogue_input);
+    TelemetryTestAccess::load_truck_knowledge_catalog(
+        corrupt_catalogue_telemetry);
+    CHECK(TelemetryTestAccess::truck_knowledge_catalog(
+        corrupt_catalogue_telemetry).cards().empty());
+    CHECK_EQ(
+        TelemetryTestAccess::read_persistence_file(
+            corrupt_catalogue_telemetry, catalogue_path),
+        corrupt_catalogue);
+
     std::cerr << "[PROFILE ADMIN] persisted reset snapshots reloaded successfully\n";
 
     if (!legacy_path.empty())
