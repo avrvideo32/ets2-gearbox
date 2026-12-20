@@ -10974,7 +10974,7 @@ TEST_CASE(shifter_speed_limit_toggle_controls_upshift_hold)
     context.speed_limit_mps = 8.0f;
 
     limited_shifter.update_automatic_shifter(
-        limited_input, 4, 1500.0f, 10.0f, 0.0f, 0.5f, 0.0f,
+        limited_input, 4, 1500.0f, 11.0f, 0.0f, 0.5f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         config, limited_coasting, limited_learner, quiet_log, context);
     CHECK(!limited_shifter.is_shift_in_progress());
@@ -10986,7 +10986,7 @@ TEST_CASE(shifter_speed_limit_toggle_controls_upshift_hold)
     AdaptiveLearner unrestricted_learner;
 
     unrestricted_shifter.update_automatic_shifter(
-        unrestricted_input, 4, 1500.0f, 10.0f, 0.0f, 0.5f, 0.0f,
+        unrestricted_input, 4, 1500.0f, 11.0f, 0.0f, 0.5f, 0.0f,
         false, 0.0f, true, 1, false, 6,
         config, unrestricted_coasting, unrestricted_learner, quiet_log, context);
     CHECK(unrestricted_shifter.is_shift_in_progress());
