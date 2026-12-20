@@ -1853,6 +1853,16 @@ void Telemetry::on_frame_end()
         return;
     }
 
+    // The engine-off gear is a one-time startup selection, not a standing
+    // takeoff preference for every later traffic stop. Consume it once the
+    // game reports that gear or the truck has moved away from standstill.
+    if (selected_start_gear_ > 0 &&
+        (current_gear == selected_start_gear_ ||
+         speed_abs > STANDSTILL_SPEED_THRESHOLD))
+    {
+        selected_start_gear_ = 0;
+    }
+
     if (current_gear > 0 && current_gear >= minimum_gear_.load(std::memory_order_relaxed)) minimum_gear_locked_.store(true, std::memory_order_relaxed);
     if (speed_abs <= STANDSTILL_SPEED_THRESHOLD && !throttle_active_)
     {
