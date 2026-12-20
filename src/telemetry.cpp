@@ -51,9 +51,6 @@ constexpr unsigned THROTTLE_DEBOUNCE_DOWN_UPDATES = 3;
 constexpr float ENGINE_RUNNING_RPM_THRESHOLD = 300.0f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
-// Keep the engine-off launch selection active through the initial crawl.
-// This matches Shifter's bounded startup launch-correction window.
-constexpr float STARTUP_GEAR_SELECTION_ABANDON_SPEED_MPS = 2.0f;
 constexpr float GEARBOX_MODE_RESYNC_STANDSTILL_SPEED_MPS = 0.10f;
 
 // Verbose snapshots are a periodic overview, not a per-second trace.
@@ -991,8 +988,12 @@ void Telemetry::handle_configuration(const scs_telemetry_configuration_t* config
     {
         if (truck_identity_changed)
         {
+            // The session launch preference and any pending standstill latch
+            // belong to the outgoing truck and must not cross a vehicle swap.
+            selected_start_gear_ = 0;
+            shifter_.reset();
             coasting_.invalidate_cruise_sailing_ratio_snapshot();
-            log("EcoDrive: truck identity changed during recovery; discarding the previous vehicle's cached cruise-sailing ratios.");
+            log("EcoDrive: truck identity changed; cleared the previous truck's session launch gear and invalidated its cruise-sailing ratio snapshot.");
         }
         bool restored_catalog_wheel_radius = false;
         // Fuel values belong to the selected vehicle. Wait for a fresh channel
@@ -1856,17 +1857,10 @@ void Telemetry::on_frame_end()
         return;
     }
 
-    // The engine-off gear is authoritative for the initial launch. Keep it
-    // through the first crawl while the game is still acknowledging the
-    // selected ratio; consume it when telemetry confirms that gear or once
-    // the truck has clearly moved beyond the bounded startup correction zone.
-    // Later traffic stops use the configured/load-adjusted takeoff gear.
-    if (selected_start_gear_ > 0 &&
-        (current_gear == selected_start_gear_ ||
-         speed_abs > STARTUP_GEAR_SELECTION_ABANDON_SPEED_MPS))
-    {
-        selected_start_gear_ = 0;
-    }
+    // selected_start_gear_ intentionally remains unchanged while this truck
+    // is powered. It is the session launch preference for ordinary standstill
+    // starts; managed Neutral cruise coasting uses a separate ratio/speed-
+    // matched recovery selector.
 
     if (current_gear > 0 && current_gear >= minimum_gear_.load(std::memory_order_relaxed)) minimum_gear_locked_.store(true, std::memory_order_relaxed);
     if (speed_abs <= STANDSTILL_SPEED_THRESHOLD && !throttle_active_)
