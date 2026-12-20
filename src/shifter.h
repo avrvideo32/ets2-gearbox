@@ -190,7 +190,7 @@ public:
 private:
     bool update_cruise_target_reference(float cruise_target);
     void clear_cruise_economy_rejection_state();
-    void reset_multi_upshift_burst_state();
+    void reset_multi_gear_burst_state();
     void record_trace_decision(const char* code);
     void record_trace_skip_rejection(const char* code);
 
@@ -202,15 +202,15 @@ private:
     bool multi_shift_active_ = false;
     int multi_shift_start_gear_ = 0;
     bool multi_shift_priority_ = false;
-    bool multi_upshift_burst_ = false;
-    bool multi_upshift_burst_clutch_owned_ = false;
-    bool multi_upshift_fallback_ = false;
-    bool multi_upshift_fallback_step_queued_ = false;
-    int multi_upshift_last_confirmed_gear_ = 0;
-    unsigned multi_upshift_expected_pulses_ = 0;
-    std::uint64_t multi_upshift_emitted_press_count_at_start_ = 0;
+    bool multi_gear_burst_ = false;
+    bool multi_gear_burst_clutch_owned_ = false;
+    bool multi_gear_burst_fallback_ = false;
+    bool multi_gear_burst_fallback_step_queued_ = false;
+    int multi_gear_burst_last_confirmed_gear_ = 0;
+    unsigned multi_gear_burst_expected_pulses_ = 0;
+    std::uint64_t multi_gear_burst_emitted_press_count_at_start_ = 0;
     int multi_upshift_waiting_target_ = 0;
-    float multi_upshift_burst_drain_updates_ = 0.0f;
+    float multi_gear_burst_drain_updates_ = 0.0f;
     float multi_upshift_log_cooldown_updates_ = 0.0f;
     int requested_gear_ = 0;
     ShiftPurpose shift_purpose_ = ShiftPurpose::none;
@@ -221,7 +221,6 @@ private:
     // the selected launch gear, including after brake release at a stop.
     bool brake_launch_gear_pending_ = false;
     float brake_held_updates_ = 0.0f;
-    bool brake_downshift_step_pending_ = false;
     bool standstill_neutral_seen_ = false;
     int standstill_launch_gear_ = 0;
     float standstill_launch_grace_updates_ = 0.0f;
@@ -240,7 +239,6 @@ private:
 
 
 
-    float brake_downshift_cooldown_updates_ = 0.0f;
     float load_downshift_cooldown_updates_ = 0.0f;
     float retarder_downshift_cooldown_updates_ = 0.0f;
     float load_downshift_upshift_block_updates_ = 0.0f;
