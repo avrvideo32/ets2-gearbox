@@ -1094,7 +1094,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // Neutral readback. Drivers commonly remain in a forward gear while
         // holding the brake at a red light, so do not require Neutral before
         // correcting an overly tall gear to the selected launch gear.
-        if ((standstill_neutral_seen_ || manual_brake_active) &&
+        if ((standstill_neutral_seen_ ||
+             (manual_brake_active && g != session_launch_gear)) &&
             standstill_stable_updates_ >=
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
         {
