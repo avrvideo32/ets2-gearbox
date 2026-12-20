@@ -12383,14 +12383,19 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
 
-    for (int i = 0; i < 3; ++i)
-        shifter.on_brake_sample(0.5f, config);
+    // A one-second brake hold engages the selected launch-gear target.
+    for (int i = 0; i < 60; ++i)
+        shifter.on_brake_sample(0.5f, config, 1.0f);
 
     shifter.update_automatic_shifter(
         input, 6, 1600.0f, 10.0f, 0.0f, 0.0f, 0.0f,
         false, 0.0f, false, 1, false, 6,
-        config, coasting, learner, quiet_log, context);
+        config, coasting, learner, quiet_log, context,
+        1.0f, 0.0f, 2, 0.0f, true);
 
+    // At this road speed the selected 2nd launch gear is RPM-safe. EcoDrive
+    // may therefore request the full 6 -> 2 multi-downshift, but every
+    // intermediate gear must still be individually acknowledged.
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 2);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
