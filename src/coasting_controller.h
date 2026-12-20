@@ -300,6 +300,14 @@ public:
                sailing_phase_ == SailingPhase::post_neutral_recovery;
     }
 
+    // True only when the current restore/recovery originated from managed
+    // cruise Neutral sailing. Its gear is speed/ratio matched, not the
+    // session's fixed standstill launch preference.
+    bool is_cruise_sailing_recovery() const noexcept
+    {
+        return cruise_sailing_recovery_;
+    }
+
     void set_post_neutral_recovery(bool v);
 
     int remembered_gear() const
@@ -362,6 +370,7 @@ private:
     bool cruise_active_seen_during_sailing_ = false;
     bool resume_cruise_after_restore_ = false;
     bool cruise_resume_wait_logged_ = false;
+    bool cruise_sailing_recovery_ = false;
     PowertrainContext cruise_sailing_ratio_snapshot_{};
     int cruise_sailing_ratio_snapshot_max_gear_ = 0;
     bool cruise_sailing_ratio_snapshot_valid_ = false;
