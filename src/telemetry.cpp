@@ -51,6 +51,9 @@ constexpr unsigned THROTTLE_DEBOUNCE_DOWN_UPDATES = 3;
 constexpr float ENGINE_RUNNING_RPM_THRESHOLD = 300.0f;
 constexpr float CRUISE_ACTIVE_SPEED_THRESHOLD = 0.10f;
 constexpr float STANDSTILL_SPEED_THRESHOLD = 0.50f;
+// Keep the engine-off launch selection active through the initial crawl.
+// This matches Shifter's bounded startup launch-correction window.
+constexpr float STARTUP_GEAR_SELECTION_ABANDON_SPEED_MPS = 2.0f;
 constexpr float GEARBOX_MODE_RESYNC_STANDSTILL_SPEED_MPS = 0.10f;
 
 // Verbose snapshots are a periodic overview, not a per-second trace.
@@ -1853,12 +1856,14 @@ void Telemetry::on_frame_end()
         return;
     }
 
-    // The engine-off gear is a one-time startup selection, not a standing
-    // takeoff preference for every later traffic stop. Consume it once the
-    // game reports that gear or the truck has moved away from standstill.
+    // The engine-off gear is authoritative for the initial launch. Keep it
+    // through the first crawl while the game is still acknowledging the
+    // selected ratio; consume it when telemetry confirms that gear or once
+    // the truck has clearly moved beyond the bounded startup correction zone.
+    // Later traffic stops use the configured/load-adjusted takeoff gear.
     if (selected_start_gear_ > 0 &&
         (current_gear == selected_start_gear_ ||
-         speed_abs > STANDSTILL_SPEED_THRESHOLD))
+         speed_abs > STARTUP_GEAR_SELECTION_ABANDON_SPEED_MPS))
     {
         selected_start_gear_ = 0;
     }
