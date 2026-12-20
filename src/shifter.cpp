@@ -2500,31 +2500,38 @@ void Shifter::on_gear_update(
 
         if (multi_shift_progress)
         {
-            // Road speed may change during the first acknowledged step. Recheck
-            // the next adjacent coast ratio before sending another gear-down pulse.
-            if (cancelled_purpose == ShiftPurpose::coast_downshift)
+            // Road speed may change while a multi-step shift is running.
+            // Revalidate the next adjacent ratio at the latest CURRENT speed.
+            if (cancelled_purpose == ShiftPurpose::brake_downshift ||
+                cancelled_purpose == ShiftPurpose::coast_downshift)
             {
                 const int next_gear = g - 1;
+                const bool brake_shift =
+                    cancelled_purpose == ShiftPurpose::brake_downshift;
                 const float rpm_limit =
                     std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
                         ? context.rpm_limit
                         : 2300.0f;
-                const float safe_landing_rpm_limit =
-                    std::max(800.0f, rpm_limit - 200.0f);
+                const float hard_landing_rpm_limit = brake_shift
+                    ? rpm_limit - 150.0f
+                    : std::max(800.0f, rpm_limit - 200.0f);
                 const float landing_rpm =
                     context.calculate_engine_rpm(next_gear, current_speed);
                 if (!context.has_ratio_for_gear(next_gear) ||
                     !std::isfinite(landing_rpm) ||
                     landing_rpm <= 0.0f ||
-                    landing_rpm > safe_landing_rpm_limit)
+                    !std::isfinite(hard_landing_rpm_limit) ||
+                    landing_rpm > hard_landing_rpm_limit)
                 {
                     if (config.shift_logging && logger)
                     {
-                        char message[220];
+                        char message[240];
                         std::snprintf(
                             message, sizeof(message),
-                            "EcoDrive: COAST multi-step stopped at gear %d; next gear %d is no longer RPM-safe at %.2f m/s.",
-                            g, next_gear, std::fabs(current_speed));
+                            "EcoDrive: %s multi-step stopped at confirmed gear %d; next gear %d would land at %.0f RPM at current speed %.2f m/s (ceiling %.0f).",
+                            brake_shift ? "BRAKE" : "COAST",
+                            g, next_gear, landing_rpm, std::fabs(current_speed),
+                            hard_landing_rpm_limit);
                         logger(message);
                     }
                     tracker.on_shift_confirmed(
@@ -2537,9 +2544,11 @@ void Shifter::on_gear_update(
                     shift_purpose_ = ShiftPurpose::none;
                     shift_wait_updates_ = 0.0f;
                     set_multi_shift_active(false, 0);
-                    coasting.stop_gear_coasting();
+                    if (cancelled_purpose == ShiftPurpose::coast_downshift)
+                        coasting.stop_gear_coasting();
                     coasting.set_remembered_gear(g);
                     learner.cancel_observation();
+                    reset_multi_gear_burst_state();
                     return;
                 }
             }
@@ -2861,23 +2870,62 @@ void Shifter::on_gear_update(
                 shift_wait_updates_ += elapsed;
                 if (shift_wait_updates_ >= MAX_SHIFT_WAIT_GEAR_UPDATES)
                 {
-                    if (config.shift_logging && logger)
-                        logger(requested_gear_ > multi_shift_start_gear_
-                            ? "EcoDrive: MULTI UPSHIFT burst aborted; pulses did not drain before timeout."
-                            : "EcoDrive: MULTI DOWNSHIFT burst aborted; pulses did not drain before timeout.");
+                    const bool burst_shifting_up =
+                        requested_gear_ > multi_shift_start_gear_;
+                    const int expected_after_emitted_pulses =
+                        multi_shift_start_gear_ +
+                        (burst_shifting_up
+                            ? static_cast<int>(emitted_pulses)
+                            : -static_cast<int>(emitted_pulses));
+                    const bool last_readback_matches_emitted_pulses =
+                        multi_gear_burst_last_confirmed_gear_ ==
+                        expected_after_emitted_pulses;
+
                     input.cancel_gear_command();
                     if (multi_gear_burst_clutch_owned_ &&
                         !coasting.is_restore_in_progress())
                     {
                         input.set_clutch_hold(false);
                     }
-                    reset_multi_gear_burst_state();
-                    learner.cancel_observation();
-                    shift_in_progress_ = false;
-                    requested_gear_ = 0;
-                    shift_purpose_ = ShiftPurpose::none;
-                    shift_wait_updates_ = 0.0f;
-                    set_multi_shift_active(false, 0);
+                    multi_gear_burst_ = false;
+                    multi_gear_burst_clutch_owned_ = false;
+                    multi_gear_burst_drain_updates_ = 0.0f;
+                    if (emitted_pulses == 0 ||
+                        last_readback_matches_emitted_pulses)
+                    {
+                        // Fallback is permitted only from a gear readback that
+                        // proves every emitted pulse has been accounted for.
+                        // If any press may have shifted without acknowledgement,
+                        // stay fail-closed instead of risking a duplicate pulse.
+                        multi_gear_burst_fallback_ = true;
+                        multi_gear_burst_fallback_step_queued_ = false;
+                        shift_wait_updates_ = 0.0f;
+                        if (config.shift_logging && logger)
+                        {
+                            char message[224];
+                            std::snprintf(
+                                message, sizeof(message),
+                                "EcoDrive: MULTI %s burst timed out after %llu/%u pulses; switching to acknowledged single-step fallback from confirmed gear %d toward %d.",
+                                burst_shifting_up ? "UPSHIFT" : "DOWNSHIFT",
+                                static_cast<unsigned long long>(emitted_pulses),
+                                multi_gear_burst_expected_pulses_,
+                                multi_gear_burst_last_confirmed_gear_,
+                                requested_gear_);
+                            logger(message);
+                        }
+                    }
+                    else
+                    {
+                        if (config.shift_logging && logger)
+                            logger("EcoDrive: multi-gear burst timed out with an unacknowledged pulse; cancelling without a speculative sequential retry.");
+                        reset_multi_gear_burst_state();
+                        learner.cancel_observation();
+                        shift_in_progress_ = false;
+                        requested_gear_ = 0;
+                        shift_purpose_ = ShiftPurpose::none;
+                        shift_wait_updates_ = 0.0f;
+                        set_multi_shift_active(false, 0);
+                    }
                 }
             }
             return;
