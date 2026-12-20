@@ -1755,6 +1755,28 @@ TEST_CASE(telemetry_preserves_the_gear_selected_while_engine_is_off)
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 1u);
     CHECK_EQ(event.value_bool.value, 0);
+
+    // The engine is turned off at the red light, but the game still reports
+    // 7th. That unchanged gear is not a new launch selection and must not
+    // overwrite the original 3rd-gear session preference.
+    clock->advance(std::chrono::milliseconds(16));
+    fixture.emit_required_samples(
+        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 7, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+
+    // Restart without changing the engine-off gear. The next launch should
+    // still work toward 3rd, not preserve the tall 7th-gear readback.
+    clock->advance(std::chrono::milliseconds(100));
+    fixture.emit_required_samples(
+        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 7, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
 }
 
 TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_channels)
