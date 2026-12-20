@@ -11405,18 +11405,20 @@ TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_witho
     // At 12 m/s a launch gear is not safe to engage; at the observed 0.68 m/s
     // the protected Neutral recovery should start without throttle and prefer
     // the live selected 2nd gear over config.takeoff_gear=1.
-    const auto update_neutral = [&](float speed)
+    const auto update_neutral = [&](float speed, float effective_throttle)
     {
         shifter.update_automatic_shifter(
-            input, 0, 549.0f, speed, 0.0f, 0.0f, 0.0f,
+            input, 0, 549.0f, speed, 0.0f, effective_throttle, 0.0f,
             false, 0.0f, false, 1, false, 6,
             config, coasting, learner, quiet_log, context,
             1.0f, 0.0f, 2, 0.0f, true);
     };
-    update_neutral(12.0f);
+    update_neutral(12.0f, 0.0f);
     CHECK(!coasting.is_restore_in_progress());
 
-    update_neutral(0.68f);
+    // Residual simulated torque must not override a zero physical pedal or
+    // divert the brake-stop recovery to the config default gear.
+    update_neutral(0.68f, 0.13f);
     CHECK(coasting.is_restore_in_progress());
     CHECK_EQ(coasting.restore_target_gear(), 2);
     CHECK(!shifter.is_shift_in_progress());
