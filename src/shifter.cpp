@@ -1034,16 +1034,26 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const bool is_coasting =
         !throttle_active && !effective_power_request && !manual_brake_active;
 
+    // Keep the game-selected engine-off gear authoritative through the
+    // initial crawl. This is separate from later Neutral-stop recovery, which
+    // uses the configured/load-adjusted takeoff gear.
+    const bool startup_launch_grace =
+        valid_start_gear &&
+        !standstill_neutral_seen_ &&
+        !at_standstill &&
+        std::isfinite(s) &&
+        std::fabs(s) <= STANDSTILL_LAUNCH_GRACE_SPEED_MPS;
+
     // A stop can be followed by a Neutral sample and then a too-tall game
     // takeoff selection just after the 0.50 m/s standstill boundary. Keep the
-    // remembered launch gear actionable for a short, low-speed grace window.
+    // configured post-stop launch gear actionable for the same low-speed window.
     const bool post_stop_launch_grace =
         standstill_launch_correction_pending_ &&
         !at_standstill &&
         std::isfinite(s) &&
         std::fabs(s) <= STANDSTILL_LAUNCH_GRACE_SPEED_MPS &&
         standstill_launch_grace_updates_ > 0.0f;
-    if (at_standstill || post_stop_launch_grace)
+    if (at_standstill || post_stop_launch_grace || startup_launch_grace)
     {
         const int takeoff_gear = standstill_launch_correction_pending_
             ? std::clamp(standstill_launch_gear_, 1, safe_maximum_gear)
@@ -1097,7 +1107,11 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                         message, sizeof(message),
                         "EcoDrive: STANDSTILL TAKEOFF gear correction %d -> %d | launch gear %d | %s | %.0f grace updates",
                         g, requested_gear_, takeoff_gear,
-                        post_stop_launch_grace ? "post-stop crawl recovery" : "stable standstill",
+                        post_stop_launch_grace
+                            ? "post-stop crawl recovery"
+                            : (startup_launch_grace
+                                   ? "startup launch recovery"
+                                   : "stable standstill"),
                         standstill_launch_grace_updates_);
                     logger(message);
                 }
