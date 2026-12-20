@@ -12491,62 +12491,22 @@ TEST_CASE(shifter_does_not_reverse_a_pending_upshift_burst_when_braking_starts)
     CHECK_EQ(tracker.metrics().automatic_downshifts, 0u);
 }
 
-TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
+TEST_CASE(shifter_multi_step_brake_downshift_uses_clutch_owned_geardown_burst)
 {
+    const auto clock = std::make_shared<ManualTimeSource>();
     Config config;
     Shifter shifter;
     InputDevice input;
+    input.set_time_source(clock);
+    shifter.set_time_source(clock);
     CoastingController coasting;
     AdaptiveLearner learner;
     TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
 
-    // A one-second brake hold engages the selected launch-gear target.
     for (int i = 0; i < 60; ++i)
         shifter.on_brake_sample(0.5f, config, 1.0f);
-
-    const auto update_at_gear = [&](int gear, float speed)
-    {
-        shifter.update_automatic_shifter(
-            input, gear, 1600.0f, speed, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6,
-            config, coasting, learner, quiet_log, context,
-            1.0f, 0.0f, 2, 0.0f, true);
-    };
-    const auto consume_geardown = [&]()
-    {
-        CHECK_EQ(
-            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-            SCS_RESULT_ok);
-        CHECK_EQ(event.input_index, 1u);
-        CHECK(event.value_bool.value != 0);
-        CHECK_EQ(
-            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-            SCS_RESULT_ok);
-        CHECK_EQ(event.input_index, 1u);
-        CHECK_EQ(event.value_bool.value, 0);
-        CHECK_EQ(
-            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-            SCS_RESULT_not_found);
-    };
-    const auto wait_for_brake_settle = [&](int gear, float speed)
-    {
-        // The intermediate gear acknowledgement must not cause an immediate
-        // next geardown. The separate brake timer expires only after 25 updates.
-        update_at_gear(gear, speed);
-        CHECK_EQ(
-            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-            SCS_RESULT_not_found);
-        shifter.on_rpm_tick(24.0f);
-        update_at_gear(gear, speed);
-        CHECK_EQ(
-            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-            SCS_RESULT_not_found);
-        shifter.on_rpm_tick(1.0f);
-        update_at_gear(gear, speed);
-        consume_geardown();
-    };
 
     shifter.update_automatic_shifter(
         input, 6, 1600.0f, 10.0f, 0.0f, 0.0f, 0.0f,
@@ -12554,64 +12514,88 @@ TEST_CASE(shifter_multi_step_brake_downshift_waits_for_each_gear_ack)
         config, coasting, learner, quiet_log, context,
         1.0f, 0.0f, 2, 0.0f, true);
 
-    // From 6th at 10 m/s the selected 2nd launch gear is RPM-safe.
+    // A verified, two-to-four-step braking request owns the clutch and emits
+    // geardown pulses as a single transaction rather than waiting one ack per
+    // 0.45-second sequential shift.
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 2);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
-    consume_geardown();
+    CHECK(input.gear_burst_active());
+    CHECK(input.is_clutch_held());
+    CHECK_EQ(input.gear_burst_steps_remaining(), 4u);
 
-    // ATS briefly reports Neutral during the sequential transmission change.
-    shifter.on_gear_update(
-        input, 0, 6, 6, config, coasting, learner, tracker,
-        quiet_log, 119.0f, 9.8f, context);
-    CHECK(shifter.is_shift_in_progress());
-    CHECK_EQ(shifter.requested_gear(), 2);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_not_found);
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch PRESS
+    CHECK(event.value_bool.value != 0);
 
-    // Gear 5 acknowledges the first adjacent step. EcoDrive waits before 5->4.
+    const auto emit_next_downshift_pulse = [&]()
+    {
+        clock->advance(std::chrono::milliseconds(25));
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u); // geardown PRESS
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u); // geardown RELEASE
+        CHECK_EQ(event.value_bool.value, 0);
+    };
+
+    emit_next_downshift_pulse();
     shifter.on_gear_update(
-        input, 5, 0, 6, config, coasting, learner, tracker,
+        input, 5, 6, 6, config, coasting, learner, tracker,
         quiet_log, 1.0f, 9.5f, context);
     CHECK(shifter.is_shift_in_progress());
-    wait_for_brake_settle(5, 9.5f);
+    CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 1u);
 
-    // Each subsequent step gets its own fresh settle window as well.
+    emit_next_downshift_pulse();
     shifter.on_gear_update(
         input, 4, 5, 6, config, coasting, learner, tracker,
         quiet_log, 1.0f, 9.0f, context);
-    wait_for_brake_settle(4, 9.0f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 2u);
 
+    emit_next_downshift_pulse();
     shifter.on_gear_update(
         input, 3, 4, 6, config, coasting, learner, tracker,
         quiet_log, 1.0f, 8.5f, context);
-    wait_for_brake_settle(3, 8.5f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 3u);
+
+    emit_next_downshift_pulse();
+    CHECK(input.gear_burst_pulses_complete());
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 4u);
 
     shifter.on_gear_update(
         input, 2, 3, 6, config, coasting, learner, tracker,
         quiet_log, 1.0f, 8.0f, context);
     CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(tracker.metrics().total_shifts, 4u);
-    CHECK_EQ(tracker.metrics().automatic_downshifts, 4u);
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK(!input.gear_burst_active());
 
-    // The final confirmation also starts a post-shift settle window.
-    update_at_gear(2, 8.0f);
-    CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_not_found);
+    // The final gear acknowledgement completes the transaction and releases
+    // the clutch, while every emitted geardown PRESS has already been released.
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(input.gear_commands_idle());
 }
 
 TEST_CASE(shifter_abandons_brake_shift_if_neutral_readback_persists_beyond_grace)
 {
+    const auto clock = std::make_shared<ManualTimeSource>();
     Config config;
     Shifter shifter;
     InputDevice input;
+    input.set_time_source(clock);
+    shifter.set_time_source(clock);
     CoastingController coasting;
     AdaptiveLearner learner;
     TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
+    std::vector<std::string> messages;
 
     for (int i = 0; i < 3; ++i)
         shifter.on_brake_sample(0.5f, config);
@@ -12623,37 +12607,66 @@ TEST_CASE(shifter_abandons_brake_shift_if_neutral_readback_persists_beyond_grace
 
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK(input.gear_burst_active());
 
-    // Consume the first geardown pulse.
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
     scs_input_event_t event{};
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK(event.value_bool.value != 0);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch PRESS
 
-    // The game remains in Neutral for the full two-second acknowledgement
-    // window. The pending shift must survive until the final update, then
-    // cancel explicitly without issuing any additional gear-down pulses.
+    // Emit all four downshift pulses but withhold gear telemetry. ATS is still
+    // in the two-second Neutral readback grace, so the transaction stays owned.
+    for (int pulse = 0; pulse < 4; ++pulse)
+    {
+        clock->advance(std::chrono::milliseconds(25));
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u);
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u);
+        CHECK_EQ(event.value_bool.value, 0);
+    }
+    CHECK(input.gear_burst_pulses_complete());
+
     shifter.on_gear_update(
         input, 0, 6, 6, config, coasting, learner, tracker,
-        quiet_log, 119.0f, 9.0f, context);
+        [&messages](const char* message) { messages.emplace_back(message); },
+        119.0f, 9.0f, context);
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK(std::none_of(messages.begin(), messages.end(), [](const std::string& m)
+    {
+        return m.find("timed out in Neutral") != std::string::npos;
+    }));
 
     shifter.on_gear_update(
         input, 0, 0, 6, config, coasting, learner, tracker,
-        quiet_log, 1.0f, 9.0f, context);
+        [&messages](const char* message) { messages.emplace_back(message); },
+        1.0f, 9.0f, context);
 
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_not_found);
+    CHECK(!input.gear_burst_active());
+    CHECK(std::any_of(messages.begin(), messages.end(), [](const std::string& m)
+    {
+        return m.find("downshift entered transient Neutral wait") != std::string::npos &&
+               m.find("speed=") != std::string::npos &&
+               m.find("rpm=") != std::string::npos &&
+               m.find("brake=") != std::string::npos &&
+               m.find("effective_clutch=") != std::string::npos &&
+               m.find("pedal_clutch=") != std::string::npos &&
+               m.find("elapsed_s=") != std::string::npos;
+    }));
+    CHECK(std::any_of(messages.begin(), messages.end(), [](const std::string& m)
+    {
+        return m.find("timed out in Neutral") != std::string::npos &&
+               m.find("elapsed_s=") != std::string::npos;
+    }));
+
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_not_found);
 }
 
 TEST_CASE(coasting_restarts_once_after_missing_telemetry_without_duplicate_restore_pulses)
