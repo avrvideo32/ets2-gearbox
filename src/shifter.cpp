@@ -60,6 +60,10 @@ constexpr float MULTI_UPSHIFT_MIN_SPEED_GAIN = 0.01f;
 constexpr float LOAD_DOWNSHIFT_COOLDOWN_UPDATES = 30.0f;
 constexpr float LOAD_DOWNSHIFT_UPSHIFT_BLOCK_UPDATES = 180.0f;
 constexpr float MANUAL_BRAKE_MIN_SPEED = 4.0f;
+// Service-brake downshifts continue into crawl so the truck reaches a low
+// ratio before stopping; the final 1.5 m/s band is intentionally left alone.
+constexpr float BRAKE_DOWNSHIFT_MIN_SPEED_MPS = 1.5f;
+constexpr float BRAKE_DOWNSHIFT_MIN_LANDING_RPM = 800.0f;
 constexpr float MANUAL_BRAKE_STABLE_UPDATES_REQUIRED = 3.0f;
 constexpr float MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
 constexpr float RETARDER_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
@@ -219,9 +223,10 @@ int find_safe_downshift_target(
     float speed,
     float current_rpm,
     float minimum_landing_rpm,
-    const PowertrainContext& context)
+    const PowertrainContext& context,
+    float minimum_speed = MANUAL_BRAKE_MIN_SPEED)
 {
-    if (current_gear <= 1 || speed < MANUAL_BRAKE_MIN_SPEED)
+    if (current_gear <= 1 || speed < minimum_speed)
         return 0;
 
     const float rpm_limit = context.rpm_limit > 500.0f
@@ -1302,19 +1307,30 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         return true;
     };
 
-    // Driver braking has priority. The requested landing RPM is checked against
-    // the truck's configured engine RPM limit.
+    // Brake/retarder assistance follows the physical pedal, not simulated
+    // throttle requested by cruise control. If the optional pedal channel is
+    // unavailable or stale, Telemetry has already supplied the safe fallback.
+    const float braking_throttle =
+        driver_throttle_available && std::isfinite(driver_throttle) &&
+                driver_throttle >= 0.0f
+            ? std::clamp(driver_throttle, 0.0f, 1.0f)
+            : t;
+
+    // Driver braking has priority, including during a short load-shift cooldown.
+    // Continue down to crawl speed, selecting a ratio whose predicted landing
+    // stays above the low-speed floor and below the engine's RPM safety limit.
     if (config.brake_downshift_enabled &&
         manual_brake_active &&
-        t < 0.10f &&
-        s >= MANUAL_BRAKE_MIN_SPEED &&
-        g > 1 &&
-        load_downshift_cooldown_updates_ == 0)
+        braking_throttle < 0.10f &&
+        s >= BRAKE_DOWNSHIFT_MIN_SPEED_MPS &&
+        g > 1)
     {
-        const float target_rpm =
-            std::max(1200.0f, config.downshift_rpm + 250.0f);
-        const int target =
-            find_safe_downshift_target(g, s, r, target_rpm, context);
+        const float target_rpm = std::max(
+            BRAKE_DOWNSHIFT_MIN_LANDING_RPM,
+            config.downshift_rpm - 100.0f);
+        const int target = find_safe_downshift_target(
+            g, s, r, target_rpm, context,
+            BRAKE_DOWNSHIFT_MIN_SPEED_MPS);
 
         if (target > 0 &&
             begin_downshift(
@@ -1329,7 +1345,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // engine contributes useful braking without approaching the RPM limit.
     if (config.retarder_downshift_enabled &&
         engine_brake_active &&
-        t < 0.10f &&
+        braking_throttle < 0.10f &&
         s >= MANUAL_BRAKE_MIN_SPEED &&
         g > 1 &&
         load_downshift_cooldown_updates_ == 0 &&
