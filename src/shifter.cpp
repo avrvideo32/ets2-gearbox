@@ -2387,6 +2387,7 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0;
+            brake_downshift_step_pending_ = false;
             brake_neutral_readback_pending_ = false;
             brake_neutral_last_forward_gear_ = 0;
             brake_neutral_readback_updates_ = 0.0f;
@@ -2456,6 +2457,29 @@ void Shifter::on_gear_update(
                     learner.cancel_observation();
                     return;
                 }
+            }
+
+            // Unlike ordinary multi-step coasting, braking shifts need a
+            // confirmed engagement pause after every step. Do not send the
+            // next geardown from the gear-change callback itself.
+            if (cancelled_purpose == ShiftPurpose::brake_downshift)
+            {
+                brake_downshift_cooldown_updates_ = std::max(
+                    brake_downshift_cooldown_updates_,
+                    MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES);
+                brake_downshift_step_pending_ = true;
+                shift_wait_updates_ = 0.0f;
+                if (config.shift_logging && logger)
+                {
+                    char message[208];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "EcoDrive: BRAKE multi-step confirmed gear %d; next geardown to %d waits %.0f updates for ATS engagement settle (final target %d).",
+                        g, g - 1, brake_downshift_cooldown_updates_,
+                        requested_gear_);
+                    logger(message);
+                }
+                return;
             }
 
             const bool shifting_up = requested_gear_ > multi_shift_start_gear_;
@@ -2628,6 +2652,15 @@ void Shifter::on_gear_update(
             multi_shift_active_ ? multi_shift_start_gear_ : previous_gear;
 
         const float acknowledged_wait_updates = shift_wait_updates_;
+        if (purpose == ShiftPurpose::brake_downshift)
+        {
+            // Start the post-confirmation settle window only after ATS has
+            // reported the requested forward gear, not when the pulse is sent.
+            brake_downshift_cooldown_updates_ = std::max(
+                brake_downshift_cooldown_updates_,
+                MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES);
+            brake_downshift_step_pending_ = false;
+        }
         shift_in_progress_ = false;
         requested_gear_ = 0;
         shift_purpose_ = ShiftPurpose::none;
@@ -2885,6 +2918,7 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0;
+            brake_downshift_step_pending_ = false;
             brake_neutral_readback_pending_ = false;
             brake_neutral_last_forward_gear_ = 0;
             brake_neutral_readback_updates_ = 0.0f;
