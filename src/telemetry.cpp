@@ -361,6 +361,27 @@ scs_result_t Telemetry::initialize(const scs_telemetry_init_params_v100_t& param
     open_file_log();
     input_device_.set_logger([this](const char* message) { this->log(message); });
 
+    const char* game_name = params.common.game_name
+        ? params.common.game_name
+        : "Unknown SCS game";
+    const char* game_id = params.common.game_id
+        ? params.common.game_id
+        : "unknown";
+    char game_message[256];
+    std::snprintf(
+        game_message, sizeof(game_message),
+        "EcoDrive: Game detected: %s (%s), SCS game-data version %u.%u.",
+        game_name, game_id,
+        SCS_GET_MAJOR_VERSION(params.common.game_version),
+        SCS_GET_MINOR_VERSION(params.common.game_version));
+    log(game_message);
+
+    if (std::strcmp(game_id, "ats") == 0)
+    {
+        log(
+            "EcoDrive: ATS requires the game to start in Sequential mode for automatic shifting; gear commands use the SCS semantic gearup/geardown inputs.");
+    }
+
     // Control-critical telemetry must be available before automatic shifting is
     // enabled. Optional channels only disable the feature that depends on them.
     const TelemetryChannelRegistration channels[] =
