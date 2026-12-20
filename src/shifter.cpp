@@ -1674,10 +1674,45 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     float adaptive_floor = configured_economy_floor;
     if (config.adaptive_learning_enabled)
     {
-        adaptive_floor = learner.calculate_cruise_rpm_floor(
-            g, speed_delta, t, configured_economy_floor);
-        // Truck-specific learned bias may refine the adaptive floor, but the
-        // cruise economy working band must remain bounded at 950-1200 RPM.
+        const float quality_nudge = context.shift_quality_cruise_rpm_qualified
+            ? std::clamp(context.shift_quality_cruise_rpm_nudge, -25.0f, 25.0f)
+            : 0.0f;
+        if (context.shift_quality_cruise_rpm_qualified)
+        {
+            // Once enough exact-card evidence matches this gear-pair context,
+            // quality owns the recommendation even when mixed scores make it
+            // neutral. The live throttle/speed baseline remains.
+            adaptive_floor = learner.calculate_cruise_rpm_floor(
+                g, speed_delta, t, configured_economy_floor, false) + quality_nudge;
+
+            const int nudge_rpm = static_cast<int>(std::lround(quality_nudge));
+            const bool same_pair =
+                last_quality_guidance_from_gear_ == g &&
+                last_quality_guidance_to_gear_ == g + 1;
+            const int previous_nudge = same_pair
+                ? last_quality_guidance_nudge_rpm_ : 0;
+            if ((nudge_rpm != previous_nudge) &&
+                (nudge_rpm != 0 || previous_nudge != 0) && config.shift_logging && logger)
+            {
+                char message[320];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: shift-quality cruise guidance changed for gear %d -> %d | RPM-floor adjustment %+d RPM | grade %.1f%% | cargo %.0f kg | exact truck card; ratio and safety gates unchanged",
+                    g, g + 1, nudge_rpm,
+                    context.grade_percent, context.cargo_mass_kg);
+                logger(message);
+            }
+            last_quality_guidance_from_gear_ = g;
+            last_quality_guidance_to_gear_ = g + 1;
+            last_quality_guidance_nudge_rpm_ = nudge_rpm;
+        }
+        else
+        {
+            adaptive_floor = learner.calculate_cruise_rpm_floor(
+                g, speed_delta, t, configured_economy_floor);
+        }
+        // Truck-specific learned bias may refine the floor, but the cruise
+        // economy working band remains bounded at 950-1200 RPM.
         adaptive_floor = std::clamp(
             adaptive_floor + learned_upshift_rpm_bias +
                 std::clamp(
@@ -2505,6 +2540,9 @@ void Shifter::reset_shift_quality_learning()
 {
     shift_quality_evaluator_.reset();
     completed_quality_scores_.clear();
+    last_quality_guidance_from_gear_ = 0;
+    last_quality_guidance_to_gear_ = 0;
+    last_quality_guidance_nudge_rpm_ = 0;
 }
 
 void Shifter::reset()
@@ -2513,6 +2551,9 @@ void Shifter::reset()
     // telemetry/input lifecycle resets.
     shift_quality_evaluator_.reset();
     completed_quality_scores_.clear();
+    last_quality_guidance_from_gear_ = 0;
+    last_quality_guidance_to_gear_ = 0;
+    last_quality_guidance_nudge_rpm_ = 0;
 
     shift_in_progress_ = false;
     requested_gear_ = 0;

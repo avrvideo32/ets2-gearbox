@@ -253,13 +253,23 @@ Each bucket also stores speed-loss and post-shift-RPM variance, sample quality, 
 
 The catalogue creates reusable cards only when at least some usable transmission geometry is available. Exact identity+gearbox matches take precedence. When no exact card exists, the compatible-prior selector evaluates every eligible card (including another transmission variant of the same identity and cards from other identities), but only with complete position-aligned ratios, the same gear count, both differential ratios present, ratio and differential differences no greater than 3%, and engine RPM-limit difference no greater than 5%. It ranks candidates by the equally weighted normalized average-ratio, differential and RPM-limit distances; ties are broken deterministically. Candidates must be locally trained, contain at least 30 quality samples, have a valid last-used timestamp and be no older than 180 days. The selector returns one donor, its geometry score, confidence, timestamp and age; it never blends donors or uses brand/model names as compatibility evidence.
 
+### Shift-quality feedback into cruise-economy control
+
+The Shifter evaluates acknowledged supported automatic shifts over a bounded 120-update post-shift window. Interrupted, invalid, wrong-gear, clutch-disengaged and ambiguous observations are censored. Completed results are aggregated in the active truck/transmission card in `ecodrive-trucks.dat` schema v5, keyed by original shift purpose and source/destination gear pair. The catalogue retains aggregate counts, score mean/variance, RPM/speed outcomes, grade and cargo context; it does not store raw frame telemetry.
+
+Only an exact-card adjacent `cruise_economy` summary can influence the matching cruise upshift. It requires at least eight completed results, grade within 2 percentage points of the saved mean, cargo within the greater of 5 tonnes or 35% of current cargo, and score standard deviation no greater than 20 points. The recommendation is staged by evidence count: poor results raise that pair's RPM floor by 10/15/25 RPM at 8/16/32 samples; consistently clean results lower it by 5/10/15 RPM. Mixed or unstable outcomes return a neutral recommendation. The summary is recomputed from persisted aggregates, so later outcomes can roll an earlier recommendation back toward zero without a latched command or separate mutable adjustment state.
+
+When grade detection is disabled, the telemetry boundary supplies 0% grade and quality matching uses that neutral band; stale grade is not required in the disabled mode. Once a matching summary owns a pair, it suppresses the parallel adaptive shift-bucket adjustment for that same decision, even when the quality recommendation is neutral. The live throttle/speed baseline remains, and separate per-gear truck-performance evidence may still contribute its bounded bias. The result changes only the cruise-economy RPM floor, never a requested gear. The 950–1200 RPM working band, ratio-derived landing checks, engine-limit margin, anti-hunting holds, brake/load downshifts, and all protective interlocks remain authoritative. A compact diagnostic is logged only when a qualified recommendation changes and shift logging is enabled.
+
+The current SCS gear telemetry cannot distinguish a manual input that coincides exactly with an automatic requested-gear acknowledgement. Feedback is therefore limited to repeated exact-card cruise-economy evidence; other shift purposes remain diagnostic until their own control policies are separately validated.
+
 The donor's adaptive file is loaded into a separate read-only `AdaptiveLearner`; the destination's local learner and card observations are not changed. Donor shift buckets are checked against the destination engine RPM limit. Only equivalent one-step gear-pair / throttle / speed-trend buckets are eligible, and cargo band, grade, throttle, cruise target, brake, clutch, retarder and motor-brake context must match. Donor post-shift RPM is scaled by the destination/source overall ratio for the candidate gear; the scale is also included in the confidence penalty. During the destination's 300-second / 30-observation warm-up, the result can change only the existing cruise-economy RPM floor by at most +/-25 RPM. It cannot issue a gear command, affect ordinary Sequential upshift thresholds, satisfy local warm-up, or bypass live ratio/RPM/clutch safety gates. The nudge fades linearly to zero as local warm-up completes. A schema-v4 PRIOR row persists the source identity, geometry score, confidence, evidence timestamp and age without copying donor observations or wheel-radius calibration. Cargo-band job history remains separate and is not copied. Existing adaptive schemas v1–v3 and catalogue schemas v1–v3 remain readable and migrate on save to their current versions.
 
 ### Remaining integration work
 
-- **Shift quality:** score all automatic shift outcomes in a bounded post-shift observation window, including non-cruise shifts and rapid gear reversals. Existing cruise-economy learning already tracks speed loss, RPM variance and acknowledgement quality, but it does not yet provide the complete cross-purpose hunting/lugging outcome model.
-- **Cargo outcomes:** per-gear card observations and job cargo-band speed-loss history are persisted. Cargo job history does not yet influence control; only the strictly context-matched cargo evidence in an adaptive donor bucket is used for the limited warm-up prior.
-- **Operations:** expose inspectable card/prior diagnostics and safe per-profile reset/export controls. Keep the donor and destination adaptive files separate.
+- **Shift-quality scope:** the evaluator records supported automatic shift outcomes across purposes, but only exact-card cruise-economy upshifts currently feed the bounded RPM-floor recommendation described above. Other purposes remain diagnostic until separately validated.
+- **Cargo outcomes:** per-gear card observations and job cargo-band speed-loss history are persisted. Cargo job history does not yet influence control; only strictly context-matched cargo evidence is used by existing adaptive/donor matching.
+- **Operations:** read-only truck-knowledge diagnostics and safe active-profile reset/export controls are implemented. Keep the donor and destination adaptive files separate; validate the operator workflow after installing a build.
 
 ## State and timing considerations
 
@@ -268,11 +278,12 @@ The donor's adaptive file is loaded into a separate read-only `AdaptiveLearner`;
 - Input requests use atomics for the normal command slot, the single-step recovery-priority slot, frame gates and cruise-resume attempt state. Input event and cancellation paths are serialized; logger access is separately synchronized. Cruise-resume retry delays use a monotonic clock. Gear changes are queued one at a time and the next step waits for engine-gear telemetry acknowledgement.
 - Control timers retain their `_updates` config names for backwards compatibility, but thresholds are scaled as 60 Hz-equivalent units using monotonic elapsed frame time. Long frame pauses are capped at 250 ms per update so timers do not all expire immediately when the game resumes.
 - RPM, speed, effective throttle, brake, gear and clutch use the SCS `each_frame` channel flag. Physical-pedal throttle is optional, but also requests `each_frame` when registered. The runtime pauses automatic control and cancels queued commands if any required channel has not refreshed for two seconds.
-- The Shifter also passively scores each acknowledged supported shift over a 120-update
-post-shift window. It censors interrupted or ambiguous observations, including
-wrong-gear and clutch-disengaged samples. Completed summaries are attributed to
-the original purpose and gear pair and saved in the active truck card. They
-remain diagnostic evidence only; no score currently changes shift thresholds.
+- The Shifter scores each acknowledged supported shift over a 120-update post-shift
+window. It censors interrupted or ambiguous observations, including wrong-gear
+and clutch-disengaged samples. Completed summaries are attributed to the
+original purpose and gear pair and saved in the active truck card. Qualified
+exact-card cruise-economy summaries provide the bounded RPM-floor feedback
+described above; other purposes remain diagnostic-only.
 
 Adaptive learning advances by elapsed time and is saved periodically, when the detected truck/transmission changes, and during shutdown.
 - During a multi-upshift burst, intermediate readbacks count as progress only when their gear is reachable using the number of gear-up presses already emitted. A readback that jumps beyond emitted pulses is treated as external/manual input; the Shifter never queues more burst pulses in response to telemetry.

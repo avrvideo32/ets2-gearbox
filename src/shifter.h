@@ -264,6 +264,9 @@ private:
     float post_shift_drive_grace_updates_ = 0.0f;
     float last_brake_sample_ = 0.0f;
     float last_effective_clutch_ = 0.0f;
+    int last_quality_guidance_from_gear_ = 0;
+    int last_quality_guidance_to_gear_ = 0;
+    int last_quality_guidance_nudge_rpm_ = 0;
     ShiftQualityEvaluator shift_quality_evaluator_{};
     std::vector<ShiftQualityEvaluator::CompletedScore> completed_quality_scores_;
     std::shared_ptr<const TimeSource> time_source_ = default_time_source();

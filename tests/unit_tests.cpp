@@ -13909,6 +13909,94 @@ TEST_CASE(truck_knowledge_persists_passive_shift_quality_by_purpose_and_gear_pai
 }
 
 
+
+TEST_CASE(truck_knowledge_uses_confident_cruise_shift_quality_for_bounded_rpm_guidance)
+{
+    TruckKnowledgeCatalog catalog;
+    TruckKnowledgeDescriptor descriptor;
+    descriptor.identity = "quality-guidance";
+    descriptor.forward_gears = 4;
+    descriptor.differential_ratio = 3.10f;
+    descriptor.rpm_limit = 2300.0f;
+    descriptor.forward_ratios = {4.0f, 2.8f, 1.8f, 1.2f};
+    const std::size_t card = catalog.upsert(descriptor);
+    CHECK(card != TruckKnowledgeCatalog::invalid_index());
+
+    ShiftQualityEvaluator::CompletedScore good;
+    good.purpose = ShiftPurpose::cruise_economy;
+    good.from_gear = 2;
+    good.to_gear = 3;
+    good.score = 96.0f;
+    good.minimum_rpm = 1050.0f;
+    good.peak_rpm = 1500.0f;
+    good.net_speed_change_mps = 0.20f;
+    good.rpm_limit = 2300.0f;
+    good.grade_percent = 1.0f;
+    good.cargo_mass_kg = 18000.0f;
+    for (int i = 0; i < 7; ++i) CHECK(catalog.record_shift_quality(card, good));
+
+    bool qualified = false;
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(!qualified);
+    CHECK(catalog.record_shift_quality(card, good));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -5.0f, 0.001f);
+    CHECK(qualified);
+    // Grade detection disabled maps current conditions into the neutral 0% band.
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 0.0f, 18000.0f, &qualified), -5.0f, 0.001f);
+    CHECK(qualified);
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 5.0f, 18000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(!qualified);
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 45000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(!qualified);
+    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, good));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -10.0f, 0.001f);
+    for (int i = 0; i < 16; ++i) CHECK(catalog.record_shift_quality(card, good));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -15.0f, 0.001f);
+
+    ShiftQualityEvaluator::CompletedScore poor = good;
+    poor.from_gear = 3; poor.to_gear = 4; poor.score = 45.0f;
+    poor.minimum_rpm = 700.0f; poor.peak_rpm = 2200.0f;
+    poor.net_speed_change_mps = -0.40f;
+    poor.low_rpm = true; poor.speed_loss = true; poor.weak_acceleration = true;
+    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 10.0f, 0.001f);
+    CHECK(qualified);
+    for (int i = 0; i < 8; ++i) CHECK(catalog.record_shift_quality(card, poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 15.0f, 0.001f);
+    for (int i = 0; i < 16; ++i) CHECK(catalog.record_shift_quality(card, poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 25.0f, 0.001f);
+
+    // A sustained run of clean outcomes reduces a previously poor aggregate;
+    // the recommendation rolls back instead of remaining latched at +25 RPM.
+    ShiftQualityEvaluator::CompletedScore recovery = good;
+    recovery.from_gear = 3;
+    recovery.to_gear = 4;
+    for (int i = 0; i < 64; ++i) CHECK(catalog.record_shift_quality(card, recovery));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 3, 4, 1.0f, 18000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(qualified);
+
+    // Mixed-quality outcomes with high score variance are not trusted, even
+    // when the aggregate sample count is high enough.
+    ShiftQualityEvaluator::CompletedScore mixed = good;
+    mixed.from_gear = 1;
+    mixed.to_gear = 2;
+    for (int i = 0; i < 4; ++i) CHECK(catalog.record_shift_quality(card, mixed));
+    ShiftQualityEvaluator::CompletedScore mixed_poor = mixed;
+    mixed_poor.score = 20.0f;
+    mixed_poor.low_rpm = true;
+    for (int i = 0; i < 4; ++i) CHECK(catalog.record_shift_quality(card, mixed_poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 1, 2, 1.0f, 18000.0f, &qualified), 0.0f, 0.001f);
+    CHECK(qualified);
+
+    // Load-downshift evidence must never tune a cruise upshift.
+    poor.purpose = ShiftPurpose::load_downshift;
+    poor.from_gear = 2; poor.to_gear = 3;
+    for (int i = 0; i < 12; ++i) CHECK(catalog.record_shift_quality(card, poor));
+    CHECK_NEAR(catalog.cruise_quality_rpm_nudge(card, 2, 3, 1.0f, 18000.0f, &qualified), -15.0f, 0.001f);
+    CHECK(qualified);
+}
+
+
 TEST_CASE(truck_knowledge_v2_gear_profiles_migrate_without_untrusted_quality_data)
 {
     std::istringstream legacy(
@@ -15219,6 +15307,89 @@ TEST_CASE(shifter_cruise_economy_floor_is_bounded_with_learning_enabled_and_disa
         // gear lands above 1,200 but below 1,300 RPM at this speed.
         CHECK(upshift_requested(adaptive, 1300.0f, 18.5f));
     }
+}
+
+TEST_CASE(shifter_applies_only_bounded_shift_quality_cruise_floor_guidance)
+{
+    const auto requests_upshift = [](bool learning_enabled, float quality_nudge, float speed)
+    {
+        Config config;
+        config.adaptive_learning_enabled = learning_enabled;
+        config.multi_upshift_enabled = false;
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        PowertrainContext context = standard_powertrain();
+        context.shift_quality_cruise_rpm_nudge = quality_nudge;
+        context.shift_quality_cruise_rpm_qualified = true;
+        const float rpm = context.calculate_engine_rpm(5, speed);
+        shifter.update_automatic_shifter(
+            input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+            true, speed, true, 1, false, 6,
+            config, coasting, learner, quiet_log, context);
+        return shifter.is_shift_in_progress() && shifter.requested_gear() == 6;
+    };
+
+    // At 15.1 m/s, sixth-gear landing RPM is just above the normal 1,000 RPM
+    // floor. Poor shift evidence adds 25 RPM and must hold this upshift.
+    CHECK(requests_upshift(true, 0.0f, 15.1f));
+    CHECK(!requests_upshift(true, 25.0f, 15.1f));
+
+    // At 14.8 m/s, the landing is just below 1,000 RPM. Repeated clean evidence
+    // can lower the floor by 15 RPM, but no more than the quality gate allows.
+    CHECK(!requests_upshift(true, 0.0f, 14.8f));
+    CHECK(requests_upshift(true, -15.0f, 14.8f));
+
+    // Disabling adaptive learning disables learned quality influence too.
+    CHECK(requests_upshift(false, 0.0f, 15.1f));
+    CHECK(requests_upshift(false, 25.0f, 15.1f));
+}
+
+TEST_CASE(shifter_logs_quality_guidance_only_when_qualified_recommendation_changes)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    std::vector<std::string> messages;
+    const auto logger = [&messages](const char* message)
+    {
+        if (message) messages.emplace_back(message);
+    };
+    constexpr float speed = 15.1f;
+    const float rpm = context.calculate_engine_rpm(5, speed);
+    context.shift_quality_cruise_rpm_nudge = 25.0f;
+    context.shift_quality_cruise_rpm_qualified = true;
+
+    shifter.update_automatic_shifter(
+        input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+    shifter.update_automatic_shifter(
+        input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+
+    context.shift_quality_cruise_rpm_nudge = 0.0f;
+    shifter.update_automatic_shifter(
+        input, 5, rpm, speed, 0.0f, 0.20f, 0.0f,
+        true, speed, true, 1, false, 6,
+        config, coasting, learner, logger, context);
+
+    const std::vector<std::string> guidance_messages = [&messages]
+    {
+        std::vector<std::string> filtered;
+        for (const auto& message : messages)
+            if (message.find("shift-quality cruise guidance changed") != std::string::npos)
+                filtered.push_back(message);
+        return filtered;
+    }();
+    CHECK_EQ(guidance_messages.size(), 2u);
+    CHECK(guidance_messages[0].find("RPM-floor adjustment +25 RPM") != std::string::npos);
+    CHECK(guidance_messages[1].find("RPM-floor adjustment +0 RPM") != std::string::npos);
 }
 
 TEST_CASE(coasting_cruise_resume_wait_message_is_logged_only_once_after_input_shutdown)
