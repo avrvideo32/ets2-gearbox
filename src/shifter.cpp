@@ -950,6 +950,22 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         return;
     }
 
+    // Cruise Neutral sailing owns its own current-speed/cruise-target gear
+    // selection. If that recovery reaches crawl speed, do not immediately
+    // replace its verified gear with the session's fixed launch preference.
+    if (coasting.is_cruise_sailing_recovery() &&
+        std::isfinite(s) &&
+        std::fabs(s) <= STANDSTILL_LAUNCH_GRACE_SPEED_MPS)
+    {
+        neutral_coast_launch_suppressed_ = true;
+    }
+    else if (neutral_coast_launch_suppressed_ &&
+             (!std::isfinite(s) ||
+              std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS))
+    {
+        neutral_coast_launch_suppressed_ = false;
+    }
+
     const float safe_elapsed_updates =
         std::isfinite(elapsed_updates)
             ? std::clamp(elapsed_updates, 0.0f, 15.0f)
@@ -959,15 +975,25 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     const int safe_maximum_gear = std::max(1, effective_max_gear);
     const bool valid_start_gear =
         selected_start_gear >= 1 && selected_start_gear <= safe_maximum_gear;
-    // Once a stop has passed through Neutral, the next launch must use the
-    // configured/load-adjusted takeoff selection. The engine-off startup gear
-    // is a one-time startup fact and may be stale after a long driving session.
-    const int post_stop_takeoff_gear =
-        minimum_gear >= 1 && minimum_gear <= safe_maximum_gear
-            ? minimum_gear
-            : std::clamp(config.takeoff_gear, 1, safe_maximum_gear);
+    // The engine-off selection is the session launch gear for ordinary
+    // stops. The configured/load-adjusted gear is only the fallback when the
+    // game did not expose a valid preselected forward gear.
+    const int session_launch_gear =
+        valid_start_gear
+            ? selected_start_gear
+            : (minimum_gear >= 1 && minimum_gear <= safe_maximum_gear
+                   ? minimum_gear
+                   : std::clamp(config.takeoff_gear, 1, safe_maximum_gear));
 
-    if (at_standstill)
+    if (neutral_coast_launch_suppressed_)
+    {
+        standstill_stable_updates_ = 0.0f;
+        standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
+        standstill_launch_gear_ = 0;
+        standstill_launch_grace_updates_ = 0.0f;
+    }
+    else if (at_standstill)
     {
         standstill_stable_updates_ += safe_elapsed_updates;
         if (g == 0)
@@ -982,9 +1008,9 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         {
             const bool newly_latched =
                 !standstill_launch_correction_pending_ ||
-                standstill_launch_gear_ != post_stop_takeoff_gear;
+                standstill_launch_gear_ != session_launch_gear;
             standstill_launch_correction_pending_ = true;
-            standstill_launch_gear_ = post_stop_takeoff_gear;
+            standstill_launch_gear_ = session_launch_gear;
             standstill_launch_grace_updates_ =
                 STANDSTILL_LAUNCH_GRACE_UPDATES;
 
@@ -1039,6 +1065,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // uses the configured/load-adjusted takeoff gear.
     const bool startup_launch_grace =
         valid_start_gear &&
+        !neutral_coast_launch_suppressed_ &&
         !standstill_neutral_seen_ &&
         !at_standstill &&
         std::isfinite(s) &&
@@ -1053,7 +1080,8 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         std::isfinite(s) &&
         std::fabs(s) <= STANDSTILL_LAUNCH_GRACE_SPEED_MPS &&
         standstill_launch_grace_updates_ > 0.0f;
-    if (at_standstill || post_stop_launch_grace || startup_launch_grace)
+    if (!neutral_coast_launch_suppressed_ &&
+        (at_standstill || post_stop_launch_grace || startup_launch_grace))
     {
         const int takeoff_gear = standstill_launch_correction_pending_
             ? std::clamp(standstill_launch_gear_, 1, safe_maximum_gear)
@@ -2622,6 +2650,7 @@ void Shifter::reset()
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
+    neutral_coast_launch_suppressed_ = false;
     set_multi_shift_active(false, 0);
     reset_multi_upshift_burst_state();
     multi_upshift_waiting_target_ = 0;
