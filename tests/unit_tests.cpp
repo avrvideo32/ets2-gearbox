@@ -11352,6 +11352,42 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_without_throttle)
+{
+    Config config;
+    config.takeoff_gear = 1; // The live selected launch gear must take precedence.
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    // Simulate the continuous one-second brake hold which remains pending
+    // after ATS has timed out a downshift while reporting Neutral.
+    for (int i = 0; i < 60; ++i)
+        shifter.on_brake_sample(0.8f, config, 1.0f);
+
+    const auto update_neutral = [&](float speed)
+    {
+        shifter.update_automatic_shifter(
+            input, 0, 549.0f, speed, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 13,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 2, 0.0f, true);
+    };
+
+    // Do not engage the launch ratio while the truck is still moving too fast.
+    update_neutral(12.0f);
+    CHECK(!coasting.is_restore_in_progress());
+
+    // At 0.68 m/s, recover automatically without requiring throttle. The
+    // selected 2nd launch gear overrides config.takeoff_gear=1.
+    update_neutral(0.68f);
+    CHECK(coasting.is_restore_in_progress());
+    CHECK_EQ(coasting.restore_target_gear(), 2);
+    CHECK(!shifter.is_shift_in_progress());
+}
+
 TEST_CASE(shifter_brake_tap_while_continuing_to_drive_does_not_latch_a_stop)
 {
     Config config;
