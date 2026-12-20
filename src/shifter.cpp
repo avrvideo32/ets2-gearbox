@@ -1003,16 +1003,35 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         player_clutch_input <= 0.10f;
     if (!manual_brake_active)
         brake_downshift_ratio_warning_active_ = false;
-    if (g == 0 && effective_power_request)
+    const bool brake_neutral_recovery_request =
+        g == 0 && !effective_power_request && brake_launch_gear_pending_ &&
+        std::isfinite(s) &&
+        std::fabs(s) <= NEUTRAL_COASTING_RESTORE_SPEED;
+    if (g == 0 && (effective_power_request || brake_neutral_recovery_request))
     {
         standstill_stable_updates_ = 0.0f;
         if (!shift_in_progress_ && !coasting.is_restore_in_progress())
+        {
+            const int preferred_takeoff_gear =
+                selected_start_gear >= 1 && selected_start_gear <= effective_max_gear
+                    ? selected_start_gear
+                    : config.takeoff_gear;
             coasting.start_restore_if_needed(
-                input, g, s, t, cruise, true, shift_in_progress_,
-                minimum_gear, effective_max_gear, config, logger, context);
-        // A protected Neutral restore owns its own gear selection. If no
-        // restore was started, retain the stop latch for the game's first
-        // forward-gear readback (which may already be above crawl speed).
+                input, g, s, t, cruise, effective_power_request,
+                shift_in_progress_,
+                brake_neutral_recovery_request ? 1 : minimum_gear,
+                effective_max_gear, config, logger, context,
+                brake_neutral_recovery_request,
+                false,
+                brake_neutral_recovery_request
+                    ? "brake downshift remained in Neutral at low speed"
+                    : nullptr,
+                preferred_takeoff_gear);
+        }
+        // A protected Neutral restore owns gear selection. In the brake-stop
+        // case it may begin without throttle, but only once road speed is low
+        // enough for a launch-gear engagement. Keep the pending request until
+        // the restored forward gear is acknowledged.
         if (coasting.is_restore_in_progress())
         {
             standstill_launch_correction_pending_ = false;
