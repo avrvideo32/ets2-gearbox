@@ -1,0 +1,57 @@
+=== EcoDrive Telemetry Log Initialized ===
+EcoDrive: Telemetry subsystem successfully initialized.
+EcoDrive: truck configuration incomplete (identity or forward-gear count missing); automatic shifting paused until valid metadata arrives.
+EcoDrive: SCS semantic input device ACTIVE; input events will be polled.
+EcoDrive: required telemetry is missing or stale; automatic control paused.
+EcoDrive: Active job cargo mass: 17350 kg
+EcoDrive: no saved adaptive learning for this truck; starting fresh.
+EcoDrive: Truck detected: Volvo VNL 2014 (ID: vehicle.volvo.vnl, Forward Gears: 10, Diff: 2.85) | valid ratios 10/10, contiguous from gear 1: 10/10 | truck metadata complete; automatic control may resume.
+EcoDrive: telemetry is current again; automatic control resumed.
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 2 -> 4 | RPM 1219 / 1743 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 2 -> 4 | RPM 1222 / 1743 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 2 -> 4 | RPM 1569 / 1743 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 2 -> 4 | RPM 1559 / 1743 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 2 -> 4 | RPM 1552 / 1743 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT planner rejected candidate | strong-throttle gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 2 -> 4 | RPM 1556 / 1743 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | strong-throttle gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: shift timeout -> requested 3, actual 2
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 2 -> 4 | RPM 1552 / 1743 | predicted landing 950
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: manual override -> gear 0 (requested 3 cancelled)
+=== EcoDrive Telemetry Log Closed ===
