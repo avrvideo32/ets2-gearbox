@@ -190,7 +190,7 @@ public:
 private:
     bool update_cruise_target_reference(float cruise_target);
     void clear_cruise_economy_rejection_state();
-    void reset_multi_upshift_burst_state();
+    void reset_multi_gear_burst_state();
     void record_trace_decision(const char* code);
     void record_trace_skip_rejection(const char* code);
 
@@ -202,15 +202,15 @@ private:
     bool multi_shift_active_ = false;
     int multi_shift_start_gear_ = 0;
     bool multi_shift_priority_ = false;
-    bool multi_upshift_burst_ = false;
-    bool multi_upshift_burst_clutch_owned_ = false;
-    bool multi_upshift_fallback_ = false;
-    bool multi_upshift_fallback_step_queued_ = false;
-    int multi_upshift_last_confirmed_gear_ = 0;
-    unsigned multi_upshift_expected_pulses_ = 0;
-    std::uint64_t multi_upshift_emitted_press_count_at_start_ = 0;
+    bool multi_gear_burst_ = false;
+    bool multi_gear_burst_clutch_owned_ = false;
+    bool multi_gear_burst_fallback_ = false;
+    bool multi_gear_burst_fallback_step_queued_ = false;
+    int multi_gear_burst_last_confirmed_gear_ = 0;
+    unsigned multi_gear_burst_expected_pulses_ = 0;
+    std::uint64_t multi_gear_burst_emitted_press_count_at_start_ = 0;
     int multi_upshift_waiting_target_ = 0;
-    float multi_upshift_burst_drain_updates_ = 0.0f;
+    float multi_gear_burst_drain_updates_ = 0.0f;
     float multi_upshift_log_cooldown_updates_ = 0.0f;
     int requested_gear_ = 0;
     ShiftPurpose shift_purpose_ = ShiftPurpose::none;
@@ -286,6 +286,8 @@ private:
     float post_shift_drive_grace_updates_ = 0.0f;
     float last_brake_sample_ = 0.0f;
     float last_effective_clutch_ = 0.0f;
+    float last_engine_rpm_ = 0.0f;
+    float last_driver_clutch_input_ = -1.0f;
     int last_quality_guidance_from_gear_ = 0;
     int last_quality_guidance_to_gear_ = 0;
     int last_quality_guidance_nudge_rpm_ = 0;

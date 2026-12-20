@@ -185,7 +185,7 @@ namespace ecodrive
 
     bool InputDevice::request_gear_burst(Command command, unsigned steps)
     {
-        if (command != Command::gear_up ||
+        if ((command != Command::gear_up && command != Command::gear_down) ||
             steps < 2 ||
             steps > MAX_GEAR_BURST_STEPS)
         {
@@ -216,6 +216,7 @@ namespace ecodrive
         // inside event_mutex_, SCS cannot emit an ordinary event between
         // the clutch request and activation of the burst state.
         clutch_hold_.store(true, std::memory_order_release);
+        gear_burst_command_ = command;
         gear_burst_steps_remaining_.store(steps, std::memory_order_release);
         gear_burst_pulses_complete_.store(false, std::memory_order_release);
         gear_burst_next_action_ns_ = 0;
@@ -248,6 +249,7 @@ namespace ecodrive
     void InputDevice::reset_gear_burst_locked()
     {
         gear_burst_active_.store(false, std::memory_order_release);
+        gear_burst_command_ = Command::none;
         gear_burst_pulses_complete_.store(false, std::memory_order_release);
         gear_burst_steps_remaining_.store(0, std::memory_order_release);
         gear_burst_next_action_ns_ = 0;
@@ -257,7 +259,7 @@ namespace ecodrive
     void InputDevice::complete_gear_burst()
     {
         std::lock_guard<std::mutex> lock(event_mutex_);
-        // Do not clear release_pending_: any gear-up PRESS already delivered
+        // Do not clear release_pending_: any gear PRESS already delivered
         // to SCS still requires its next-frame RELEASE even when the shifter
         // completes early after receiving the target-gear readback.
         reset_gear_burst_locked();
@@ -585,16 +587,22 @@ namespace ecodrive
             event_info->value_bool.value = 0;
             release_pending_ = false;
             log_input_event(release_input_index_, false);
-            if (release_input_index_ == INPUT_GEAR_UP &&
+            const unsigned gear_burst_input_index =
+                gear_burst_command_ == Command::gear_down
+                    ? INPUT_GEAR_DOWN
+                    : INPUT_GEAR_UP;
+            if (release_input_index_ == gear_burst_input_index &&
                 gear_burst_active_.load(std::memory_order_acquire) &&
                 gear_burst_stage_ == GearBurstStage::waiting_for_pulse_release)
             {
-                log_message("EcoDrive: MULTI UPSHIFT BURST gear_up -> RELEASE");
+                log_message(gear_burst_command_ == Command::gear_down
+                    ? "EcoDrive: MULTI DOWNSHIFT BURST geardown -> RELEASE"
+                    : "EcoDrive: MULTI UPSHIFT BURST gearup -> RELEASE");
             }
 
             // Start the inter-pulse gap only after the previous gear-up
             // RELEASE has actually been delivered to SCS.
-            if (release_input_index_ == INPUT_GEAR_UP &&
+            if (release_input_index_ == gear_burst_input_index &&
                 gear_burst_active_.load(std::memory_order_acquire) &&
                 gear_burst_stage_ == GearBurstStage::waiting_for_pulse_release)
             {
@@ -640,7 +648,7 @@ namespace ecodrive
             return SCS_RESULT_ok;
         }
 
-        // A gear-up burst owns the event stream until Shifter completes or
+        // A multi-gear burst owns the event stream until Shifter completes or
         // cancels it. All non-burst commands are blocked during settle/gap
         // waits and after the last pulse until gear telemetry is resolved.
         if (gear_burst_active_.load(std::memory_order_acquire))
@@ -664,19 +672,25 @@ namespace ecodrive
                     return SCS_RESULT_not_found;
                 }
 
-                event_info->input_index = static_cast<scs_u32_t>(INPUT_GEAR_UP);
+                const unsigned burst_input_index =
+                    gear_burst_command_ == Command::gear_down
+                        ? INPUT_GEAR_DOWN
+                        : INPUT_GEAR_UP;
+                event_info->input_index = static_cast<scs_u32_t>(burst_input_index);
                 event_info->value_bool.value = 1;
-                release_input_index_ = INPUT_GEAR_UP;
+                release_input_index_ = burst_input_index;
                 release_pending_ = true;
                 gear_burst_steps_remaining_.store(remaining - 1, std::memory_order_release);
                 gear_burst_emitted_press_count_.fetch_add(1, std::memory_order_acq_rel);
                 gear_burst_stage_ = GearBurstStage::waiting_for_pulse_release;
                 gear_burst_next_action_ns_ = 0;
-                log_input_event(INPUT_GEAR_UP, true);
-                char message[128];
+                log_input_event(burst_input_index, true);
+                char message[144];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: MULTI UPSHIFT BURST gear_up -> PRESS (%u remaining)",
+                    gear_burst_command_ == Command::gear_down
+                        ? "EcoDrive: MULTI DOWNSHIFT BURST geardown -> PRESS (%u remaining)"
+                        : "EcoDrive: MULTI UPSHIFT BURST gearup -> PRESS (%u remaining)",
                     remaining - 1);
                 log_message(message);
                 return SCS_RESULT_ok;
