@@ -1708,6 +1708,42 @@ TEST_CASE(telemetry_preserves_the_gear_selected_while_engine_is_off)
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 0u);
     CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // The game confirms the requested third startup gear. From this point on,
+    // the engine-off selection must no longer control traffic-stop behaviour.
+    clock->advance(std::chrono::milliseconds(16));
+    fixture.emit_required_samples(
+        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Later the driver/game stops in Neutral, then selects seventh gear.
+    // EcoDrive must not try to return to the original startup gear (third).
+    for (int i = 0; i < 7; ++i)
+    {
+        clock->advance(std::chrono::milliseconds(16));
+        fixture.emit_required_samples(
+            900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 0.0f);
+        CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+        CHECK(fixture.host.emit_frame_end());
+    }
+
+    clock->advance(std::chrono::milliseconds(16));
+    fixture.emit_required_samples(
+        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 7, 0.0f);
+    CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
+    CHECK(fixture.host.emit_frame_end());
+    CHECK_EQ(
+        poll_input(fixture.input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(telemetry_snapshot_includes_clutch_pedal_cruise_and_optional_brake_channels)
@@ -10940,6 +10976,53 @@ TEST_CASE(shifter_requests_brake_downshift_after_brake_debounce)
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 5);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+}
+
+TEST_CASE(shifter_braking_downshifts_into_crawl_using_pedal_throttle_not_cruise_demand)
+{
+    Config config;
+    config.downshift_rpm = 900.0f;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.differential_ratio = 3.55f;
+    context.wheel_radius = 0.51f;
+    context.forward_ratios = {
+        11.52f, 8.51f, 6.05f, 4.38f, 3.20f, 2.29f, 1.95f,
+        1.62f, 1.38f, 1.17f, 1.00f, 0.86f, 0.73f
+    };
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+    CHECK(shifter.is_brake_active());
+
+    constexpr float speed = 1.5f;
+    const float landing_gear_3 = context.calculate_engine_rpm(3, speed);
+    const float landing_gear_2 = context.calculate_engine_rpm(2, speed);
+    CHECK(landing_gear_3 < 800.0f);
+    CHECK(landing_gear_2 >= 800.0f);
+
+    // Simulated throttle can still contain cruise demand while the physical
+    // accelerator pedal is released. Service-brake logic must use the pedal.
+    shifter.update_automatic_shifter(
+        input, 7, context.calculate_engine_rpm(7, speed), speed,
+        0.0f, 0.35f, 0.0f,
+        false, 0.0f, false, 1, false, 13,
+        config, coasting, learner, quiet_log, context,
+        1.0f, -1.0f, 0, 0.0f, true);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
 }
 
 TEST_CASE(shifter_requests_retarder_downshift_when_engine_brake_is_active)
