@@ -275,30 +275,37 @@ int find_safe_downshift_target(
     return 0;
 }
 
-// Service braking deliberately favours a lower gear over an economy-style
-// landing target. Select the lowest ratio-backed forward gear that remains
-// below the engine overspeed ceiling at the current road speed. Low landing
-// RPM is acceptable here: the truck is decelerating, and a too-tall gear
-// provides less engine braking and risks reaching standstill in an unusable
-// ratio. Every intermediate ratio must be known before approving the target.
+// During service braking, target a useful engine-braking RPM rather than
+// accepting the first gear that merely clears the normal 1,200 RPM floor.
+// The hard over-rev ceiling is always calculated from the CURRENT road speed;
+// every candidate and intermediate ratio must be known and <= rpm_limit - 150.
 int find_lowest_safe_brake_gear(
     int current_gear,
     float speed,
     const PowertrainContext& context,
+    int minimum_gear = 1,
     float minimum_speed = BRAKE_DOWNSHIFT_MIN_SPEED_MPS)
 {
-    if (current_gear <= 1 ||
+    if (current_gear <= minimum_gear ||
+        minimum_gear < 1 ||
         !std::isfinite(speed) ||
         speed < minimum_speed)
         return 0;
 
-    const float rpm_limit =
+    const float hard_rpm_ceiling =
         std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
             ? context.rpm_limit - 150.0f
             : 2150.0f;
+    if (!std::isfinite(hard_rpm_ceiling) || hard_rpm_ceiling <= 0.0f)
+        return 0;
 
+    const float target_braking_rpm =
+        std::min(1550.0f, hard_rpm_ceiling);
     int lowest_safe_gear = 0;
-    for (int candidate = current_gear - 1; candidate >= 1; --candidate)
+
+    for (int candidate = current_gear - 1;
+         candidate >= minimum_gear;
+         --candidate)
     {
         if (!context.has_ratio_for_gear(candidate))
             return 0;
@@ -308,12 +315,16 @@ int find_lowest_safe_brake_gear(
         if (!std::isfinite(landing_rpm) || landing_rpm <= 0.0f)
             return 0;
 
-        // Sequential gear ratios should rise as gear numbers fall. Once a
-        // lower gear would exceed the safety ceiling, all still-lower gears
-        // are rejected. Keep the last safe (lowest) candidate encountered.
-        if (landing_rpm > rpm_limit)
+        // The current-speed ceiling is a hard limit, not a preferred band.
+        // Once a ratio exceeds it, all still-lower gears are unsafe.
+        if (landing_rpm > hard_rpm_ceiling)
             break;
+
         lowest_safe_gear = candidate;
+        // Walk down until the first ratio reaches the stronger braking band.
+        // If no safe ratio reaches it, use the lowest ratio that was proven safe.
+        if (landing_rpm >= target_braking_rpm)
+            return candidate;
     }
 
     return lowest_safe_gear;
@@ -1526,13 +1537,17 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
         if (config.shift_logging && logger)
         {
-            char message[220];
+            const float landing_rpm =
+                context.calculate_engine_rpm(target_gear, s);
+            char message[256];
             std::snprintf(
                 message,
                 sizeof(message),
-                "EcoDrive: %s downshift %d -> %d | RPM %.0f | speed %.2f m/s%s",
-                reason, g, target_gear, r, s,
-                steps > 1 ? " (paced multi-gear burst)" : "");
+                "EcoDrive: %s downshift %d -> %d | RPM %.0f | speed %.2f m/s | target landing %.0f RPM | %s",
+                reason, g, target_gear, r, s, landing_rpm,
+                brake_burst_started
+                    ? "clutch-owned multi-pulse burst"
+                    : (steps > 1 ? "single-step fallback sequence" : "single step"));
             logger(message);
         }
         return true;
@@ -1552,16 +1567,27 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // landing-RPM floor: it systematically chooses the next-higher gear
         // and can leave the truck several gears too tall while slowing down.
         bool missing_intermediate_ratio = false;
+        const int brake_minimum_gear =
+            valid_start_gear ? session_launch_gear : 1;
         int target = find_lowest_safe_brake_gear(
-            g, s, context,
+            g, s, context, brake_minimum_gear,
             BRAKE_DOWNSHIFT_MIN_SPEED_MPS);
+        // Keep each physical burst to at most four adjacent gear pulses. If
+        // the RPM target is farther away, the next cycle can request another
+        // burst after ATS confirms this one.
+        if (target > 0)
+            target = std::max(
+                target,
+                g - static_cast<int>(InputDevice::MAX_GEAR_BURST_STEPS));
         // A one-second brake hold requests the selected launch gear. The
         // ratio-derived target remains the safety boundary at current speed.
         if (brake_launch_gear_pending_ && valid_start_gear && target > 0)
             target = std::max(target, session_launch_gear);
         if (target == 0)
         {
-            for (int candidate = g - 1; candidate >= 1; --candidate)
+            for (int candidate = g - 1;
+                 candidate >= brake_minimum_gear;
+                 --candidate)
             {
                 if (!context.has_ratio_for_gear(candidate))
                 {
