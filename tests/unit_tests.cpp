@@ -10659,6 +10659,30 @@ TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
     CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 3);
 }
 
+TEST_CASE(shifter_preserves_current_gear_when_no_session_launch_selection_was_captured)
+{
+    Config config;
+    config.takeoff_gear = 2;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    scs_input_event_t event{};
+
+    // No engine-off forward gear was observed. Do not guess from takeoff_gear
+    // or minimum_gear; preserve the current game-selected fourth gear.
+    shifter.update_automatic_shifter(
+        input, 4, 900.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 2, false, 6, config, coasting,
+        learner, quiet_log, standard_powertrain(),
+        6.0f, -1.0f, 0);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
 TEST_CASE(shifter_standstill_neutral_stop_uses_session_launch_selection)
 {
     Config config;
