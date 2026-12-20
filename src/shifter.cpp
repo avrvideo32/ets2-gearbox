@@ -990,14 +990,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     }
 
     // The engine-off selection is the session launch gear for ordinary
-    // stops. The configured/load-adjusted gear is only the fallback when the
-    // game did not expose a valid preselected forward gear.
+    // stops. If no valid selection was captured, preserve the game's current
+    // gear rather than guessing from config or a speed-derived minimum.
     const int session_launch_gear =
-        valid_start_gear
-            ? selected_start_gear
-            : (minimum_gear >= 1 && minimum_gear <= safe_maximum_gear
-                   ? minimum_gear
-                   : std::clamp(config.takeoff_gear, 1, safe_maximum_gear));
+        valid_start_gear ? selected_start_gear : g;
 
     if (neutral_coast_launch_suppressed_)
     {
