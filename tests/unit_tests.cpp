@@ -11284,7 +11284,7 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
             input, gear, 900.0f, speed, 0.0f, 0.0f, 0.0f,
             false, 0.0f, false, 1, false, 6,
             config, coasting, learner, quiet_log, context,
-            6.0f, 0.0f, 2, 0.0f, true);
+            1.0f, 0.0f, 2, 0.0f, true);
     };
     const auto acknowledge = [&](int from, int to)
     {
