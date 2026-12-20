@@ -11283,7 +11283,7 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
     {
         shifter.update_automatic_shifter(
             input, gear, 900.0f, speed, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6,
+            false, 0.0f, false, 1, false, 16,
             config, coasting, learner, quiet_log, context,
             1.0f, 0.0f, 2, 0.0f, true);
     };
@@ -11323,7 +11323,7 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
         shifter.on_brake_sample(0.8f, config, 1.0f);
         shifter.update_automatic_shifter(
             input, 7, 1200.0f, speed, 0.0f, 0.0f, 0.0f,
-            false, 0.0f, false, 1, false, 6,
+            false, 0.0f, false, 1, false, 16,
             config, coasting, learner, quiet_log, context,
             1.0f, 0.0f, 2, 0.0f, true);
     }
