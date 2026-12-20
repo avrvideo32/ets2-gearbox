@@ -69,6 +69,7 @@ constexpr float BRAKE_DOWNSHIFT_MIN_LANDING_RPM = 800.0f;
 // gear pulse until a forward gear is actually confirmed.
 constexpr float BRAKE_NEUTRAL_READBACK_GRACE_UPDATES = 120.0f;
 constexpr float MANUAL_BRAKE_STABLE_UPDATES_REQUIRED = 3.0f;
+constexpr float BRAKE_LAUNCH_GEAR_HOLD_UPDATES_REQUIRED = 60.0f;
 constexpr float MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
 constexpr float RETARDER_DOWNSHIFT_COOLDOWN_UPDATES = 25.0f;
 constexpr float NORMAL_DOWNSHIFT_STABLE_UPDATES_REQUIRED = 4.0f;
@@ -846,11 +847,19 @@ void Shifter::on_brake_sample(float brake, const Config& config, float elapsed_u
     last_brake_sample_ = std::isfinite(brake)
         ? std::clamp(brake, 0.0f, 1.0f) : 1.0f;
     if (brake >= config.brake_downshift_threshold)
-        brake_active_updates_ = std::min(MANUAL_BRAKE_STABLE_UPDATES_REQUIRED,
-                                         brake_active_updates_ + std::max(0.0f, elapsed_updates));
+    {
+        const float elapsed = std::max(0.0f, elapsed_updates);
+        brake_active_updates_ = std::min(
+            MANUAL_BRAKE_STABLE_UPDATES_REQUIRED,
+            brake_active_updates_ + elapsed);
+        brake_held_updates_ += elapsed;
+        if (brake_held_updates_ >= BRAKE_LAUNCH_GEAR_HOLD_UPDATES_REQUIRED)
+            brake_launch_gear_pending_ = true;
+    }
     else
     {
         brake_active_updates_ = 0.0f;
+        brake_held_updates_ = 0.0f;
     }
 }
 
@@ -965,13 +974,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // road speed. A short brake tap followed by continued driving is not a
     // stop request; releasing the brake after reaching standstill is.
     if (effective_power_request)
-        braking_to_stop_pending_ = false;
-    else if (manual_brake_active && std::isfinite(s) &&
-             std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS)
-        braking_to_stop_pending_ = true;
-    else if (!manual_brake_active && std::isfinite(s) &&
-             std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS)
-        braking_to_stop_pending_ = false;
+        brake_launch_gear_pending_ = false;
     const float player_clutch_input =
         std::isfinite(driver_clutch_input) &&
         driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
@@ -1105,8 +1108,9 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // Neutral readback. Drivers commonly remain in a forward gear while
         // holding the brake at a red light, so do not require Neutral before
         // correcting an overly tall gear to the selected launch gear.
-        if ((standstill_neutral_seen_ || braking_to_stop_pending_ ||
-             (manual_brake_active && g != session_launch_gear)) &&
+        if ((standstill_neutral_seen_ || brake_launch_gear_pending_ ||
+             (manual_brake_active && brake_held_updates_ >= BRAKE_LAUNCH_GEAR_HOLD_UPDATES_REQUIRED &&
+              g != session_launch_gear)) &&
             standstill_stable_updates_ >=
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
         {
@@ -1114,7 +1118,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 !standstill_launch_correction_pending_ ||
                 standstill_launch_gear_ != session_launch_gear;
             standstill_launch_correction_pending_ = true;
-            braking_to_stop_pending_ = false;
+            brake_launch_gear_pending_ = true;
             standstill_launch_gear_ = session_launch_gear;
             standstill_launch_grace_updates_ =
                 STANDSTILL_LAUNCH_GRACE_UPDATES;
@@ -1195,6 +1199,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
         if (g == takeoff_gear)
         {
+            brake_launch_gear_pending_ = false;
             standstill_launch_correction_pending_ = false;
             standstill_neutral_seen_ = false;
             standstill_launch_gear_ = 0;
@@ -1482,9 +1487,13 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // landing-RPM floor: it systematically chooses the next-higher gear
         // and can leave the truck several gears too tall while slowing down.
         bool missing_intermediate_ratio = false;
-        const int target = find_lowest_safe_brake_gear(
+        int target = find_lowest_safe_brake_gear(
             g, s, context,
             BRAKE_DOWNSHIFT_MIN_SPEED_MPS);
+        // A one-second brake hold requests the selected launch gear. The
+        // ratio-derived target remains the safety boundary at current speed.
+        if (brake_launch_gear_pending_ && valid_start_gear && target > 0)
+            target = std::max(target, session_launch_gear);
         if (target == 0)
         {
             for (int candidate = g - 1; candidate >= 1; --candidate)
@@ -2873,7 +2882,8 @@ void Shifter::reset()
     shift_wait_updates_ = 0;
     standstill_stable_updates_ = 0.0f;
     standstill_launch_correction_pending_ = false;
-    braking_to_stop_pending_ = false;
+    brake_launch_gear_pending_ = false;
+    brake_held_updates_ = 0.0f;
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
