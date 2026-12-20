@@ -970,9 +970,9 @@ public:
                 const double acceleration_advantage =
                     higher.quality_mean_acceleration_mps2 -
                     current.quality_mean_acceleration_mps2;
-                result.upshift_rpm_bias = std::clamp(
-                    -acceleration_advantage * 120.0f, -75.0f, 75.0f);
-                result.upshift_confidence = joint_confidence;
+                result.upshift_rpm_bias = static_cast<float>(std::clamp(
+                    -acceleration_advantage * 120.0, -75.0, 75.0));
+                result.upshift_confidence = static_cast<float>(joint_confidence);
                 result.upshift_samples =
                     std::min(current.quality_samples, higher.quality_samples);
             }
@@ -1007,7 +1007,7 @@ public:
                             (current.quality_mean_acceleration_mps2 -
                              static_cast<double>(observed_acceleration_mps2)) * 50.0,
                         0.0, 100.0));
-                    result.downshift_confidence = joint_confidence;
+                    result.downshift_confidence = static_cast<float>(joint_confidence);
                     result.downshift_samples =
                         std::min(current.quality_samples, lower.quality_samples);
                 }
