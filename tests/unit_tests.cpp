@@ -11290,6 +11290,68 @@ TEST_CASE(shifter_caps_normal_upshift_threshold_at_1300_rpm)
     CHECK_EQ(shifter.requested_gear(), 4);
 }
 
+TEST_CASE(shifter_blocks_upshift_when_next_gear_landing_is_too_close_to_low_rpm_threshold)
+{
+    Config config;
+    config.multi_upshift_enabled = false;
+    config.downshift_rpm = 900.0f;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {
+        11.52f, 8.55f, 6.28f, 4.67f, 3.30f,
+        2.46f, 1.83f, 1.34f, 1.00f, 0.78f
+    };
+
+    // The Volvo VNL's 8th -> 9th ratio can land below 950 RPM while the
+    // source gear has crossed its 1,200 RPM upshift threshold. Do not select
+    // that ratio only to trigger an immediate low-RPM downshift back to 8th.
+    const float low_speed = 10.20f;
+    const float low_source_rpm = context.calculate_engine_rpm(8, low_speed);
+    const float low_landing_rpm = context.calculate_engine_rpm(9, low_speed);
+    CHECK(low_source_rpm >= config.upshift_rpm);
+    CHECK(low_landing_rpm < 950.0f);
+
+    Shifter blocked_shifter;
+    InputDevice blocked_input;
+    CoastingController blocked_coasting;
+    AdaptiveLearner blocked_learner;
+    blocked_shifter.update_automatic_shifter(
+        blocked_input, 8, low_source_rpm, low_speed, 0.10f, 0.20f, 0.0f,
+        false, 0.0f, true, 1, false, 10,
+        config, blocked_coasting, blocked_learner, quiet_log, context);
+
+    CHECK(!blocked_shifter.is_shift_in_progress());
+    CHECK_EQ(blocked_shifter.shift_purpose(), ShiftPurpose::none);
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(blocked_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+
+    // Once road speed is high enough for the next ratio to land above the
+    // guarded floor, the adjacent upshift remains available.
+    const float safe_speed = 10.70f;
+    const float safe_source_rpm = context.calculate_engine_rpm(8, safe_speed);
+    const float safe_landing_rpm = context.calculate_engine_rpm(9, safe_speed);
+    CHECK(safe_source_rpm >= config.upshift_rpm);
+    CHECK(safe_landing_rpm >= 950.0f);
+
+    Shifter safe_shifter;
+    InputDevice safe_input;
+    CoastingController safe_coasting;
+    AdaptiveLearner safe_learner;
+    safe_shifter.update_automatic_shifter(
+        safe_input, 8, safe_source_rpm, safe_speed, 0.10f, 0.20f, 0.0f,
+        false, 0.0f, true, 1, false, 10,
+        config, safe_coasting, safe_learner, quiet_log, context);
+
+    CHECK(safe_shifter.is_shift_in_progress());
+    CHECK_EQ(safe_shifter.requested_gear(), 9);
+    CHECK_EQ(
+        poll_input(safe_input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 0u);
+    CHECK(event.value_bool.value != 0);
+}
+
 TEST_CASE(shifter_applies_only_bounded_learned_rpm_threshold_adjustments)
 {
     Config config;
