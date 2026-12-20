@@ -59,8 +59,12 @@ int main()
         const auto has_timestamp_name = [](const std::filesystem::path& path)
         {
             const std::wstring name = path.filename().native();
-            return name.size() == 8u + 1u + 8u + 1u + 6u + 1u + 3u + 4u &&
+            const bool base_name = name.size() == 32u;
+            const bool collision_name = name.size() == 36u &&
+                name[28] == L'_' && name[32] == L'.';
+            return (base_name || collision_name) &&
                 name.compare(0, 9, L"ecodrive_") == 0 &&
+                name[17] == L'_' && name[24] == L'_' &&
                 name[name.size() - 4u] == L'.' &&
                 name.compare(name.size() - 3u, 3u, L"log") == 0;
         };
