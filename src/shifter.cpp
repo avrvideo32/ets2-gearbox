@@ -961,6 +961,17 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
     const bool effective_power_request = t > THROTTLE_RELEASE_THRESHOLD;
     const bool manual_brake_active = is_brake_active();
+    // Only carry a braking event forward when it was applied at meaningful
+    // road speed. A short brake tap followed by continued driving is not a
+    // stop request; releasing the brake after reaching standstill is.
+    if (effective_power_request)
+        braking_to_stop_pending_ = false;
+    else if (manual_brake_active && std::isfinite(s) &&
+             std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS)
+        braking_to_stop_pending_ = true;
+    else if (!manual_brake_active && std::isfinite(s) &&
+             std::fabs(s) > STANDSTILL_LAUNCH_GRACE_SPEED_MPS)
+        braking_to_stop_pending_ = false;
     const float player_clutch_input =
         std::isfinite(driver_clutch_input) &&
         driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
@@ -1094,7 +1105,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         // Neutral readback. Drivers commonly remain in a forward gear while
         // holding the brake at a red light, so do not require Neutral before
         // correcting an overly tall gear to the selected launch gear.
-        if ((standstill_neutral_seen_ ||
+        if ((standstill_neutral_seen_ || braking_to_stop_pending_ ||
              (manual_brake_active && g != session_launch_gear)) &&
             standstill_stable_updates_ >=
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
@@ -1103,6 +1114,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 !standstill_launch_correction_pending_ ||
                 standstill_launch_gear_ != session_launch_gear;
             standstill_launch_correction_pending_ = true;
+            braking_to_stop_pending_ = false;
             standstill_launch_gear_ = session_launch_gear;
             standstill_launch_grace_updates_ =
                 STANDSTILL_LAUNCH_GRACE_UPDATES;
@@ -2861,6 +2873,7 @@ void Shifter::reset()
     shift_wait_updates_ = 0;
     standstill_stable_updates_ = 0.0f;
     standstill_launch_correction_pending_ = false;
+    braking_to_stop_pending_ = false;
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
