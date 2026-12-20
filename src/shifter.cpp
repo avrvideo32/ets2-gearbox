@@ -2674,8 +2674,10 @@ void Shifter::on_gear_update(
     if (plugin_shift && g == requested_gear_)
     {
         const ShiftPurpose purpose = shift_purpose_;
-        const bool completed_multi_upshift_burst = multi_gear_burst_;
-        if (completed_multi_upshift_burst)
+        const bool completed_multi_gear_burst = multi_gear_burst_;
+        const bool completed_burst_was_upshift =
+            requested_gear_ > multi_shift_start_gear_;
+        if (completed_multi_gear_burst)
         {
             const std::uint64_t emitted_total =
                 input.gear_burst_emitted_press_count();
@@ -2688,7 +2690,9 @@ void Shifter::on_gear_update(
                 char message[192];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: MULTI UPSHIFT BURST complete at gear %d (%llu/%u pulses emitted).",
+                    completed_burst_was_upshift
+                        ? "EcoDrive: MULTI UPSHIFT BURST complete at gear %d (%llu/%u pulses emitted)."
+                        : "EcoDrive: MULTI DOWNSHIFT BURST complete at gear %d (%llu/%u pulses emitted).",
                     g,
                     static_cast<unsigned long long>(emitted_pulses),
                     multi_gear_burst_expected_pulses_);
@@ -2796,7 +2800,9 @@ void Shifter::on_gear_update(
             if (emitted_pulses > multi_gear_burst_expected_pulses_)
             {
                 if (config.shift_logging && logger)
-                    logger("EcoDrive: MULTI UPSHIFT burst aborted; emitted pulse count exceeded the planned step count.");
+                    logger(requested_gear_ > multi_shift_start_gear_
+                        ? "EcoDrive: MULTI UPSHIFT burst aborted; emitted pulse count exceeded the plan."
+                        : "EcoDrive: MULTI DOWNSHIFT burst aborted; emitted pulse count exceeded the plan.");
                 input.cancel_gear_command();
                 if (multi_gear_burst_clutch_owned_ &&
                     !coasting.is_restore_in_progress())
@@ -2839,7 +2845,9 @@ void Shifter::on_gear_update(
                         char message[192];
                         std::snprintf(
                             message, sizeof(message),
-                            "EcoDrive: MULTI UPSHIFT burst drained (%u/%u pulses) at gear %d; falling back sequentially to target %d.",
+                            requested_gear_ > multi_shift_start_gear_
+                                ? "EcoDrive: MULTI UPSHIFT burst drained (%u/%u pulses) at gear %d; sequential fallback to %d."
+                                : "EcoDrive: MULTI DOWNSHIFT burst drained (%u/%u pulses) at gear %d; sequential fallback to %d.",
                             static_cast<unsigned>(emitted_pulses),
                             multi_gear_burst_expected_pulses_,
                             multi_gear_burst_last_confirmed_gear_, requested_gear_);
@@ -2853,7 +2861,9 @@ void Shifter::on_gear_update(
                 if (shift_wait_updates_ >= MAX_SHIFT_WAIT_GEAR_UPDATES)
                 {
                     if (config.shift_logging && logger)
-                        logger("EcoDrive: MULTI UPSHIFT burst aborted; input pulses did not drain before the safety timeout.");
+                        logger(requested_gear_ > multi_shift_start_gear_
+                            ? "EcoDrive: MULTI UPSHIFT burst aborted; pulses did not drain before timeout."
+                            : "EcoDrive: MULTI DOWNSHIFT burst aborted; pulses did not drain before timeout.");
                     input.cancel_gear_command();
                     if (multi_gear_burst_clutch_owned_ &&
                         !coasting.is_restore_in_progress())
@@ -2875,25 +2885,38 @@ void Shifter::on_gear_update(
         // After the pulse sequence has ended, retry only when the ordinary
         // command slot is idle. Keep a single queued fallback step outstanding
         // until telemetry acknowledges it.
-        if (multi_gear_burst_fallback_ && !multi_gear_burst_fallback_step_queued_)
+        if (multi_gear_burst_fallback_ &&
+            !multi_gear_burst_fallback_step_queued_)
         {
-            if (g < requested_gear_ &&
+            const bool fallback_shifting_up =
+                requested_gear_ > multi_shift_start_gear_;
+            const bool fallback_has_remaining_steps =
+                fallback_shifting_up
+                    ? g < requested_gear_
+                    : g > requested_gear_;
+            const InputDevice::Command fallback_command =
+                fallback_shifting_up
+                    ? InputDevice::Command::gear_up
+                    : InputDevice::Command::gear_down;
+            if (fallback_has_remaining_steps &&
                 input.gear_commands_idle() &&
-                input.request_command(InputDevice::Command::gear_up))
+                input.request_command(fallback_command))
             {
                 multi_gear_burst_fallback_step_queued_ = true;
                 shift_wait_updates_ = 0.0f;
                 if (config.shift_logging && logger)
                 {
-                    char message[160];
+                    char message[176];
                     std::snprintf(
                         message, sizeof(message),
-                        "EcoDrive: MULTI UPSHIFT sequential fallback queued %d -> %d (final target %d).",
-                        g, g + 1, requested_gear_);
+                        "EcoDrive: MULTI %s sequential fallback queued %d -> %d (final target %d).",
+                        fallback_shifting_up ? "UPSHIFT" : "DOWNSHIFT",
+                        g, g + (fallback_shifting_up ? 1 : -1),
+                        requested_gear_);
                     logger(message);
                 }
             }
-            else if (g < requested_gear_)
+            else if (fallback_has_remaining_steps)
             {
                 // Wait for the competing command owner, but do not remain in
                 // a Shifter transaction forever if that slot never clears.
@@ -2903,7 +2926,9 @@ void Shifter::on_gear_update(
                 if (shift_wait_updates_ >= MAX_SHIFT_WAIT_GEAR_UPDATES)
                 {
                     if (config.shift_logging && logger)
-                        logger("EcoDrive: MULTI UPSHIFT fallback abandoned after the input slot remained occupied; competing command preserved.");
+                        logger(fallback_shifting_up
+                            ? "EcoDrive: MULTI UPSHIFT fallback abandoned; competing input preserved."
+                            : "EcoDrive: MULTI DOWNSHIFT fallback abandoned; competing input preserved.");
                     reset_multi_gear_burst_state();
                     multi_upshift_waiting_target_ = 0;
                     shift_in_progress_ = false;
