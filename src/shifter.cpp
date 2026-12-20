@@ -2987,6 +2987,44 @@ void Shifter::on_gear_update(
                     ? InputDevice::Command::gear_up
                     : InputDevice::Command::gear_down;
             if (fallback_has_remaining_steps &&
+                !fallback_shifting_up &&
+                shift_purpose_ == ShiftPurpose::brake_downshift &&
+                !is_next_brake_downshift_rpm_safe(g, current_speed, context))
+            {
+                if (config.shift_logging && logger)
+                {
+                    const int next_gear = g - 1;
+                    const float landing_rpm =
+                        context.calculate_engine_rpm(next_gear, current_speed);
+                    const float ceiling =
+                        std::isfinite(context.rpm_limit) &&
+                                context.rpm_limit > 500.0f
+                            ? context.rpm_limit - 150.0f
+                            : 2150.0f;
+                    char message[224];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "EcoDrive: BRAKE burst fallback stopped at confirmed gear %d; next gear %d would land at %.0f RPM at current speed %.2f m/s (hard ceiling %.0f).",
+                        g, next_gear, landing_rpm, std::fabs(current_speed),
+                        ceiling);
+                    logger(message);
+                }
+                tracker.on_shift_confirmed(
+                    shift_purpose_, multi_shift_start_gear_, g);
+                post_shift_drive_grace_updates_ =
+                    POST_SHIFT_DRIVE_GRACE_UPDATES;
+                reset_multi_gear_burst_state();
+                shift_in_progress_ = false;
+                requested_gear_ = 0;
+                shift_purpose_ = ShiftPurpose::none;
+                shift_wait_updates_ = 0.0f;
+                set_multi_shift_active(false, 0);
+                coasting.set_remembered_gear(g);
+                learner.cancel_observation();
+                return;
+            }
+
+            if (fallback_has_remaining_steps &&
                 input.gear_commands_idle() &&
                 input.request_command(fallback_command))
             {
