@@ -153,7 +153,8 @@ public:
         const PowertrainContext& context = {},
         bool force_restore = false,
         bool resume_cruise_on_forced_restore = false,
-        const char* restore_reason = nullptr);
+        const char* restore_reason = nullptr,
+        int preferred_takeoff_gear = 0);
 
     // Feed the latest accepted simulation clutch sample. Restore gear pulses
     // require a new sample after the clutch hold was requested / prior pulse.
