@@ -6,14 +6,23 @@ Latest log reviewed: `atsecodrive.log` (ATS; Volvo VNL 2014; 10 forward gears; a
 PR #45 trace capture and PR #46 injectable clocks are merged; their Debug/Release CI checks passed. The JSONL replay reader/driver remains open. Case 39 persistence recovery (PR #44) is merged.  
 Historical CI baseline: PR #11 run [#363](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158270153) passed Windows Debug/Release build and CTest plus Release DLL artifact upload, including incomplete truck-metadata gating and retarder-channel availability handling. Run [#359](https://github.com/avrvideo32/ets2-gearbox/actions/runs/49158065963) passed the null-attribute/no-command regression. Later learning changes were covered by runs #429, #444 and #451 below. Passing CI does not validate SCS input behavior in ETS2/ATS.
 
-## Latest ATS smoke test: `atsecodrive.log`
+## Latest ATS trip review: `ecodrivea2.log` — RPM hunting and loaded upshift hold
+
+- **ATS input now works:** after replacing the active ATS `controls.sii` with the working ETS profile, EcoDrive's `gearup` and `geardown` events are acknowledged by gear telemetry. Truck identification and all 10 forward ratios are valid. The earlier ATS semantic-input-profile problem is resolved.
+- **Trip context:** the completed run covered 258.0 km with a 17,350 kg cargo load in the 10-speed Volvo VNL 2014. The trip summary recorded 103 shifts and an average of 1,305 RPM.
+- **Confirmed 8th/9th hunting:** repeated 8th→9th shifts landed at approximately 907–918 RPM, immediately followed by LOW RPM downshifts from 9th back to 8th at approximately 872–891 RPM. The normal adjacent-upshift landing check still accepted 850 RPM, leaving almost no margin above the configured 900 RPM downshift threshold.
+- **Code correction in PR #110:** with a verified next-gear ratio, ordinary adjacent upshifts now require predicted landing RPM of at least `max(950, downshift_rpm + 50)`. The previous no-ratio fallback is unchanged. A regression test reproduces the Volvo 8th→9th ratio at a speed where it would land below 950 RPM, then verifies that the shift becomes available when road speed makes the landing safe.
+- **Hill behaviour still needs in-game validation:** after the 5–10% loaded climb downshifts, the log contains 6th→7th and 7th→8th gear changes without matching EcoDrive `INPUT gearup` events, consistent with the driver's manual upshifts. The cruise speed-loss hold was repeatedly entering and clearing as road speed varied. Keep this as a separate review item; do not weaken the loaded-uphill torque protection based on this one run.
+- **In-game follow-up:** confirm that the new landing-RPM margin eliminates the 8th/9th loop, and observe whether EcoDrive resumes upshifting promptly once the loaded truck has recovered speed after a climb.
+
+## Prior ATS input diagnosis: `atsecodrive.log`
 
 - **Startup succeeds:** the telemetry subsystem initializes, the SCS semantic input device becomes active, and required telemetry recovers from its initial stale/missing state.
 - **Truck metadata succeeds:** ATS reports Volvo VNL 2014 (`vehicle.volvo.vnl`), 10 forward gears, and 10/10 valid contiguous ratios. Cargo telemetry is also received. This is not a plugin-load, truck-detection, or missing-ratio failure.
 - **Gear commands are emitted but not acknowledged:** EcoDrive repeatedly requests 2nd→3rd, logs `INPUT gearup -> PRESS` and `RELEASE`, but telemetry remains in 2nd until the two-second shift timeout. The SCS callback's event emission is not proof that the game applied the shift.
 - **Multi-upshift is a separate limitation:** the 2nd→4th candidate is repeatedly rejected because the ratio-derived landing window is infeasible; other attempts fail the throttle or positive-speed-trend gates. The planner therefore falls back to ordinary adjacent shifting, which also receives no gear acknowledgement in this run.
-- **No confirmed ATS-only code defect yet:** the log does not include SCS `game_id` / game-data version or the active game transmission mode. The code assumes the session starts in Sequential mode. The next diagnostics record game identity, print an ATS-specific Sequential-mode reminder, and make shift timeouts identify the expected semantic action.
-- **Manual ATS follow-up:** verify the ATS session starts in Sequential mode, then test in a stock truck as well as the Volvo VNL. If `gearup` still times out, inspect the active ATS profile's `controls.sii` for `semantical.gearup?0` and `semantical.geardown?0`. Keep this item open until a real gear change is confirmed in ATS.
+- **Diagnosis completed:** PR #109 added the ATS game identity/version, Sequential-mode reminder and clearer shift timeout diagnostics.
+- **Resolution confirmed in `ecodrivea2.log`:** the active ATS control profile was replaced with the working ETS profile. Subsequent `gearup` / `geardown` events are now acknowledged by telemetry, so this input-profile item is closed. The separate upshift RPM-hunting issue is recorded in the latest trip review above.
 
 ## Log-volume follow-up: `ecodrive12.log`
 
