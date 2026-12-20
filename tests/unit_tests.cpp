@@ -11304,7 +11304,7 @@ TEST_CASE(shifter_blocks_upshift_when_next_gear_landing_is_too_close_to_low_rpm_
     // The Volvo VNL's 8th -> 9th ratio can land below 950 RPM while the
     // source gear has crossed its 1,200 RPM upshift threshold. Do not select
     // that ratio only to trigger an immediate low-RPM downshift back to 8th.
-    const float low_speed = 10.20f;
+    const float low_speed = 13.60f;
     const float low_source_rpm = context.calculate_engine_rpm(8, low_speed);
     const float low_landing_rpm = context.calculate_engine_rpm(9, low_speed);
     CHECK(low_source_rpm >= config.upshift_rpm);
@@ -11328,7 +11328,7 @@ TEST_CASE(shifter_blocks_upshift_when_next_gear_landing_is_too_close_to_low_rpm_
 
     // Once road speed is high enough for the next ratio to land above the
     // guarded floor, the adjacent upshift remains available.
-    const float safe_speed = 10.70f;
+    const float safe_speed = 14.30f;
     const float safe_source_rpm = context.calculate_engine_rpm(8, safe_speed);
     const float safe_landing_rpm = context.calculate_engine_rpm(9, safe_speed);
     CHECK(safe_source_rpm >= config.upshift_rpm);
