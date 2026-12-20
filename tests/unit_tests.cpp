@@ -13679,6 +13679,7 @@ TEST_CASE(truck_knowledge_running_means_and_variance_use_double_precision)
                expected_m2 / static_cast<double>(count - 1), 1.0e-12);
     CHECK_NEAR(restored.cards()[card].load_history[1].average_speed_loss,
                expected_job_mean, 1.0e-12);
+}
 
 TEST_CASE(shifter_brake_downshift_allows_auto_clutch_but_respects_player_clutch)
 {
