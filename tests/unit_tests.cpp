@@ -11401,23 +11401,25 @@ TEST_CASE(shifter_braking_to_stop_latch_survives_brake_release_and_reaches_selec
 
 TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_without_throttle)
 {
+    const auto clock = std::make_shared<ManualTimeSource>();
     Config config;
     config.takeoff_gear = 1; // The live selected launch gear must take precedence.
     Shifter shifter;
     InputDevice input;
+    input.set_time_source(clock);
+    shifter.set_time_source(clock);
     CoastingController coasting;
     AdaptiveLearner learner;
     TripTracker tracker;
     const PowertrainContext context = standard_powertrain();
     scs_input_event_t event{};
 
-    // Hold the service brake for one continuous second. The launch request
-    // must survive the subsequent brake release.
+    // One continuous second of braking latches the selected 2nd launch gear.
     for (int i = 0; i < 60; ++i)
         shifter.on_brake_sample(0.8f, config, 1.0f);
 
-    // From 6th at 10 m/s the safe braking target is 2nd, so this creates a
-    // real multi-step brake-downshift transaction.
+    // From 6th at 10 m/s the safe target is 2nd: four pulses are sent with
+    // clutch ownership and the ordinary short inter-pulse gap.
     shifter.update_automatic_shifter(
         input, 6, 1600.0f, 10.0f, 0.0f, 0.0f, 0.0f,
         false, 0.0f, false, 1, false, 6,
@@ -11426,32 +11428,41 @@ TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_witho
     CHECK(shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 2);
     CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+    CHECK(input.gear_burst_active());
 
-    // Consume the first geardown pulse.
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.input_index, 1u);
-    CHECK(event.value_bool.value != 0);
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_ok);
-    CHECK_EQ(event.value_bool.value, 0);
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch PRESS
 
-    // ATS reports Neutral for the whole two-second grace and never confirms
-    // the forward gear. The transaction must be cancelled without another
-    // blind gear-down pulse.
+    for (int pulse = 0; pulse < 4; ++pulse)
+    {
+        clock->advance(std::chrono::milliseconds(25));
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u); // geardown PRESS
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u); // geardown RELEASE
+        CHECK_EQ(event.value_bool.value, 0);
+    }
+    CHECK(input.gear_burst_pulses_complete());
+
+    // A Neutral readback while still rolling is not treated as standstill.
     shifter.on_gear_update(
         input, 0, 6, 6, config, coasting, learner, tracker,
-        quiet_log, 120.0f, 0.68f, context);
+        quiet_log, 119.0f, 12.0f, context);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+
+    // ATS is still reporting Neutral when speed reaches the observed 0.68 m/s.
+    // Hand off to protected launch recovery instead of stranding the burst.
+    shifter.on_gear_update(
+        input, 0, 0, 6, config, coasting, learner, tracker,
+        quiet_log, 1.0f, 0.68f, context);
     CHECK(!shifter.is_shift_in_progress());
+    CHECK(!input.gear_burst_active());
 
     // Brake release must not discard the one-second request.
     shifter.on_brake_sample(0.0f, config, 1.0f);
-
-    // At 12 m/s a launch gear is not safe to engage; at the observed 0.68 m/s
-    // the protected Neutral recovery should start without throttle and prefer
-    // the live selected 2nd gear over config.takeoff_gear=1.
     const auto update_neutral = [&](float speed, float effective_throttle)
     {
         shifter.update_automatic_shifter(
@@ -11460,11 +11471,14 @@ TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_witho
             config, coasting, learner, quiet_log, context,
             1.0f, 0.0f, 2, 0.0f, true);
     };
+
+    // Residual simulated torque at 12 m/s must not trigger a takeoff-gear
+    // restore or bypass the low-speed gate.
     update_neutral(12.0f, 0.13f);
     CHECK(!coasting.is_restore_in_progress());
 
-    // Residual simulated torque must not override a zero physical pedal or
-    // divert the brake-stop recovery to the config default gear.
+    // At 0.68 m/s, protected recovery starts without throttle and prefers the
+    // live selected 2nd gear over config.takeoff_gear=1.
     update_neutral(0.68f, 0.13f);
     CHECK(coasting.is_restore_in_progress());
     CHECK_EQ(coasting.restore_target_gear(), 2);
