@@ -1779,6 +1779,8 @@ void Telemetry::on_frame_end()
 
     const bool engine_was_running = engine_running_;
     engine_running_ = rpm >= ENGINE_RUNNING_RPM_THRESHOLD;
+    if (!engine_was_running && engine_running_)
+        shifter_.begin_startup_launch_selection();
 
     auto logger = [this](const char* msg) { this->log(msg); };
 
