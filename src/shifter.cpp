@@ -274,6 +274,50 @@ int find_safe_downshift_target(
     return 0;
 }
 
+// Service braking deliberately favours a lower gear over an economy-style
+// landing target. Select the lowest ratio-backed forward gear that remains
+// below the engine overspeed ceiling at the current road speed. Low landing
+// RPM is acceptable here: the truck is decelerating, and a too-tall gear
+// provides less engine braking and risks reaching standstill in an unusable
+// ratio. Every intermediate ratio must be known before approving the target.
+int find_lowest_safe_brake_gear(
+    int current_gear,
+    float speed,
+    const PowertrainContext& context,
+    float minimum_speed = BRAKE_DOWNSHIFT_MIN_SPEED_MPS)
+{
+    if (current_gear <= 1 ||
+        !std::isfinite(speed) ||
+        speed < minimum_speed)
+        return 0;
+
+    const float rpm_limit =
+        std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+            ? context.rpm_limit - 150.0f
+            : 2150.0f;
+
+    int lowest_safe_gear = 0;
+    for (int candidate = current_gear - 1; candidate >= 1; --candidate)
+    {
+        if (!context.has_ratio_for_gear(candidate))
+            return 0;
+
+        const float landing_rpm =
+            context.calculate_engine_rpm(candidate, speed);
+        if (!std::isfinite(landing_rpm) || landing_rpm <= 0.0f)
+            return 0;
+
+        // Sequential gear ratios should rise as gear numbers fall. Once a
+        // lower gear would exceed the safety ceiling, all still-lower gears
+        // are rejected. Keep the last safe (lowest) candidate encountered.
+        if (landing_rpm > rpm_limit)
+            break;
+        lowest_safe_gear = candidate;
+    }
+
+    return lowest_safe_gear;
+}
+
 struct MultiUpshiftPlan
 {
     int target_gear = 0;
@@ -1046,10 +1090,12 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         if (g == 0)
             standstill_neutral_seen_ = true;
 
-        // Only a stable stop that actually passed through Neutral gets the
-        // post-stop crawl grace. Ordinary forward-gear stops retain their
-        // historical one-step-at-a-time standstill behaviour.
-        if (standstill_neutral_seen_ &&
+        // A sustained service-brake stop is just as authoritative as a
+        // Neutral readback. Drivers commonly remain in a forward gear while
+        // holding the brake at a red light, so do not require Neutral before
+        // correcting an overly tall gear to the selected launch gear.
+        if ((standstill_neutral_seen_ ||
+             (manual_brake_active && g != session_launch_gear)) &&
             standstill_stable_updates_ >=
                 STANDSTILL_TAKEOFF_STABLE_UPDATES_REQUIRED)
         {
@@ -1419,20 +1465,31 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         s >= BRAKE_DOWNSHIFT_MIN_SPEED_MPS &&
         g > 1)
     {
-        // Preserve the established brake-shift landing target at normal
-        // road speeds. Relax it only in the final crawl band, where ratios
-        // otherwise fall below the old 1,200 RPM floor before a safe shift
-        // can be selected.
-        const float target_rpm = s < MANUAL_BRAKE_MIN_SPEED
-            ? std::max(
-                  BRAKE_DOWNSHIFT_MIN_LANDING_RPM,
-                  config.downshift_rpm - 100.0f)
-            : std::max(1200.0f, config.downshift_rpm + 250.0f);
+        // Braking uses the most aggressive ratio that remains below the
+        // engine overspeed ceiling. Do not apply the normal economy/comfort
+        // landing-RPM floor: it systematically chooses the next-higher gear
+        // and can leave the truck several gears too tall while slowing down.
         bool missing_intermediate_ratio = false;
-        const int target = find_safe_downshift_target(
-            g, s, r, target_rpm, context,
-            BRAKE_DOWNSHIFT_MIN_SPEED_MPS,
-            &missing_intermediate_ratio);
+        const int target = find_lowest_safe_brake_gear(
+            g, s, context,
+            BRAKE_DOWNSHIFT_MIN_SPEED_MPS);
+        if (target == 0)
+        {
+            for (int candidate = g - 1; candidate >= 1; --candidate)
+            {
+                if (!context.has_ratio_for_gear(candidate))
+                {
+                    missing_intermediate_ratio = true;
+                    break;
+                }
+                const float landing = context.calculate_engine_rpm(candidate, s);
+                if (!std::isfinite(landing) || landing <= 0.0f)
+                    break;
+                if (landing > (std::isfinite(context.rpm_limit) && context.rpm_limit > 500.0f
+                                   ? context.rpm_limit - 150.0f : 2150.0f))
+                    break;
+            }
+        }
 
         if (missing_intermediate_ratio)
         {
