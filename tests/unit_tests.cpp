@@ -16,6 +16,7 @@
 #include "telemetry_trace.h"
 #include "time_source.h"
 #include "file_logger.h"
+#include "frame_processor.h"
 #include "file_path_utils.h"
 #include "persistence_store.h"
 #include "scssdk_input.h"
@@ -3382,6 +3383,11 @@ TEST_CASE(config_parser_reads_values_and_ignores_comments_and_unknown_keys)
 TEST_CASE(config_parser_rejects_malformed_and_non_finite_values)
 {
     Config config;
+    config.upshift_rpm = 1750.0f;
+    config.downshift_rpm = 760.0f;
+    config.takeoff_gear = 4;
+    config.high_throttle_upshift_enabled = true;
+    config.restore_wait_updates = 9;
     std::istringstream input(
         "upshift_rpm=nan\n"
         "downshift_rpm=900rpm\n"
@@ -3395,12 +3401,12 @@ TEST_CASE(config_parser_rejects_malformed_and_non_finite_values)
         "multi_upshift_enabled=maybe\n"
         "restore_wait_updates=3xyz\n");
 
-    CHECK(config.load_from_stream(input));
-    CHECK_NEAR(config.upshift_rpm, 1200.0f, 0.001f);
-    CHECK_NEAR(config.downshift_rpm, 900.0f, 0.001f);
-    CHECK_NEAR(config.min_upshift_throttle, 0.10f, 0.001f);
-    CHECK(!config.high_throttle_upshift_enabled);
-    CHECK_NEAR(config.high_throttle_upshift_throttle, 0.70f, 0.001f);
+    CHECK(!config.load_from_stream(input));
+    CHECK_NEAR(config.upshift_rpm, 1750.0f, 0.001f);
+    CHECK_NEAR(config.downshift_rpm, 760.0f, 0.001f);
+    CHECK_EQ(config.takeoff_gear, 4);
+    CHECK(config.high_throttle_upshift_enabled);
+    CHECK_EQ(config.restore_wait_updates, 9u);
     CHECK_NEAR(config.high_throttle_upshift_rpm, 1550.0f, 0.001f);
     CHECK_NEAR(config.skip_upshift_rpm, 0.0f, 0.001f);
     CHECK_NEAR(config.skip_upshift_max_cargo_kg, 50000.0f, 0.001f);
@@ -3419,7 +3425,7 @@ TEST_CASE(config_parser_rejects_negative_unsigned_values)
         "gearbox_mode_resync_request=-5\n"
         "trip_summary_interval_minutes=-4\n");
 
-    CHECK(config.load_from_stream(input));
+    CHECK(!config.load_from_stream(input));
     CHECK_EQ(config.automatic_shift_cooldown_ms, 250u);
     CHECK_EQ(config.coast_zero_throttle_delay_updates, 60u);
     CHECK_EQ(config.restore_wait_updates, 2u);
@@ -4292,9 +4298,9 @@ TEST_CASE(file_logger_rotation_failure_preserves_active_log_and_previous_backup)
 
     FileLogger logger;
     CHECK(!logger.open(path.u8string(), 128));
-    // Rotation is rejected, but the active file is reopened for append; neither
-    // valid file is removed or truncated by the failed backup replacement.
-    CHECK(logger.is_open());
+    // A failed initial open must not leave the logger active, even though
+    // rotate_locked() safely reopens the original file after the rename fails.
+    CHECK(!logger.is_open());
     {
         std::ifstream current(path, std::ios::binary);
         const std::string actual(
@@ -4311,6 +4317,7 @@ TEST_CASE(file_logger_rotation_failure_preserves_active_log_and_previous_backup)
     }
     CHECK(!logger.last_error().empty());
     logger.close();
+    CHECK(!logger.is_open());
 
     std::filesystem::remove_all(root);
 }
@@ -13672,6 +13679,439 @@ TEST_CASE(truck_knowledge_running_means_and_variance_use_double_precision)
                expected_m2 / static_cast<double>(count - 1), 1.0e-12);
     CHECK_NEAR(restored.cards()[card].load_history[1].average_speed_loss,
                expected_job_mean, 1.0e-12);
+
+TEST_CASE(shifter_brake_downshift_allows_auto_clutch_but_respects_player_clutch)
+{
+    Config config;
+    const PowertrainContext context = standard_powertrain();
+
+    {
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        for (int i = 0; i < 3; ++i)
+            shifter.on_brake_sample(0.5f, config);
+
+        // The game disengages its automatic clutch while braking, but the
+        // physical clutch pedal remains released.
+        shifter.update_automatic_shifter(
+            input, 6, 1600.0f, 20.0f, 0.0f, 0.0f, 1.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 1, 0.0f, true);
+
+        CHECK(shifter.is_shift_in_progress());
+        CHECK_EQ(shifter.requested_gear(), 5);
+        CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+    }
+
+    {
+        Shifter shifter;
+        InputDevice input;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        for (int i = 0; i < 3; ++i)
+            shifter.on_brake_sample(0.5f, config);
+
+        // A real player clutch-pedal press must still block the brake shift.
+        shifter.update_automatic_shifter(
+            input, 6, 1600.0f, 20.0f, 0.0f, 0.0f, 1.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.35f, 1, 0.0f, true);
+
+        CHECK(!shifter.is_shift_in_progress());
+        CHECK_EQ(shifter.requested_gear(), 0);
+        scs_input_event_t event{};
+        CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+    }
+}
+
+TEST_CASE(shifter_other_shift_purposes_remain_blocked_by_effective_clutch)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.retarder_level = 2;
+
+    // The player clutch pedal is released, but without service braking the
+    // game's effective clutch interlock must continue to block RETARDER shifts.
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 20.0f, 0.0f, 0.0f, 1.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context,
+        1.0f, 0.0f, 1, 0.0f, true);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_does_not_upshift_on_simulated_throttle_without_pedal_input)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    const PowertrainContext context = standard_powertrain();
+
+    // ATS can report residual/effective throttle while the actual pedal is at
+    // zero. It must not cause an upshift that restarts coast gear hunting.
+    shifter.update_automatic_shifter(
+        input, 4, 1500.0f, 15.0f, 0.05f, 0.35f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context,
+        1.0f, 0.0f, 1, 0.0f, true);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_transient_neutral_grace_covers_non_brake_downshifts)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    std::vector<std::string> messages;
+
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(4);
+    shifter.set_shift_purpose(ShiftPurpose::load_downshift);
+
+    shifter.on_gear_update(
+        input, 0, 6, 6, config, coasting, learner, tracker,
+        [&messages](const char* message) { messages.emplace_back(message); },
+        1.0f, 18.0f, standard_powertrain());
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK(std::any_of(messages.begin(), messages.end(), [](const std::string& message)
+    {
+        return message.find("plugin downshift saw a transient Neutral") != std::string::npos;
+    }));
+    CHECK(std::none_of(messages.begin(), messages.end(), [](const std::string& message)
+    {
+        return message.find("manual override -> gear 0") != std::string::npos;
+    }));
+}
+
+TEST_CASE(frame_processor_empty_logger_is_safe_for_sailing_and_coast_multistep)
+{
+    {
+        Config config;
+        config.shift_logging = true;
+        InputDevice input;
+        Shifter shifter;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        TripTracker tracker;
+        TelemetryFrameProcessor processor(input, shifter, coasting, learner, tracker);
+        TelemetryFrameInput frame;
+        frame.current_gear = 6;
+        frame.rpm = 1200.0f;
+        frame.speed = 20.0f;
+        frame.cruise = 18.0f;
+        frame.max_gear = 6;
+        frame.min_gear = 1;
+        frame.elapsed_updates = 1.0f;
+        frame.driver_throttle_available = true;
+        frame.driver_throttle = 0.0f;
+        frame.sim_throttle = 0.0f;
+        PowertrainContext incomplete_ratios;
+        for (int i = 0; i < 60; ++i)
+            coasting.on_throttle_sample(0.0f, 0.0f, 6, false, config, 1.0f);
+        int previous_gear = 6;
+        float previous_cruise = 0.0f;
+
+        // The warning path for incomplete cruise-sailing ratios used to call
+        // the optional logger without checking whether it was populated.
+        processor.process(
+            frame, config, incomplete_ratios,
+            previous_gear, previous_cruise, TelemetryFrameProcessor::Logger{});
+        CHECK_EQ(previous_gear, 6);
+    }
+
+    {
+        Config config;
+        config.shift_logging = true;
+        config.restore_wait_updates = 1;
+        InputDevice input;
+        Shifter shifter;
+        CoastingController coasting;
+        AdaptiveLearner learner;
+        TripTracker tracker;
+        PowertrainContext context = standard_powertrain();
+        CHECK(coasting.start_coasting(
+            6, 18.0f, 1200.0f, 1, 6, config, context, quiet_log));
+
+        TelemetryFrameProcessor processor(input, shifter, coasting, learner, tracker);
+        TelemetryFrameInput frame;
+        frame.current_gear = 6;
+        frame.rpm = 1200.0f;
+        frame.speed = 18.0f;
+        frame.max_gear = 6;
+        frame.min_gear = 1;
+        frame.elapsed_updates = 1.0f;
+        frame.driver_throttle_available = true;
+        frame.driver_throttle = 0.0f;
+        frame.sim_throttle = 0.0f;
+        int previous_gear = 6;
+        float previous_cruise = 0.0f;
+
+        // The multi-step COAST diagnostic is also optional when no file logger
+        // is configured; it must not throw std::bad_function_call.
+        processor.process(
+            frame, config, context,
+            previous_gear, previous_cruise, TelemetryFrameProcessor::Logger{});
+        CHECK(shifter.is_shift_in_progress());
+        CHECK_EQ(shifter.requested_gear(), 4);
+    }
+}
+
+TEST_CASE(coast_downshift_brake_takeover_keeps_its_inflight_gear_pulse_owned)
+{
+    Config config;
+    config.shift_logging = true;
+    config.restore_wait_updates = 1;
+    InputDevice input;
+    Shifter shifter;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    PowertrainContext context = standard_powertrain();
+    TelemetryFrameProcessor processor(input, shifter, coasting, learner, tracker);
+    std::vector<std::string> messages;
+    TelemetryFrameProcessor::Logger logger =
+        [&messages](const char* message) { messages.emplace_back(message); };
+
+    CHECK(coasting.start_coasting(
+        6, 18.0f, 1200.0f, 1, 6, config, context, quiet_log));
+    bool shift_in_progress = false;
+    int requested_gear = 0;
+    ShiftPurpose shift_purpose = ShiftPurpose::none;
+    float shift_wait_updates = 0.0f;
+    coasting.update_gear_coasting(
+        input, 6, 18.0f, 1200.0f, 1, 6, 0.0f, config, quiet_log,
+        shift_in_progress, requested_gear, shift_purpose, shift_wait_updates,
+        context, 1.0f);
+    CHECK(shift_in_progress);
+    CHECK_EQ(requested_gear, 4);
+    CHECK_EQ(shift_purpose, ShiftPurpose::coast_downshift);
+    shifter.set_shift_in_progress(shift_in_progress);
+    shifter.set_requested_gear(requested_gear);
+    shifter.set_shift_purpose(shift_purpose);
+    shifter.set_shift_wait_updates(shift_wait_updates);
+    shifter.set_multi_shift_active(true, 6);
+
+    // The first adjacent geardown has already been delivered to SCS. Its
+    // RELEASE is delivered before the braking takeover is observed.
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    TelemetryFrameInput frame;
+    frame.current_gear = 6;
+    frame.rpm = 1200.0f;
+    frame.speed = 18.0f;
+    frame.max_gear = 6;
+    frame.min_gear = 1;
+    frame.elapsed_updates = 1.0f;
+    frame.driver_throttle_available = true;
+    frame.driver_throttle = 0.0f;
+    frame.sim_throttle = 0.0f;
+    frame.brake = 0.5f;
+    frame.brake_fresh = true;
+    int previous_gear = 6;
+    float previous_cruise = 0.0f;
+
+    processor.process(frame, config, context, previous_gear, previous_cruise, logger);
+    processor.process(frame, config, context, previous_gear, previous_cruise, logger);
+    frame.current_gear = 5;
+    processor.process(frame, config, context, previous_gear, previous_cruise, logger);
+
+    CHECK(!coasting.is_in_gear_coasting());
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 4);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::coast_downshift);
+    CHECK(std::none_of(messages.begin(), messages.end(), [](const std::string& message)
+    {
+        return message.find("manual override -> gear 5") != std::string::npos ||
+               message.find("manual override -> gear 0") != std::string::npos;
+    }));
+
+    // Brake takeover preserves the existing in-flight transaction, so the
+    // next sequential pulse is still scheduled only after gear 5 is confirmed.
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 1u);
+    CHECK(event.value_bool.value != 0);
+}
+
+TEST_CASE(file_path_utils_normalizes_long_paths_before_extended_prefixing)
+{
+    std::string path = "C:/";
+    for (int i = 0; i < 14; ++i)
+        path += "component_" + std::to_string(i) + "_abcdefghijklmno/";
+    path += "discard_me/../final_component";
+
+    const std::filesystem::path native = native_path_from_utf8(path);
+    const std::wstring wide = native.native();
+    CHECK(wide.rfind(L"\\\\?\\", 0) == 0);
+    CHECK(wide.find(L'/') == std::wstring::npos);
+    CHECK(wide.find(L"\\discard_me\\") == std::wstring::npos);
+    CHECK(wide.find(L"\\..") == std::wstring::npos);
+}
+
+
+TEST_CASE(shifter_brake_downshift_continues_through_crawl_band)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios = {10.0f, 6.0f, 4.0f, 2.2f, 1.3f, 1.0f};
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    // 1.0 m/s is below the old 1.5 m/s cutoff but still allows a verified,
+    // ratio-safe low-gear selection on this representative 6-speed set.
+    shifter.update_automatic_shifter(
+        input, 6, 900.0f, 1.0f, -0.1f, 0.0f, 1.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context,
+        1.0f, 0.0f, 1, 0.0f, true);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 1);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+}
+
+TEST_CASE(shifter_brake_downshift_missing_ratio_is_fail_closed_and_logged)
+{
+    Config config;
+    config.shift_logging = true;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    PowertrainContext context = standard_powertrain();
+    context.forward_ratios[4] = 0.0f;
+    std::vector<std::string> messages;
+
+    for (int i = 0; i < 3; ++i)
+        shifter.on_brake_sample(0.5f, config);
+
+    shifter.update_automatic_shifter(
+        input, 6, 1600.0f, 20.0f, 0.0f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner,
+        [&messages](const char* message) { messages.emplace_back(message); },
+        context, 1.0f, 0.0f, 1, 0.0f, true);
+
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK(std::any_of(messages.begin(), messages.end(), [](const std::string& message)
+    {
+        return message.find("brake downshift withheld") != std::string::npos &&
+               message.find("fail-closed") != std::string::npos;
+    }));
+    scs_input_event_t event{};
+    CHECK_EQ(poll_input(input, event), SCS_RESULT_not_found);
+}
+
+
+TEST_CASE(trip_tracker_flushes_partial_fuel_interval_and_reports_n_a_average)
+{
+    TripTracker tracker;
+    const auto start = std::chrono::steady_clock::time_point(std::chrono::seconds(100));
+    tracker.on_fuel_sample(100.0f, start);
+    tracker.on_fuel_sample(99.5f, start + std::chrono::seconds(30));
+
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+    tracker.flush_pending_fuel_accounting();
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.5f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.5f, 0.001f);
+
+    // Repeated flushes must not count the same sub-minute consumption twice.
+    tracker.flush_pending_fuel_accounting();
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.5f, 0.001f);
+
+    std::vector<std::string> messages;
+    tracker.log_report(
+        "Truck", "Test", "test", 6,
+        [&messages](const char* message) { messages.emplace_back(message); });
+    CHECK(std::any_of(messages.begin(), messages.end(), [](const std::string& message)
+    {
+        return message.find("Fuel Consumed: 0.50 L (avg n/a)") != std::string::npos;
+    }));
+    CHECK(std::any_of(messages.begin(), messages.end(), [](const std::string& message)
+    {
+        return message.find("0.50 L fuel (n/a)") != std::string::npos;
+    }));
+}
+
+TEST_CASE(trip_tracker_reset_job_commits_pending_fuel_to_session)
+{
+    TripTracker tracker;
+    const auto start = std::chrono::steady_clock::time_point(std::chrono::seconds(200));
+    tracker.on_fuel_sample(80.0f, start);
+    tracker.on_fuel_sample(79.8f, start + std::chrono::seconds(20));
+
+    tracker.reset_job();
+
+    CHECK_NEAR(tracker.metrics().fuel_consumed, 0.0f, 0.001f);
+    CHECK_NEAR(tracker.session_metrics().fuel_consumed, 0.2f, 0.001f);
+}
+
+
+TEST_CASE(adaptive_learner_rejects_oversized_and_excess_records_transactionally)
+{
+    AdaptiveLearner learner;
+    for (int i = 0; i < 5; ++i)
+    {
+        learner.start_observation(5, 6, 40.0f, 0.8f, -0.02f);
+        learner.finish_observation(39.6f, 1300.0f, false, false, {});
+    }
+    const std::uint64_t before = learner.total_observations();
+    CHECK(before > 0);
+
+    const std::string huge_row(1025, '7');
+    std::istringstream oversized("ECODRIVE_LEARNING 3\n" + huge_row + "\n");
+    CHECK(!learner.load_from_stream(oversized));
+    CHECK_EQ(learner.total_observations(), before);
+
+    std::ostringstream too_many;
+    too_many << "ECODRIVE_LEARNING 3\n";
+    for (std::size_t i = 0; i <= 33u * 33u * 4u * 3u; ++i)
+        too_many << "0 1 1 0.1 1200\n";
+    std::istringstream excess_rows(too_many.str());
+    CHECK(!learner.load_from_stream(excess_rows));
+    CHECK_EQ(learner.total_observations(), before);
+}
+
 }
 
 int main(int argc, char** argv)

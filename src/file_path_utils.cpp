@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <limits>
 #include <vector>
 
@@ -12,7 +13,8 @@ namespace
 
 std::wstring wide_from_utf8(const std::string& value)
 {
-    if (value.empty())
+    if (value.empty() ||
+        value.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
         return {};
 
     const int required = MultiByteToWideChar(
@@ -31,7 +33,8 @@ std::wstring wide_from_utf8(const std::string& value)
 
 std::string utf8_from_wide(const std::wstring& value)
 {
-    if (value.empty())
+    if (value.empty() ||
+        value.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
         return {};
 
     const int required = WideCharToMultiByte(
@@ -54,6 +57,11 @@ std::wstring add_extended_length_prefix(std::wstring value)
     if (value.empty() || value.rfind(L"\\\\?\\", 0) == 0)
         return value;
 
+    // The extended-length prefix disables normal Win32 path processing.
+    // Normalize separators and collapse dot segments before adding it.
+    std::replace(value.begin(), value.end(), L'/', L'\\');
+    value = std::filesystem::path(value).lexically_normal().native();
+
     // MAX_PATH includes the terminating NUL. The extended path syntax is
     // required for long absolute paths even when the OS has long-path support
     // enabled, because some SDK and CRT calls still use legacy limits.
@@ -63,8 +71,7 @@ std::wstring add_extended_length_prefix(std::wstring value)
     if (value.rfind(L"\\\\", 0) == 0)
         return L"\\\\?\\UNC\\" + value.substr(2);
 
-    if (value.size() >= 3 && value[1] == L':' &&
-        (value[2] == L'\\\\' || value[2] == L'/'))
+    if (value.size() >= 3 && value[1] == L':' && value[2] == L'\\')
         return L"\\\\?\\" + value;
 
     return value;

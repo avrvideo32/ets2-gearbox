@@ -114,8 +114,6 @@ void TelemetryFrameProcessor::process(
     coasting_.update_automatic_gearbox_mode(input_device_, config, logger);
     previous_gear = frame.current_gear;
     coasting_.observe_cruise_state(cruise_active);
-    if (cruise_active)
-        input_device_.notify_cruise_active();
 
     update_shift_control(
         frame, config, context, cruise_active,
@@ -209,7 +207,7 @@ void TelemetryFrameProcessor::update_shift_control(
         {
             // Do not enter Neutral unless every forward ratio up to this
             // truck's effective limit can validate the game's Automatic pick.
-            if (!cruise_sailing_ratio_warning_active_)
+            if (!cruise_sailing_ratio_warning_active_ && logger)
                 logger("EcoDrive: cruise sailing withheld; forward transmission ratios are incomplete, so an Automatic recovery gear cannot be verified.");
             cruise_sailing_ratio_warning_active_ = true;
         }
@@ -262,7 +260,7 @@ void TelemetryFrameProcessor::update_shift_control(
         {
             const bool multi_step = req_gear < current_gear - 1;
             shifter_.set_multi_shift_active(multi_step, current_gear);
-            if (multi_step && config.shift_logging)
+            if (multi_step && config.shift_logging && logger)
             {
                 char message[200];
                 std::snprintf(

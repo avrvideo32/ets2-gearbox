@@ -60,9 +60,9 @@ constexpr float MULTI_UPSHIFT_MIN_SPEED_GAIN = 0.01f;
 constexpr float LOAD_DOWNSHIFT_COOLDOWN_UPDATES = 30.0f;
 constexpr float LOAD_DOWNSHIFT_UPSHIFT_BLOCK_UPDATES = 180.0f;
 constexpr float MANUAL_BRAKE_MIN_SPEED = 4.0f;
-// Service-brake downshifts continue into crawl so the truck reaches a low
-// ratio before stopping; the final 1.5 m/s band is intentionally left alone.
-constexpr float BRAKE_DOWNSHIFT_MIN_SPEED_MPS = 1.5f;
+// Service-brake downshifts continue until the standstill controller takes
+// over at the same crawl threshold; do not leave a 1.5-to-0.5 m/s dead band.
+constexpr float BRAKE_DOWNSHIFT_MIN_SPEED_MPS = 0.50f;
 constexpr float BRAKE_DOWNSHIFT_MIN_LANDING_RPM = 800.0f;
 // ATS/ETS can report Neutral for part of a sequential transmission transition.
 // Use the normal two-second acknowledgement window, but never send another
@@ -228,8 +228,11 @@ int find_safe_downshift_target(
     float current_rpm,
     float minimum_landing_rpm,
     const PowertrainContext& context,
-    float minimum_speed = MANUAL_BRAKE_MIN_SPEED)
+    float minimum_speed = MANUAL_BRAKE_MIN_SPEED,
+    bool* missing_ratio = nullptr)
 {
+    if (missing_ratio)
+        *missing_ratio = false;
     if (current_gear <= 1 || speed < minimum_speed)
         return 0;
 
@@ -257,6 +260,8 @@ int find_safe_downshift_target(
             // A fixed multiplier cannot prove landing RPM for all 12/16-speed
             // mod transmissions. Do not approve a safety-critical downshift
             // from an assumed ratio; wait until this candidate is verifiable.
+            if (missing_ratio)
+                *missing_ratio = true;
             return 0;
         }
 
@@ -912,6 +917,30 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
     const bool effective_power_request = t > THROTTLE_RELEASE_THRESHOLD;
     const bool manual_brake_active = is_brake_active();
+    const float player_clutch_input =
+        std::isfinite(driver_clutch_input) &&
+        driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
+            ? driver_clutch_input
+            : clutch;
+    const float braking_throttle =
+        driver_throttle_available && std::isfinite(driver_throttle) &&
+                driver_throttle >= 0.0f && driver_throttle <= 1.0f
+            ? driver_throttle
+            : t;
+    const float upshift_throttle =
+        driver_throttle_available && std::isfinite(driver_throttle) &&
+                driver_throttle >= 0.0f && driver_throttle <= 1.0f
+            ? driver_throttle
+            : t;
+    const bool brake_downshift_auto_clutch_override =
+        config.brake_downshift_enabled &&
+        manual_brake_active &&
+        braking_throttle < 0.10f &&
+        s >= BRAKE_DOWNSHIFT_MIN_SPEED_MPS &&
+        g > 1 &&
+        player_clutch_input <= 0.10f;
+    if (!manual_brake_active)
+        brake_downshift_ratio_warning_active_ = false;
     if (g == 0 && effective_power_request)
     {
         standstill_stable_updates_ = 0.0f;
@@ -1184,7 +1213,10 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         return;
     }
 
-    if (clutch > 0.10f)
+    // The game's effective clutch also rises when its automatic clutch
+    // disengages during braking. Permit only the verified service-brake path
+    // through this gate; all other shifting remains interlocked.
+    if (clutch > 0.10f && !brake_downshift_auto_clutch_override)
         return;
 
     if (!coasting.is_post_neutral_recovery())
@@ -1374,15 +1406,6 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         return true;
     };
 
-    // Brake/retarder assistance follows the physical pedal, not simulated
-    // throttle requested by cruise control. If the optional pedal channel is
-    // unavailable or stale, Telemetry has already supplied the safe fallback.
-    const float braking_throttle =
-        driver_throttle_available && std::isfinite(driver_throttle) &&
-                driver_throttle >= 0.0f
-            ? std::clamp(driver_throttle, 0.0f, 1.0f)
-            : t;
-
     // Driver braking has priority, including during a short load-shift cooldown.
     // Continue down to crawl speed, selecting a ratio whose predicted landing
     // stays above the low-speed floor and below the engine's RPM safety limit.
@@ -1401,18 +1424,40 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                   BRAKE_DOWNSHIFT_MIN_LANDING_RPM,
                   config.downshift_rpm - 100.0f)
             : std::max(1200.0f, config.downshift_rpm + 250.0f);
+        bool missing_intermediate_ratio = false;
         const int target = find_safe_downshift_target(
             g, s, r, target_rpm, context,
-            BRAKE_DOWNSHIFT_MIN_SPEED_MPS);
+            BRAKE_DOWNSHIFT_MIN_SPEED_MPS,
+            &missing_intermediate_ratio);
+
+        if (missing_intermediate_ratio)
+        {
+            if (!brake_downshift_ratio_warning_active_ &&
+                config.shift_logging && logger)
+            {
+                logger("EcoDrive: brake downshift withheld; an intermediate forward-gear ratio is missing, so the RPM safety check remains fail-closed.");
+            }
+            brake_downshift_ratio_warning_active_ = true;
+        }
+        else
+        {
+            brake_downshift_ratio_warning_active_ = false;
+        }
 
         if (target > 0 &&
             begin_downshift(
                 target, ShiftPurpose::brake_downshift, "BRAKE",
                 MANUAL_BRAKE_DOWNSHIFT_COOLDOWN_UPDATES, false))
         {
+            brake_downshift_ratio_warning_active_ = false;
             return;
         }
     }
+
+    // If the game has disengaged its automatic clutch, do not allow any
+    // retarder, low-RPM, load, or upshift path to run after the brake attempt.
+    if (clutch > 0.10f)
+        return;
 
     // Retarder/engine-brake downshifts aim for higher landing RPM so that the
     // engine contributes useful braking without approaching the RPM limit.
@@ -1596,7 +1641,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // changes the ordinary economy threshold or the cruise-economy floor.
     const bool high_throttle_upshift =
         config.high_throttle_upshift_enabled &&
-        t >= config.high_throttle_upshift_throttle;
+        upshift_throttle >= config.high_throttle_upshift_throttle;
     const float effective_normal_upshift_rpm = high_throttle_upshift
         ? std::max(normal_upshift_rpm, config.high_throttle_upshift_rpm)
         : normal_upshift_rpm;
@@ -1628,7 +1673,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         load_downshift_upshift_block_updates_ == 0 &&
         elapsed_shift_ms >= static_cast<long long>(config.automatic_shift_cooldown_ms) &&
         r >= effective_normal_upshift_rpm &&
-        t >= config.min_upshift_throttle &&
+        upshift_throttle >= config.min_upshift_throttle &&
         !manual_brake_active &&
         !engine_brake_active &&
         !speed_limit_hold &&
@@ -1638,7 +1683,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
         MultiUpshiftPlan plan;
         const char* rejection_reason = nullptr;
         const bool has_burst_plan = find_multi_upshift_plan(
-            g, effective_max_gear, r, s, speed_delta, t,
+            g, effective_max_gear, r, s, speed_delta, upshift_throttle,
             effective_normal_upshift_rpm, config, context, plan, rejection_reason);
 
         if (has_burst_plan && plan.target_gear > g + 1)
@@ -1950,28 +1995,35 @@ void Shifter::on_gear_update(
         }
     };
 
-    // During a plugin-initiated service-brake downshift, a short Neutral
-    // telemetry readback can be part of the game's clutch/gear transition.
-    // Preserve the last confirmed forward gear so a subsequent intermediate
-    // readback can advance a multi-step shift instead of looking like a manual
-    // override from gear zero.
+    // ATS/ETS can report Neutral while any plugin-initiated downshift passes
+    // through the clutch transition. Preserve the last forward gear so the
+    // subsequent adjacent readback acknowledges our pulse, not a manual
+    // override to Neutral.
     const float brake_gap_elapsed =
         std::isfinite(elapsed_updates)
             ? std::max(0.0f, elapsed_updates)
             : 0.0f;
-    if (shift_in_progress_ &&
-        shift_purpose_ == ShiftPurpose::brake_downshift)
+    const int last_known_forward_gear =
+        brake_neutral_readback_pending_
+            ? brake_neutral_last_forward_gear_
+            : previous_gear;
+    const bool plugin_downshift_in_progress =
+        shift_in_progress_ &&
+        requested_gear_ > 0 &&
+        last_known_forward_gear > 0 &&
+        requested_gear_ < last_known_forward_gear;
+    if (plugin_downshift_in_progress)
     {
         if (g == 0 &&
-            (previous_gear > 0 || brake_neutral_readback_pending_))
+            (last_known_forward_gear > 0 || brake_neutral_readback_pending_))
         {
             if (!brake_neutral_readback_pending_)
             {
                 brake_neutral_readback_pending_ = true;
-                brake_neutral_last_forward_gear_ = previous_gear;
+                brake_neutral_last_forward_gear_ = last_known_forward_gear;
                 brake_neutral_readback_updates_ = 0.0f;
                 if (config.shift_logging && logger)
-                    logger("EcoDrive: brake downshift saw a transient Neutral gear readback; waiting briefly for the game's forward-gear confirmation.");
+                    logger("EcoDrive: plugin downshift saw a transient Neutral gear readback; waiting briefly for the game's forward-gear confirmation.");
             }
 
             brake_neutral_readback_updates_ += brake_gap_elapsed;
@@ -1987,7 +2039,7 @@ void Shifter::on_gear_update(
                 char message[200];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: brake downshift timed out after %.2f seconds in Neutral (last confirmed gear %d); cancelling safely.",
+                    "EcoDrive: plugin downshift timed out after %.2f seconds in Neutral (last confirmed gear %d); cancelling safely.",
                     BRAKE_NEUTRAL_READBACK_GRACE_UPDATES / 60.0f,
                     brake_neutral_last_forward_gear_);
                 logger(message);
@@ -2669,6 +2721,9 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0;
+            brake_neutral_readback_pending_ = false;
+            brake_neutral_last_forward_gear_ = 0;
+            brake_neutral_readback_updates_ = 0.0f;
             set_multi_shift_active(false, 0);
         }
     }
@@ -2748,6 +2803,7 @@ void Shifter::reset()
     standstill_neutral_seen_ = false;
     standstill_launch_gear_ = 0;
     standstill_launch_grace_updates_ = 0.0f;
+    brake_downshift_ratio_warning_active_ = false;
     brake_neutral_readback_pending_ = false;
     brake_neutral_last_forward_gear_ = 0;
     brake_neutral_readback_updates_ = 0.0f;

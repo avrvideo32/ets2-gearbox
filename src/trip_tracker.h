@@ -40,6 +40,7 @@ namespace ecodrive
             std::chrono::steady_clock::time_point sample_time =
                 std::chrono::steady_clock::now());
         void reset_fuel_baseline();
+        void flush_pending_fuel_accounting();
         void on_shift_confirmed(ShiftPurpose purpose, int previous_gear, int current_gear);
 
         bool check_periodic_report(std::chrono::steady_clock::time_point current_time, unsigned interval_minutes);
@@ -57,6 +58,7 @@ namespace ecodrive
             bool initialized = false;
             float baseline = -1.0f;
             std::chrono::steady_clock::time_point last_accounted_time{};
+            std::chrono::steady_clock::time_point latest_sample_time{};
         };
 
         static void update_fuel_accounting(
@@ -64,6 +66,9 @@ namespace ecodrive
             FuelAccountingState& state,
             float fuel_amount,
             std::chrono::steady_clock::time_point sample_time);
+        static void flush_fuel_accounting(
+            Metrics& metrics,
+            FuelAccountingState& state);
 
         Metrics metrics_{};
         Metrics session_metrics_{};

@@ -29,20 +29,20 @@ bool FileLogger::open(const std::string& path, std::uint64_t maximum_bytes)
     if (output_.is_open())
         return true;
 
+    const std::size_t minimum_marker_bytes =
+        std::max(std::string(LOG_INITIALIZED).size(),
+                 std::string(LOG_CLOSED).size()) + 1;
+    if (path.empty() || maximum_bytes < minimum_marker_bytes)
+    {
+        set_error_locked("EcoDrive: file logger needs a valid path and a size limit large enough for its lifecycle markers.");
+        return false;
+    }
+
     path_ = path;
     maximum_bytes_ = maximum_bytes;
     bytes_written_ = 0;
     buffered_messages_ = 0;
     last_error_.clear();
-
-    const std::size_t minimum_marker_bytes =
-        std::max(std::string(LOG_INITIALIZED).size(),
-                 std::string(LOG_CLOSED).size()) + 1;
-    if (path_.empty() || maximum_bytes_ < minimum_marker_bytes)
-    {
-        set_error_locked("EcoDrive: file logger needs a valid path and a size limit large enough for its lifecycle markers.");
-        return false;
-    }
 
     output_.open(
         native_path_from_utf8(path_),
@@ -65,10 +65,21 @@ bool FileLogger::open(const std::string& path, std::uint64_t maximum_bytes)
 
     bytes_written_ = error ? 0 : static_cast<std::uint64_t>(existing_size);
     if (bytes_written_ >= maximum_bytes_ && !rotate_locked())
+    {
+        // rotate_locked() reopens the original log after a failed rename so
+        // normal writes can continue. A failed initial open must not leave
+        // this object reporting an active logger, however.
+        if (output_.is_open())
+            output_.close();
         return false;
+    }
 
     if (!write_locked(LOG_INITIALIZED, FileLogSeverity::warning))
+    {
+        if (output_.is_open())
+            output_.close();
         return false;
+    }
     return true;
 }
 
@@ -93,7 +104,9 @@ bool FileLogger::write_locked(const char* message, FileLogSeverity severity)
         return false;
     }
 
-    if (bytes_written_ + static_cast<std::uint64_t>(line.size()) > maximum_bytes_)
+    const std::uint64_t line_bytes = static_cast<std::uint64_t>(line.size());
+    if (bytes_written_ >= maximum_bytes_ ||
+        line_bytes > maximum_bytes_ - bytes_written_)
     {
         if (!rotate_locked())
             return false;

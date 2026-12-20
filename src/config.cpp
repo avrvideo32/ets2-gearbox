@@ -2,17 +2,20 @@
 #include "file_path_utils.h"
 #include <windows.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <sstream>
 #include <string>
 
 namespace
 {
 constexpr const char* CONFIG_FILE_NAME = "ecodrive.cfg";
+std::atomic<std::uint64_t> config_temporary_file_sequence{0};
 std::string trim(const std::string& value)
 {
     std::size_t first = 0;
@@ -136,59 +139,91 @@ void Config::write_log(scs_log_t log, const char* message) const
 
 bool Config::write_default_file(const char* path, scs_log_t log)
 {
-    if (!path || !*path) return false;
-    std::ofstream file(ecodrive::native_path_from_utf8(path));
-    if (!file.is_open()) return false;
-    file << "# EcoDrive Configuration File\n"
-         << "upshift_rpm=1200\n"
-         << "downshift_rpm=900\n"
-         << "min_upshift_throttle=0.10\n"
-         << "high_throttle_upshift_enabled=false\n"
-         << "high_throttle_upshift_throttle=0.70\n"
-         << "high_throttle_upshift_rpm=1550\n"
-         << "automatic_shift_cooldown_ms=250\n\n"
-         << "max_forward_gear=16\n"
-         << "takeoff_gear=1\n"
-         << "multi_upshift_enabled=true\n"
-         << "multi_upshift_max_gear=16\n"
-         << "skip_upshift_rpm=0\n"
-         << "skip_upshift_max_cargo_kg=50000\n\n"
-         << "in_gear_coasting_enabled=true\n"
-         << "cruise_sailing_enabled=true\n"
-         << "cruise_sailing_max_overspeed_mps=0\n"
-         << "cruise_sailing_speed_limit_margin_mps=0\n"
-         << "cruise_sailing_exit_on_brake=false\n"
-         << "cruise_sailing_exit_on_retarder=false\n"
-         << "cruise_sailing_exit_debounce_updates=18\n"
-         << "cruise_sailing_resume_cruise_after_demand=true\n"
-         << "coast_downshift_gears=2\n"
-         << "coast_zero_throttle_delay_updates=60\n"
-         << "gearbox_mode_resync_request=0\n"
-         << "truck_knowledge_report_request=0\n"
-         << "truck_knowledge_export_request=0\n"
-         << "truck_knowledge_reset_request=0\n"
-         << "restore_throttle=0.10\n"
-         << "restore_wait_updates=2\n\n"
-         << "hillclimb_downshift_enabled=true\n"
-         << "hillclimb_throttle_threshold=0.65\n"
-         << "hillclimb_rpm_threshold=1100\n"
-         << "load_downshift_rpm=900\n\n"
-         << "cruise_economy_enabled=true\n"
-         << "cruise_economy_min_rpm=1000\n"
-         << "adaptive_learning_enabled=true\n\n"
-         << "brake_downshift_enabled=true\n"
-         << "brake_downshift_threshold=0.15\n\n"
-         << "grade_detection_enabled=true\n"
-         << "retarder_downshift_enabled=true\n"
-         << "load_adaptive_shifting_enabled=true\n"
-         << "speed_limit_awareness_enabled=true\n\n"
-         << "logging_level=shifts\n"
-         << "trip_summary_interval_minutes=5\n"
-         << "telemetry_trace_enabled=false\n"
-         << "telemetry_trace_max_file_mb=16\n";
-    file.close();
-    if (!file)
+    if (!path || !*path)
         return false;
+
+    std::ostringstream contents;
+    contents << "# EcoDrive Configuration File\n"
+             << "upshift_rpm=1200\n"
+             << "downshift_rpm=900\n"
+             << "min_upshift_throttle=0.10\n"
+             << "high_throttle_upshift_enabled=false\n"
+             << "high_throttle_upshift_throttle=0.70\n"
+             << "high_throttle_upshift_rpm=1550\n"
+             << "automatic_shift_cooldown_ms=250\n\n"
+             << "max_forward_gear=16\n"
+             << "takeoff_gear=1\n"
+             << "multi_upshift_enabled=true\n"
+             << "multi_upshift_max_gear=16\n"
+             << "skip_upshift_rpm=0\n"
+             << "skip_upshift_max_cargo_kg=50000\n\n"
+             << "in_gear_coasting_enabled=true\n"
+             << "cruise_sailing_enabled=true\n"
+             << "cruise_sailing_max_overspeed_mps=0\n"
+             << "cruise_sailing_speed_limit_margin_mps=0\n"
+             << "cruise_sailing_exit_on_brake=false\n"
+             << "cruise_sailing_exit_on_retarder=false\n"
+             << "cruise_sailing_exit_debounce_updates=18\n"
+             << "cruise_sailing_resume_cruise_after_demand=true\n"
+             << "coast_downshift_gears=2\n"
+             << "coast_zero_throttle_delay_updates=60\n"
+             << "gearbox_mode_resync_request=0\n"
+             << "truck_knowledge_report_request=0\n"
+             << "truck_knowledge_export_request=0\n"
+             << "truck_knowledge_reset_request=0\n"
+             << "restore_throttle=0.10\n"
+             << "restore_wait_updates=2\n\n"
+             << "hillclimb_downshift_enabled=true\n"
+             << "hillclimb_throttle_threshold=0.65\n"
+             << "hillclimb_rpm_threshold=1100\n"
+             << "load_downshift_rpm=900\n\n"
+             << "cruise_economy_enabled=true\n"
+             << "cruise_economy_min_rpm=1000\n"
+             << "adaptive_learning_enabled=true\n\n"
+             << "brake_downshift_enabled=true\n"
+             << "brake_downshift_threshold=0.15\n\n"
+             << "grade_detection_enabled=true\n"
+             << "retarder_downshift_enabled=true\n"
+             << "load_adaptive_shifting_enabled=true\n"
+             << "speed_limit_awareness_enabled=true\n\n"
+             << "logging_level=shifts\n"
+             << "trip_summary_interval_minutes=5\n"
+             << "telemetry_trace_enabled=false\n"
+             << "telemetry_trace_max_file_mb=16\n";
+    const std::string serialized = contents.str();
+    const std::uint64_t sequence =
+        config_temporary_file_sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+    const std::string temporary_path =
+        std::string(path) + ".tmp." + std::to_string(GetCurrentProcessId()) +
+        "." + std::to_string(sequence);
+    const auto native_temporary = ecodrive::native_path_from_utf8(temporary_path);
+    const auto native_destination = ecodrive::native_path_from_utf8(path);
+
+    {
+        std::ofstream file(
+            native_temporary,
+            std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!file.is_open())
+            return false;
+        file.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
+        file.flush();
+        const bool succeeded = file.good();
+        file.close();
+        if (!succeeded || !file.good())
+        {
+            DeleteFileW(native_temporary.c_str());
+            return false;
+        }
+    }
+
+    if (!MoveFileExW(
+            native_temporary.c_str(), native_destination.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    {
+        DeleteFileW(native_temporary.c_str());
+        return false;
+    }
+
     write_log(log, "EcoDrive: created default ecodrive.cfg");
     return true;
 }
@@ -393,6 +428,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     const Config previous = *this;
     set_defaults();
 
+    bool parse_error = false;
     std::string line;
     std::size_t line_number = 0;
     bool logging_level_set = false;
@@ -406,9 +442,10 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     bool in_gear_coasting_setting_seen = false;
     const auto warn_invalid = [&](const std::string& key)
     {
+        parse_error = true;
         char message[192];
         std::snprintf(message, sizeof(message),
-            "EcoDrive: ecodrive.cfg line %zu: invalid value for '%s'; keeping default/current value.",
+            "EcoDrive: ecodrive.cfg line %zu: invalid value for '%s'; rejecting reload and keeping current settings.",
             line_number, key.c_str());
         write_log(log, message);
     };
@@ -433,9 +470,10 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         const std::size_t equals = trimmed.find('=');
         if (equals == std::string::npos)
         {
+            parse_error = true;
             char message[192];
             std::snprintf(message, sizeof(message),
-                "EcoDrive: ecodrive.cfg line %zu: expected key=value; line ignored.",
+                "EcoDrive: ecodrive.cfg line %zu: expected key=value; rejecting reload.",
                 line_number);
             write_log(log, message);
             continue;
@@ -560,10 +598,13 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         }
     }
 
-    if (stream.bad())
+    if (stream.bad() || parse_error)
     {
         *this = previous;
-        write_log(log, "EcoDrive: config read failed before end of file; keeping current settings");
+        if (stream.bad())
+            write_log(log, "EcoDrive: config read failed before end of file; keeping current settings");
+        else
+            write_log(log, "EcoDrive: config reload rejected because at least one setting was invalid; keeping current settings.");
         return false;
     }
 
