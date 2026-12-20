@@ -129,7 +129,10 @@ private:
     void log(
         const char* message,
         FileLogSeverity severity = FileLogSeverity::info);
-    void open_file_log();
+    void open_file_log(
+        const char* game_name,
+        const char* game_id,
+        scs_u32_t game_version);
     void close_file_log();
     void load_learning_for_truck(const std::string& truck_id);
     void load_borrowed_prior_for_card(
@@ -176,6 +179,17 @@ private:
     TelemetryTraceRecorder trace_recorder_;
     FileLogger file_logger_;
     PersistenceStore persistence_store_;
+    std::string session_log_id_;
+    std::string session_game_name_;
+    std::string session_game_id_;
+    scs_u32_t session_game_version_ = 0;
+    std::atomic<bool> session_log_writing_enabled_{false};
+    bool session_initial_sample_logged_ = false;
+    std::atomic<std::uint64_t> session_log_event_count_{0};
+    std::atomic<std::uint64_t> session_log_shift_event_count_{0};
+    std::atomic<std::uint64_t> session_log_brake_event_count_{0};
+    std::atomic<std::uint64_t> session_log_coast_event_count_{0};
+    std::atomic<std::uint64_t> session_log_warning_count_{0};
     std::uint64_t trace_frame_index_ = 0;
     std::uint64_t trace_last_shift_decision_sequence_ = 0;
     std::uint64_t trace_last_skip_rejection_sequence_ = 0;

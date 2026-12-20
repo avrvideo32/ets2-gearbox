@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cwchar>
@@ -84,6 +85,69 @@ std::string PersistenceStore::log_file_path() const
     const std::string directory =
         learning_directory_from_module_path(module_path_);
     return directory.empty() ? std::string{} : directory + "ecodrive.log";
+}
+
+std::string PersistenceStore::create_session_log_path() const
+{
+    if (module_path_.empty())
+        return {};
+
+    const std::filesystem::path module_directory =
+        native_path_from_utf8(module_path_).parent_path();
+    if (module_directory.empty())
+        return {};
+
+    const std::filesystem::path log_directory = module_directory / L"logs";
+    std::error_code error;
+    std::filesystem::create_directories(log_directory, error);
+    if (error || !std::filesystem::is_directory(log_directory, error) || error)
+        return {};
+
+    SYSTEMTIME local_time{};
+    GetLocalTime(&local_time);
+
+    wchar_t timestamp[64]{};
+    const int timestamp_length = swprintf_s(
+        timestamp, _countof(timestamp),
+        L"ecodrive_%04u%02u%02u_%02u%02u%02u_%03u",
+        static_cast<unsigned>(local_time.wYear),
+        static_cast<unsigned>(local_time.wMonth),
+        static_cast<unsigned>(local_time.wDay),
+        static_cast<unsigned>(local_time.wHour),
+        static_cast<unsigned>(local_time.wMinute),
+        static_cast<unsigned>(local_time.wSecond),
+        static_cast<unsigned>(local_time.wMilliseconds));
+    if (timestamp_length <= 0)
+        return {};
+
+    // CREATE_NEW guarantees uniqueness even if two sessions start in the
+    // same millisecond or a user retains a log from an earlier year.
+    for (unsigned collision = 0; collision < 10000u; ++collision)
+    {
+        wchar_t filename[96]{};
+        const int filename_length = collision == 0
+            ? swprintf_s(filename, _countof(filename), L"%s.log", timestamp)
+            : swprintf_s(filename, _countof(filename), L"%s_%03u.log",
+                timestamp, collision);
+        if (filename_length <= 0)
+            return {};
+
+        const std::filesystem::path candidate = log_directory / filename;
+        HANDLE reserved = CreateFileW(
+            candidate.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (reserved != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(reserved);
+            return candidate.u8string();
+        }
+
+        const DWORD last_error = GetLastError();
+        if (last_error != ERROR_FILE_EXISTS &&
+            last_error != ERROR_ALREADY_EXISTS)
+            return {};
+    }
+    return {};
 }
 
 std::string PersistenceStore::learning_path_for_id(const std::string& id) const

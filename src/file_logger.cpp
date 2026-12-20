@@ -23,7 +23,10 @@ FileLogger::~FileLogger()
     close();
 }
 
-bool FileLogger::open(const std::string& path, std::uint64_t maximum_bytes)
+bool FileLogger::open(
+    const std::string& path,
+    std::uint64_t maximum_bytes,
+    bool rotate_on_limit)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (output_.is_open())
@@ -40,6 +43,7 @@ bool FileLogger::open(const std::string& path, std::uint64_t maximum_bytes)
 
     path_ = path;
     maximum_bytes_ = maximum_bytes;
+    rotate_on_limit_ = rotate_on_limit;
     bytes_written_ = 0;
     buffered_messages_ = 0;
     last_error_.clear();
@@ -64,14 +68,20 @@ bool FileLogger::open(const std::string& path, std::uint64_t maximum_bytes)
     }
 
     bytes_written_ = error ? 0 : static_cast<std::uint64_t>(existing_size);
-    if (bytes_written_ >= maximum_bytes_ && !rotate_locked())
+    if (bytes_written_ >= maximum_bytes_)
     {
-        // rotate_locked() reopens the original log after a failed rename so
-        // normal writes can continue. A failed initial open must not leave
-        // this object reporting an active logger, however.
-        if (output_.is_open())
-            output_.close();
-        return false;
+        if (rotate_on_limit_ && rotate_locked())
+        {
+            // A new active file is ready.
+        }
+        else
+        {
+            if (!rotate_on_limit_)
+                set_error_locked("EcoDrive: session log already reached its size limit.");
+            if (output_.is_open())
+                output_.close();
+            return false;
+        }
     }
 
     if (!write_locked(LOG_INITIALIZED, FileLogSeverity::warning))
@@ -108,6 +118,11 @@ bool FileLogger::write_locked(const char* message, FileLogSeverity severity)
     if (bytes_written_ >= maximum_bytes_ ||
         line_bytes > maximum_bytes_ - bytes_written_)
     {
+        if (!rotate_on_limit_)
+        {
+            set_error_locked("EcoDrive: session log reached its size limit; further entries were not written.");
+            return false;
+        }
         if (!rotate_locked())
             return false;
     }

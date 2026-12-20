@@ -161,6 +161,14 @@ if(BUILD_TESTING)
     )
     set_tests_properties(ecodrive_trace_reader_tests PROPERTIES TIMEOUT 20)
 
+    add_executable(ecodrive_session_log_tests
+        tests/session_log_tests.cpp
+    )
+    target_link_libraries(ecodrive_session_log_tests PRIVATE ecodrive_core)
+    ecodrive_configure_compile_target(ecodrive_session_log_tests)
+    add_test(NAME ecodrive_session_log_tests COMMAND ecodrive_session_log_tests)
+    set_tests_properties(ecodrive_session_log_tests PROPERTIES TIMEOUT 20)
+
     add_test(
         NAME ecodrive_unit_tests
         COMMAND ecodrive_unit_tests
