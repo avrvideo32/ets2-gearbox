@@ -838,7 +838,7 @@ void CoastingController::observe_effective_clutch(
     clutch_sample_sequence_ = sample_sequence;
 }
 
-void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore, bool resume_cruise_on_forced_restore, const char* restore_reason)
+void CoastingController::start_restore_if_needed(InputDevice& input, int current_gear, float speed, float driver_throttle, bool cruise_active, bool driver_wants_drive, bool shift_in_progress, int minimum_gear, int effective_max_gear, const Config& config, const std::function<void(const char*)>& logger, const PowertrainContext& context, bool force_restore, bool resume_cruise_on_forced_restore, const char* restore_reason, int preferred_takeoff_gear)
 {
     if (shift_in_progress || is_restore_in_progress() || current_gear != 0)
         return;
@@ -880,7 +880,11 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     cruise_resume_wait_logged_ = false;
 
     const int safe_max = std::max(1, effective_max_gear);
-    const int takeoff = std::clamp(config.takeoff_gear, 1, safe_max);
+    const int requested_takeoff =
+        preferred_takeoff_gear >= 1 && preferred_takeoff_gear <= safe_max
+            ? preferred_takeoff_gear
+            : config.takeoff_gear;
+    const int takeoff = std::clamp(requested_takeoff, 1, safe_max);
     const int safe_minimum = (minimum_gear >= 1 && minimum_gear <= safe_max) ? minimum_gear : 1;
     const int remembered = (remembered_gear_ >= 1 && remembered_gear_ <= safe_max) ? remembered_gear_ : takeoff;
 
