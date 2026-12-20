@@ -1679,7 +1679,7 @@ TEST_CASE(telemetry_preserves_the_gear_selected_while_engine_is_off)
     // must use the previously captured third-gear selection, not config default 1.
     clock->advance(std::chrono::milliseconds(100));
     fixture.emit_required_samples(
-        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1, 0.0f);
+        900.0f, 0.8f, 0.0f, 0.0f, 0.0f, 1, 0.0f);
     CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
     CHECK(fixture.host.emit_frame_end());
 
@@ -1698,7 +1698,7 @@ TEST_CASE(telemetry_preserves_the_gear_selected_while_engine_is_off)
 
     clock->advance(std::chrono::milliseconds(16));
     fixture.emit_required_samples(
-        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2, 0.0f);
+        900.0f, 0.9f, 0.0f, 0.0f, 0.0f, 2, 0.0f);
     CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
     CHECK(fixture.host.emit_frame_end());
 
@@ -1718,7 +1718,7 @@ TEST_CASE(telemetry_preserves_the_gear_selected_while_engine_is_off)
     // the engine-off selection must no longer control traffic-stop behaviour.
     clock->advance(std::chrono::milliseconds(16));
     fixture.emit_required_samples(
-        900.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3, 0.0f);
+        900.0f, 1.0f, 0.0f, 0.0f, 0.0f, 3, 0.0f);
     CHECK(fixture.host.emit_float("truck.cruise_control", 0.0f));
     CHECK(fixture.host.emit_frame_end());
     CHECK_EQ(
@@ -10636,9 +10636,10 @@ TEST_CASE(shifter_waits_for_stable_standstill_and_rearms_after_moving_away)
     CHECK(shifter.is_shift_in_progress()); CHECK_EQ(shifter.requested_gear(), 3);
 }
 
-TEST_CASE(shifter_standstill_neutral_stop_corrects_tall_first_gear_readback_toward_remembered_launch_gear)
+TEST_CASE(shifter_standstill_neutral_stop_uses_configured_gear_not_engine_off_selection)
 {
     Config config;
+    config.takeoff_gear = 2;
     Shifter shifter;
     InputDevice input;
     CoastingController coasting;
@@ -10651,8 +10652,8 @@ TEST_CASE(shifter_standstill_neutral_stop_corrects_tall_first_gear_readback_towa
     {
         shifter.update_automatic_shifter(
             input, gear, 900.0f, speed, 0.0f, 0.0f, 1.0f,
-            false, 0.0f, false, 1, false, 6, config, coasting,
-            learner, quiet_log, context, 6.0f, 0.0f, 2);
+            false, 0.0f, false, 2, false, 6, config, coasting,
+            learner, quiet_log, context, 6.0f, 0.0f, 6);
     };
     const auto acknowledge = [&](int from, int to, float speed)
     {
@@ -10675,8 +10676,8 @@ TEST_CASE(shifter_standstill_neutral_stop_corrects_tall_first_gear_readback_towa
         acknowledge(from, to, 0.8f);
     };
 
-    // ETS2 reports Neutral at the stop. This must preserve the stable-stop
-    // latch and the previously captured second-gear launch selection.
+    // ETS2 reports Neutral at a later stop. Use the configured second-gear
+    // takeoff target, not the deliberately stale sixth-gear startup selection.
     update(0, 0.20f);
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(
@@ -10847,6 +10848,68 @@ TEST_CASE(shifter_standstill_takeoff_uses_game_selected_start_gear_one_acknowled
     CHECK(!shifter.is_shift_in_progress());
     CHECK_EQ(shifter.requested_gear(), 0);
     CHECK_EQ(poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame), SCS_RESULT_not_found);
+}
+
+TEST_CASE(shifter_honors_engine_off_launch_gear_through_initial_low_speed_crawl)
+{
+    Config config;
+    Shifter shifter;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    const PowertrainContext context = standard_powertrain();
+    scs_input_event_t event{};
+
+    const auto update = [&](int gear, float speed)
+    {
+        shifter.update_automatic_shifter(
+            input, gear, 900.0f, speed, 0.0f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6, config, coasting,
+            learner, quiet_log, context, 6.0f, -1.0f, 3);
+    };
+    const auto acknowledge = [&](int from, int to, float speed)
+    {
+        shifter.on_gear_update(
+            input, to, from, 6, config, coasting, learner, tracker,
+            quiet_log, 1.0f, speed, context);
+    };
+    const auto expect_up_pulse = [&](int current_gear, float speed)
+    {
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK(event.value_bool.value != 0);
+
+        update(current_gear, speed);
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 0u);
+        CHECK_EQ(event.value_bool.value, 0);
+    };
+
+    // The engine-off selection was third, but the game briefly reports first
+    // while the truck is already creeping. EcoDrive must still work toward 3rd.
+    update(1, 0.8f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 2);
+    expect_up_pulse(1, 0.8f);
+    acknowledge(1, 2, 0.8f);
+
+    update(2, 0.9f);
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 3);
+    expect_up_pulse(2, 0.9f);
+    acknowledge(2, 3, 0.9f);
+
+    update(3, 1.0f);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(shifter_standstill_takeoff_does_not_override_neutral_reverse_or_pending_shift)
