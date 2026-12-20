@@ -2187,11 +2187,64 @@ void Shifter::on_gear_update(
                 brake_neutral_last_forward_gear_ = last_known_forward_gear;
                 brake_neutral_readback_updates_ = 0.0f;
                 if (config.shift_logging && logger)
-                    logger("EcoDrive: plugin downshift saw a transient Neutral gear readback; waiting briefly for the game's forward-gear confirmation.");
+                {
+                    char message[320];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "EcoDrive: downshift entered transient Neutral wait | purpose=%s last_forward=%d target=%d speed=%.2f m/s rpm=%.0f brake=%.2f effective_clutch=%.2f pedal_clutch=%.2f elapsed_s=%.2f",
+                        shift_purpose_ == ShiftPurpose::brake_downshift
+                            ? "BRAKE"
+                            : "other",
+                        brake_neutral_last_forward_gear_, requested_gear_,
+                        std::fabs(current_speed), last_engine_rpm_,
+                        last_brake_sample_, last_effective_clutch_,
+                        last_driver_clutch_input_, 0.0f);
+                    logger(message);
+                }
             }
 
             brake_neutral_readback_updates_ += brake_gap_elapsed;
             shift_wait_updates_ += brake_gap_elapsed;
+
+            // When a brake downshift has genuinely reached crawl speed in
+            // Neutral, do not spend the remaining grace window waiting for a
+            // gear which ATS is no longer selecting. The latched brake request
+            // hands control to the existing clutch-protected launch recovery.
+            if (shift_purpose_ == ShiftPurpose::brake_downshift &&
+                brake_launch_gear_pending_ &&
+                std::isfinite(current_speed) &&
+                std::fabs(current_speed) <= BRAKE_NEUTRAL_RECOVERY_MAX_SPEED_MPS)
+            {
+                if (config.shift_logging && logger)
+                {
+                    char message[320];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "EcoDrive: BRAKE downshift settled in Neutral at crawl; handing off to protected launch recovery | last_forward=%d target=%d speed=%.2f m/s rpm=%.0f brake=%.2f effective_clutch=%.2f pedal_clutch=%.2f elapsed_s=%.2f",
+                        brake_neutral_last_forward_gear_, requested_gear_,
+                        std::fabs(current_speed), last_engine_rpm_,
+                        last_brake_sample_, last_effective_clutch_,
+                        last_driver_clutch_input_,
+                        brake_neutral_readback_updates_ / 60.0f);
+                    logger(message);
+                }
+
+                input.cancel_gear_command();
+                shift_in_progress_ = false;
+                requested_gear_ = 0;
+                shift_purpose_ = ShiftPurpose::none;
+                shift_wait_updates_ = 0.0f;
+                brake_downshift_step_pending_ = false;
+                set_multi_shift_active(false, 0);
+                if (coasting.is_in_gear_coasting())
+                    coasting.stop_gear_coasting();
+                brake_neutral_readback_pending_ = false;
+                brake_neutral_last_forward_gear_ = 0;
+                brake_neutral_readback_updates_ = 0.0f;
+                learner.cancel_observation();
+                return;
+            }
+
             if (brake_neutral_readback_updates_ <
                 BRAKE_NEUTRAL_READBACK_GRACE_UPDATES)
             {
@@ -2200,12 +2253,15 @@ void Shifter::on_gear_update(
 
             if (config.shift_logging && logger)
             {
-                char message[200];
+                char message[320];
                 std::snprintf(
                     message, sizeof(message),
-                    "EcoDrive: plugin downshift timed out after %.2f seconds in Neutral (last confirmed gear %d); cancelling safely.",
-                    BRAKE_NEUTRAL_READBACK_GRACE_UPDATES / 60.0f,
-                    brake_neutral_last_forward_gear_);
+                    "EcoDrive: plugin downshift timed out in Neutral; cancelling safely | last_forward=%d target=%d speed=%.2f m/s rpm=%.0f brake=%.2f effective_clutch=%.2f pedal_clutch=%.2f elapsed_s=%.2f",
+                    brake_neutral_last_forward_gear_, requested_gear_,
+                    std::fabs(current_speed), last_engine_rpm_,
+                    last_brake_sample_, last_effective_clutch_,
+                    last_driver_clutch_input_,
+                    brake_neutral_readback_updates_ / 60.0f);
                 logger(message);
             }
 
@@ -2217,6 +2273,7 @@ void Shifter::on_gear_update(
             requested_gear_ = 0;
             shift_purpose_ = ShiftPurpose::none;
             shift_wait_updates_ = 0.0f;
+            brake_downshift_step_pending_ = false;
             set_multi_shift_active(false, 0);
             if (coasting.is_in_gear_coasting())
                 coasting.stop_gear_coasting();
