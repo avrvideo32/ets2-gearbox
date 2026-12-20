@@ -567,7 +567,7 @@ float AdaptiveLearner::calculate_borrowed_cruise_rpm_floor_nudge(
     if (evidence_age > age_seconds_limit)
         return 0.0f;
 
-    const auto cargo_band = [](float mass)
+    const auto cargo_band = [](double mass)
     {
         if (mass < 5000.0f) return 0;
         if (mass < 15000.0f) return 1;

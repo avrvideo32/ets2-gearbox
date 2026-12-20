@@ -715,8 +715,8 @@ public:
         }
         else
         {
-            const float delta =
-                acceleration_mps2 - performance.quality_mean_acceleration_mps2;
+            const double delta =
+                static_cast<double>(acceleration_mps2) - performance.quality_mean_acceleration_mps2;
             performance.quality_mean_acceleration_mps2 += delta * 0.001;
             performance.acceleration_variance =
                 performance.acceleration_variance * 0.999 +
@@ -961,18 +961,18 @@ public:
         {
             const TruckGearPerformance& higher =
                 card.gear_performance[static_cast<std::size_t>(current_gear)][load][grade];
-            const float joint_confidence =
+            const double joint_confidence =
                 std::min(confidence(current), confidence(higher));
             if (joint_confidence >= 0.35f &&
                 matches_context(current, current_rpm) &&
                 matches_context(higher, higher_gear_landing_rpm))
             {
-                const float acceleration_advantage =
+                const double acceleration_advantage =
                     higher.quality_mean_acceleration_mps2 -
                     current.quality_mean_acceleration_mps2;
-                result.upshift_rpm_bias = std::clamp(
-                    -acceleration_advantage * 120.0f, -75.0f, 75.0f);
-                result.upshift_confidence = joint_confidence;
+                result.upshift_rpm_bias = static_cast<float>(std::clamp(
+                    -acceleration_advantage * 120.0, -75.0, 75.0));
+                result.upshift_confidence = static_cast<float>(joint_confidence);
                 result.upshift_samples =
                     std::min(current.quality_samples, higher.quality_samples);
             }
@@ -987,7 +987,7 @@ public:
         {
             const TruckGearPerformance& lower =
                 card.gear_performance[static_cast<std::size_t>(current_gear - 2)][load][grade];
-            const float joint_confidence =
+            const double joint_confidence =
                 std::min(confidence(current), confidence(lower));
             const bool current_gear_underperforming =
                 observed_acceleration_mps2 <
@@ -997,7 +997,7 @@ public:
                 matches_context(current, current_rpm) &&
                 matches_context(lower, lower_gear_landing_rpm))
             {
-                const float lower_gear_advantage =
+                const double lower_gear_advantage =
                     lower.quality_mean_acceleration_mps2 -
                     current.quality_mean_acceleration_mps2;
                 if (lower_gear_advantage > 0.10f)
@@ -1007,7 +1007,7 @@ public:
                             (current.quality_mean_acceleration_mps2 -
                              static_cast<double>(observed_acceleration_mps2)) * 50.0,
                         0.0, 100.0));
-                    result.downshift_confidence = joint_confidence;
+                    result.downshift_confidence = static_cast<float>(joint_confidence);
                     result.downshift_samples =
                         std::min(current.quality_samples, lower.quality_samples);
                 }

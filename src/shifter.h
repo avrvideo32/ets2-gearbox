@@ -217,6 +217,9 @@ private:
     float shift_wait_updates_ = 0.0f;
     float standstill_stable_updates_ = 0.0f;
     bool standstill_launch_correction_pending_ = false;
+    // Remembers service braking while moving so the launch-gear correction
+    // can finish after the driver releases the brake at a confirmed stop.
+    bool braking_to_stop_pending_ = false;
     bool standstill_neutral_seen_ = false;
     int standstill_launch_gear_ = 0;
     float standstill_launch_grace_updates_ = 0.0f;
