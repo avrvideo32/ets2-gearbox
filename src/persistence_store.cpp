@@ -109,38 +109,43 @@ std::string PersistenceStore::create_next_session_log_path() const
     if (error)
         return {};
 
-    for (const auto& entry : iterator)
+    const std::filesystem::directory_iterator end;
+    while (iterator != end)
     {
-        const std::wstring filename = entry.path().filename().native();
-        if (filename.size() <= 8u + 4u ||
-            filename.compare(0, 8, prefix) != 0 ||
-            filename.compare(filename.size() - 4u, 4u, suffix) != 0)
-            continue;
-
-        const std::size_t digits_begin = 8u;
-        const std::size_t digits_end = filename.size() - 4u;
-        std::uint64_t value = 0;
-        bool valid = true;
-        for (std::size_t index = digits_begin; index < digits_end; ++index)
+        const std::wstring filename = iterator->path().filename().native();
+        if (filename.size() > 8u + 4u &&
+            filename.compare(0, 8, prefix) == 0 &&
+            filename.compare(filename.size() - 4u, 4u, suffix) == 0)
         {
-            const wchar_t digit = filename[index];
-            if (digit < L'0' || digit > L'9')
+            const std::size_t digits_begin = 8u;
+            const std::size_t digits_end = filename.size() - 4u;
+            std::uint64_t value = 0;
+            bool valid = true;
+            for (std::size_t index = digits_begin; index < digits_end; ++index)
             {
-                valid = false;
-                break;
+                const wchar_t digit = filename[index];
+                if (digit < L'0' || digit > L'9')
+                {
+                    valid = false;
+                    break;
+                }
+                const unsigned number = static_cast<unsigned>(digit - L'0');
+                if (value > ((std::numeric_limits<std::uint64_t>::max)() - number) / 10u)
+                {
+                    valid = false;
+                    break;
+                }
+                value = value * 10u + number;
             }
-            const unsigned number = static_cast<unsigned>(digit - L'0');
-            if (value > ((std::numeric_limits<std::uint64_t>::max)() - number) / 10u)
-            {
-                valid = false;
-                break;
-            }
-            value = value * 10u + number;
+            if (valid)
+                maximum_existing_id = (std::max)(maximum_existing_id, value);
         }
-        if (valid)
-            maximum_existing_id = (std::max)(maximum_existing_id, value);
+
+        iterator.increment(error);
+        if (error)
+            return {};
     }
-    if (error || maximum_existing_id ==
+    if (maximum_existing_id ==
         (std::numeric_limits<std::uint64_t>::max)())
         return {};
 

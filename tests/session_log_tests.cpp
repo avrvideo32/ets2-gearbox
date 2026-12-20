@@ -62,6 +62,13 @@ int main()
                         std::filesystem::exists(second_path),
             "allocated names should be exclusively reserved");
 
+        ecodrive::PersistenceStore restarted_store(module_utf8, module_utf8);
+        const std::filesystem::path third_path =
+            ecodrive::native_path_from_utf8(
+                restarted_store.create_next_session_log_path());
+        passed &= check(third_path.filename() == L"ecodrive003.log",
+            "the next number should continue across PersistenceStore restarts");
+
         ecodrive::FileLogger logger;
         passed &= check(logger.open(first, 128, false),
             "session logger should open a reserved path without rotation");
