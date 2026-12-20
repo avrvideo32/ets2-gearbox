@@ -11366,6 +11366,8 @@ TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_witho
     // after ATS has timed out a downshift while reporting Neutral.
     for (int i = 0; i < 60; ++i)
         shifter.on_brake_sample(0.8f, config, 1.0f);
+    // The driver then releases the brake; recovery must remain latched.
+    shifter.on_brake_sample(0.0f, config, 1.0f);
 
     const auto update_neutral = [&](float speed)
     {
