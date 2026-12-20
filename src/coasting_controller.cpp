@@ -190,6 +190,13 @@ bool CoastingController::transition_sailing_phase(SailingPhase next, const char*
             reason_code && *reason_code ? reason_code : "sailing.transition.unspecified";
         ++sailing_transition_sequence_;
         sailing_phase_ = next;
+        if (next == SailingPhase::neutral_entry_pending ||
+            next == SailingPhase::completed ||
+            next == SailingPhase::aborted ||
+            next == SailingPhase::idle)
+        {
+            cruise_sailing_recovery_ = false;
+        }
     }
     return allowed;
 }
@@ -788,6 +795,7 @@ void CoastingController::on_neutralize_failed(InputDevice& input)
     cruise_active_seen_during_sailing_ = false;
     resume_cruise_after_restore_ = false;
     cruise_resume_wait_logged_ = false;
+    cruise_sailing_recovery_ = false;
     clear_cruise_sailing_ratio_snapshot();
     remembered_cruise_speed_ = 0.0f;
     neutral_entry_speed_ = 0.0f;
@@ -907,11 +915,13 @@ void CoastingController::start_restore_if_needed(InputDevice& input, int current
     // transaction or a Sequential, clutch-protected gear restore. Cruise
     // sailing can only enter restore from Neutral sailing, whose handoff
     // ownership is established by the Neutral acknowledgement.
-    const SailingPhase restore_phase = is_cruise_sailing()
+    const bool cruise_sailing_restore = is_cruise_sailing();
+    const SailingPhase restore_phase = cruise_sailing_restore
         ? SailingPhase::automatic_selection_pending
         : SailingPhase::gear_restore;
     if (!transition_sailing_phase(restore_phase, "sailing.restore.started"))
         return;
+    cruise_sailing_recovery_ = cruise_sailing_restore;
 
     // Keep the drivetrain disconnected while ETS2 Automatic owns selection.
     input.set_clutch_hold(!is_automatic_gearbox_handoff());
@@ -1948,6 +1958,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const float saved_neutral_entry_rpm = neutral_entry_rpm_;
     const bool saved_cruise_active_seen = cruise_active_seen_during_sailing_;
     const bool saved_resume_cruise = resume_cruise_after_restore_;
+    const bool saved_cruise_sailing_recovery = cruise_sailing_recovery_;
     const bool saved_cruise_resume_wait_logged = cruise_resume_wait_logged_;
     const PowertrainContext saved_ratio_snapshot =
         cruise_sailing_ratio_snapshot_;
@@ -2043,6 +2054,7 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
         neutral_entry_rpm_ = saved_neutral_entry_rpm;
         cruise_active_seen_during_sailing_ = saved_cruise_active_seen;
         resume_cruise_after_restore_ = saved_resume_cruise;
+        cruise_sailing_recovery_ = saved_cruise_sailing_recovery;
         cruise_resume_wait_logged_ = saved_cruise_resume_wait_logged;
         cruise_sailing_ratio_snapshot_ = saved_ratio_snapshot;
         cruise_sailing_ratio_snapshot_max_gear_ =
