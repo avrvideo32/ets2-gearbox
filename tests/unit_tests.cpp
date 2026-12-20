@@ -11420,9 +11420,7 @@ TEST_CASE(shifter_recovers_low_speed_neutral_after_brake_downshift_timeout_witho
     CHECK(coasting.is_restore_in_progress());
     CHECK_EQ(coasting.restore_target_gear(), 2);
     CHECK(!shifter.is_shift_in_progress());
-    CHECK_EQ(
-        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
-        SCS_RESULT_not_found);
+    CHECK(input.gear_commands_idle());
 }
 
 TEST_CASE(shifter_brake_tap_while_continuing_to_drive_does_not_latch_a_stop)
