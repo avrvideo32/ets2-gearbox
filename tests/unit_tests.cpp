@@ -16028,6 +16028,42 @@ TEST_CASE(input_device_gear_burst_validates_steps_and_serializes_clutch_press_ga
     CHECK(input.gear_commands_idle());
 }
 
+TEST_CASE(input_device_gear_down_burst_emits_geardown_pulses_and_preserves_clutch_release)
+{
+    const auto clock = std::make_shared<ManualTimeSource>();
+    InputDevice input;
+    input.set_time_source(clock);
+    CHECK(input.request_gear_burst(InputDevice::Command::gear_down, 3));
+    CHECK(input.is_clutch_held());
+
+    scs_input_event_t event{};
+    const scs_u32_t first = SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame;
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch PRESS
+
+    for (unsigned pulse = 0; pulse < 3; ++pulse)
+    {
+        clock->advance(std::chrono::milliseconds(25));
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u); // geardown PRESS
+        CHECK(event.value_bool.value != 0);
+        CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+        CHECK_EQ(event.input_index, 1u); // geardown RELEASE
+        CHECK_EQ(event.value_bool.value, 0);
+    }
+
+    CHECK(input.gear_burst_pulses_complete());
+    CHECK_EQ(input.gear_burst_emitted_press_count(), 3u);
+    CHECK(input.gear_burst_active());
+
+    input.complete_gear_burst();
+    input.set_clutch_hold(false);
+    CHECK_EQ(poll_input(input, event, first), SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 4u); // clutch RELEASE
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK(input.gear_commands_idle());
+}
+
 TEST_CASE(input_device_gear_burst_cancellation_preserves_an_emitted_gear_button_release)
 {
     const auto clock = std::make_shared<ManualTimeSource>();
