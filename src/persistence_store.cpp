@@ -87,7 +87,7 @@ std::string PersistenceStore::log_file_path() const
     return directory.empty() ? std::string{} : directory + "ecodrive.log";
 }
 
-std::string PersistenceStore::create_next_session_log_path() const
+std::string PersistenceStore::create_session_log_path() const
 {
     if (module_path_.empty())
         return {};
@@ -103,80 +103,39 @@ std::string PersistenceStore::create_next_session_log_path() const
     if (error || !std::filesystem::is_directory(log_directory, error) || error)
         return {};
 
-    constexpr wchar_t prefix[] = L"ecodrive";
-    constexpr wchar_t suffix[] = L".log";
-    std::uint64_t maximum_existing_id = 0;
-    const auto scan_directory = [&](const std::filesystem::path& directory) -> bool
-    {
-        std::error_code scan_error;
-        std::filesystem::directory_iterator iterator(directory, scan_error);
-        if (scan_error)
-            return false;
+    SYSTEMTIME local_time{};
+    GetLocalTime(&local_time);
 
-        const std::filesystem::directory_iterator end;
-        while (iterator != end)
-        {
-            const std::wstring filename = iterator->path().filename().native();
-            if (filename.size() > 8u + 4u &&
-                filename.compare(0, 8, prefix) == 0 &&
-                filename.compare(filename.size() - 4u, 4u, suffix) == 0)
-            {
-                const std::size_t digits_begin = 8u;
-                const std::size_t digits_end = filename.size() - 4u;
-                std::uint64_t value = 0;
-                bool valid = true;
-                for (std::size_t index = digits_begin; index < digits_end; ++index)
-                {
-                    const wchar_t digit = filename[index];
-                    if (digit < L'0' || digit > L'9')
-                    {
-                        valid = false;
-                        break;
-                    }
-                    const unsigned number = static_cast<unsigned>(digit - L'0');
-                    if (value > ((std::numeric_limits<std::uint64_t>::max)() - number) / 10u)
-                    {
-                        valid = false;
-                        break;
-                    }
-                    value = value * 10u + number;
-                }
-                if (valid)
-                    maximum_existing_id = (std::max)(maximum_existing_id, value);
-            }
-
-            iterator.increment(scan_error);
-            if (scan_error)
-                return false;
-        }
-        return true;
-    };
-
-    // Also recognize the old root-level ecodriveNN.log convention so the
-    // first session written into logs/ continues the user's existing sequence.
-    if (!scan_directory(module_directory) || !scan_directory(log_directory))
-        return {};
-    if (maximum_existing_id ==
-        (std::numeric_limits<std::uint64_t>::max)())
+    wchar_t timestamp[64]{};
+    const int timestamp_length = swprintf_s(
+        timestamp, _countof(timestamp),
+        L"ecodrive_%04u%02u%02u_%02u%02u%02u_%03u",
+        static_cast<unsigned>(local_time.wYear),
+        static_cast<unsigned>(local_time.wMonth),
+        static_cast<unsigned>(local_time.wDay),
+        static_cast<unsigned>(local_time.wHour),
+        static_cast<unsigned>(local_time.wMinute),
+        static_cast<unsigned>(local_time.wSecond),
+        static_cast<unsigned>(local_time.wMilliseconds));
+    if (timestamp_length <= 0)
         return {};
 
-    std::uint64_t candidate_id = maximum_existing_id + 1u;
-    for (;;)
+    // CREATE_NEW guarantees uniqueness even if two sessions start in the
+    // same millisecond or a user retains a log from an earlier year.
+    for (unsigned collision = 0; collision < 10000u; ++collision)
     {
-        std::wstring digits = std::to_wstring(candidate_id);
-        if (digits.size() < 3u)
-            digits.insert(0, 3u - digits.size(), L'0');
-        const std::filesystem::path candidate =
-            log_directory / (std::wstring(prefix) + digits + suffix);
+        wchar_t filename[96]{};
+        const int filename_length = collision == 0
+            ? swprintf_s(filename, _countof(filename), L"%s.log", timestamp)
+            : swprintf_s(filename, _countof(filename), L"%s_%03u.log",
+                timestamp, collision);
+        if (filename_length <= 0)
+            return {};
 
+        const std::filesystem::path candidate = log_directory / filename;
         HANDLE reserved = CreateFileW(
-            candidate.c_str(),
-            GENERIC_WRITE,
-            0,
-            nullptr,
-            CREATE_NEW,
-            FILE_ATTRIBUTE_NORMAL,
-            nullptr);
+            candidate.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
         if (reserved != INVALID_HANDLE_VALUE)
         {
             CloseHandle(reserved);
@@ -187,10 +146,8 @@ std::string PersistenceStore::create_next_session_log_path() const
         if (last_error != ERROR_FILE_EXISTS &&
             last_error != ERROR_ALREADY_EXISTS)
             return {};
-        if (candidate_id == (std::numeric_limits<std::uint64_t>::max)())
-            return {};
-        ++candidate_id;
     }
+    return {};
 }
 
 std::string PersistenceStore::learning_path_for_id(const std::string& id) const

@@ -3275,7 +3275,7 @@ void Telemetry::open_file_log(
     }
 
     constexpr std::uint64_t MAXIMUM_SESSION_LOG_BYTES = 32ull * 1024ull * 1024ull;
-    const std::string path = persistence_store_.create_next_session_log_path();
+    const std::string path = persistence_store_.create_session_log_path();
     if (path.empty())
     {
         if (log_)

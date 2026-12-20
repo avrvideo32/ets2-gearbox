@@ -49,42 +49,57 @@ int main()
 
     {
         ecodrive::PersistenceStore store(module_utf8, module_utf8);
-        const std::string first = store.create_next_session_log_path();
-        const std::string second = store.create_next_session_log_path();
+        const std::string first = store.create_session_log_path();
+        const std::string second = store.create_session_log_path();
         const std::filesystem::path first_path =
             ecodrive::native_path_from_utf8(first);
         const std::filesystem::path second_path =
             ecodrive::native_path_from_utf8(second);
 
+        const auto has_timestamp_name = [](const std::filesystem::path& path)
+        {
+            const std::wstring name = path.filename().native();
+            return name.size() == 8u + 1u + 8u + 1u + 6u + 1u + 3u + 4u &&
+                name.compare(0, 9, L"ecodrive_") == 0 &&
+                name[name.size() - 4u] == L'.' &&
+                name.compare(name.size() - 3u, 3u, L"log") == 0;
+        };
+
         passed &= check(!first.empty() && !second.empty(),
             "session log paths should be allocated");
         passed &= check(first_path.parent_path().filename() == L"logs",
             "session logs should be placed in a logs directory");
-        passed &= check(first_path.filename() == L"ecodrive018.log",
-            "first new session should continue after legacy ecodrive17.log");
-        passed &= check(second_path.filename() == L"ecodrive019.log",
-            "next session should increment the unique number");
+        passed &= check(has_timestamp_name(first_path) &&
+                        has_timestamp_name(second_path),
+            "session log names should contain date, time and milliseconds");
+        passed &= check(first_path != second_path,
+            "sessions created in the same millisecond must not collide");
         passed &= check(std::filesystem::exists(first_path) &&
                         std::filesystem::exists(second_path),
             "allocated names should be exclusively reserved");
 
         ecodrive::PersistenceStore restarted_store(module_utf8, module_utf8);
+        std::filesystem::remove(first_path);
+        std::filesystem::remove(second_path);
+        std::filesystem::remove(legacy_log);
         const std::filesystem::path third_path =
             ecodrive::native_path_from_utf8(
-                restarted_store.create_next_session_log_path());
-        passed &= check(third_path.filename() == L"ecodrive020.log",
-            "the next number should continue across PersistenceStore restarts");
+                restarted_store.create_session_log_path());
+        passed &= check(has_timestamp_name(third_path),
+            "new session filenames must not depend on existing logs");
+        passed &= check(std::filesystem::exists(third_path),
+            "new timestamped session log should be exclusively reserved");
 
         ecodrive::FileLogger logger;
-        passed &= check(logger.open(first, 128, false),
+        passed &= check(logger.open(third_path.u8string(), 128, false),
             "session logger should open a reserved path without rotation");
         const std::string oversized_line(100, 'x');
         passed &= check(!logger.write(oversized_line.c_str()),
             "session logger should stop at its size cap rather than rotate");
-        passed &= check(!std::filesystem::exists(first_path.string() + ".previous"),
+        passed &= check(!std::filesystem::exists(third_path.string() + ".previous"),
             "a session log must not create a previous-generation file");
         logger.close();
-        passed &= check(std::filesystem::exists(first_path),
+        passed &= check(std::filesystem::exists(third_path),
             "closing a session should preserve its single log file");
     }
 
