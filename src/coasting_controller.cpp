@@ -1541,6 +1541,39 @@ void CoastingController::update_automatic_handoff_diagnostics(
 
     automatic_gearbox_diagnostic_updates_ -= DIAGNOSTIC_INTERVAL_UPDATES;
 
+    if (is_brake_automatic_handoff())
+    {
+        const bool automatic_toggle_emitted =
+            input.gearbox_mode_toggle_press_count() >
+            brake_automatic_entry_toggle_sequence_;
+        const bool sequential_toggle_emitted =
+            sailing_phase_ == SailingPhase::brake_automatic_return_pending &&
+            input.gearbox_mode_toggle_press_count() >
+                brake_automatic_return_toggle_sequence_;
+        const char* phase =
+            sailing_phase_ == SailingPhase::brake_automatic_entry_pending
+                ? "waiting_for_Automatic_toggle"
+                : (sailing_phase_ == SailingPhase::brake_automatic
+                    ? "Automatic_active_until_throttle"
+                    : "waiting_for_Sequential_toggle");
+        const char* toggle_state =
+            sailing_phase_ == SailingPhase::brake_automatic_entry_pending
+                ? (automatic_toggle_emitted ? "emitted" :
+                   (input.is_gearbox_mode_toggle_pending() ? "queued" : "not_queued"))
+                : (sailing_phase_ == SailingPhase::brake_automatic_return_pending
+                    ? (sequential_toggle_emitted ? "emitted" :
+                       (input.is_gearbox_mode_toggle_pending() ? "queued" : "not_queued"))
+                    : "emitted");
+        char message[320];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: braking Automatic handoff | elapsed %.1fs | phase %s | gear %d | speed %.2f m/s | mode toggle %s",
+            automatic_gearbox_wait_updates_ / 60.0f,
+            phase, current_gear, std::fabs(current_speed), toggle_state);
+        logger(message);
+        return;
+    }
+
     const bool transemi_emitted =
         input.gearbox_mode_toggle_press_count() >
         automatic_gearbox_toggle_sequence_;
