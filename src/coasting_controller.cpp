@@ -30,10 +30,7 @@ bool request_gearbox_mode_toggle_until_emitted(
     const char* waiting_message)
 {
     if (input.gearbox_mode_toggle_press_count() > previous_press_count)
-    {
-        wait_logged = false;
         return true;
-    }
 
     const bool queued =
         input.request_command(InputDevice::Command::gearbox_mode_toggle);
