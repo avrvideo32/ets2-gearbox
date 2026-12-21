@@ -18,7 +18,7 @@ constexpr float COAST_DOWNSHIFT_FALLBACK_RATIO = 1.20f;
 constexpr unsigned MAX_NEUTRAL_RESTORE_FAILURES = 3;
 constexpr float NEUTRAL_RESTORE_RETRY_DELAY_UPDATES = 60.0f;
 constexpr float BRAKE_AUTOMATIC_MIN_SPEED_MPS = 5.0f;
-constexpr float BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES = 6.0f;
+constexpr float BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES = 3.0f;
 
 bool request_gearbox_mode_toggle_until_emitted(
     InputDevice& input,
