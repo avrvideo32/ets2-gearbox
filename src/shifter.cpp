@@ -994,7 +994,18 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
                 driver_clutch_input >= 0.0f && driver_clutch_input <= 1.0f
             ? driver_clutch_input
             : -1.0f;
-    if (coasting.is_automatic_gearbox_handoff() ||
+    // Use the physical accelerator pedal for handoff exit decisions. ATS can
+    // briefly report rev-match/cruise torque with the pedal fully released.
+    const float driver_throttle_input =
+        driver_throttle_available && std::isfinite(driver_throttle) &&
+                driver_throttle >= 0.0f && driver_throttle <= 1.0f
+            ? driver_throttle
+            : t;
+
+    coasting.update_brake_automatic_handoff(
+        input, driver_throttle_input, config, logger);
+    if (coasting.is_brake_automatic_handoff() ||
+        coasting.is_automatic_gearbox_handoff() ||
         coasting.is_cruise_resume_pending())
     {
         // Do not reopen ordinary shifting between the return-to-Sequential
@@ -1009,15 +1020,29 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
 
     const bool effective_power_request = t > THROTTLE_RELEASE_THRESHOLD;
     const bool manual_brake_active = is_brake_active();
-    // Use the physical accelerator pedal for driver-intent decisions. ATS can
-    // briefly report rev-match/engine torque as simulated throttle even while
-    // the pedal is released; fall back to the effective channel only when the
-    // optional pedal channel is genuinely unavailable.
-    const float driver_throttle_input =
-        driver_throttle_available && std::isfinite(driver_throttle) &&
-                driver_throttle >= 0.0f && driver_throttle <= 1.0f
-            ? driver_throttle
-            : t;
+
+    // On sustained heavy service braking, delegate ratio selection to ATS.
+    // The Automatic handoff is independent of neutral coasting: no Neutral,
+    // clutch hold or geardrive command is used, and it remains active through
+    // brake release/standstill until the driver physically reapplies throttle.
+    const bool brake_handoff_entry_ready =
+        coasting.should_start_brake_automatic_handoff(
+            last_brake_sample_, driver_throttle_input, g, s,
+            shift_in_progress_ || !input.gear_commands_idle() ||
+                input.gear_burst_active() || coasting.is_restore_in_progress(),
+            config, elapsed_updates);
+    if (brake_handoff_entry_ready &&
+        coasting.start_brake_automatic_handoff(input, g, config, logger))
+    {
+        coasting.update_brake_automatic_handoff(
+            input, driver_throttle_input, config, logger);
+        standstill_stable_updates_ = 0.0f;
+        standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
+        standstill_launch_gear_ = 0;
+        standstill_launch_grace_updates_ = 0.0f;
+        return;
+    }
     // Clear the latched brake-stop request only for a real accelerator-pedal
     // input. Effective torque can remain non-zero from cruise/engine control
     // even while the driver's physical throttle pedal is released.
@@ -2407,6 +2432,15 @@ void Shifter::on_gear_update(
 
     if (coasting.is_automatic_gearbox_handoff())
     {
+        if (coasting.is_brake_automatic_handoff())
+        {
+            // In-place Automatic braking keeps its own selected ratio. This
+            // is not a Neutral recovery, so do not validate or correct it.
+            if (g > 0)
+                coasting.set_remembered_gear(g);
+            return;
+        }
+
         if (g > 0 &&
             coasting.accept_automatic_gear_selection(
                 input, g, effective_max_gear, current_speed,
