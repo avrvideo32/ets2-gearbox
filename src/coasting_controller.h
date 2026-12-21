@@ -100,6 +100,13 @@ public:
                sailing_phase_ == SailingPhase::brake_automatic_return_pending;
     }
 
+    // True while heavy braking has passed the entry gates and its short
+    // debounce is accumulating, before the Automatic mode toggle is allowed.
+    bool is_brake_automatic_handoff_qualifying() const noexcept
+    {
+        return brake_automatic_entry_updates_ > 0.0f;
+    }
+
     bool should_start_brake_automatic_handoff(
         float brake_level, float driver_throttle, int current_gear,
         float current_speed, bool shift_in_progress,
