@@ -3298,6 +3298,8 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK_NEAR(config.cruise_economy_min_rpm, 1000.0f, 0.001f);
     CHECK(config.adaptive_learning_enabled);
     CHECK(config.brake_downshift_enabled);
+    CHECK(config.brake_automatic_handoff_enabled);
+    CHECK_NEAR(config.brake_automatic_handoff_threshold, 0.65f, 0.001f);
     CHECK(config.grade_detection_enabled);
     CHECK(config.retarder_downshift_enabled);
     CHECK(config.speed_limit_awareness_enabled);
@@ -3456,6 +3458,8 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
         "load_downshift_rpm=100\n"
         "cruise_economy_min_rpm=3000\n"
         "brake_downshift_threshold=0\n"
+        "brake_automatic_handoff_enabled=false\n"
+        "brake_automatic_handoff_threshold=0\n"
         "trip_summary_interval_minutes=999\n");
 
     CHECK(config.load_from_stream(input));
@@ -3480,6 +3484,8 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
     CHECK_NEAR(config.load_downshift_rpm, 500.0f, 0.001f);
     CHECK_NEAR(config.cruise_economy_min_rpm, 1200.0f, 0.001f);
     CHECK_NEAR(config.brake_downshift_threshold, 0.05f, 0.001f);
+    CHECK(!config.brake_automatic_handoff_enabled);
+    CHECK_NEAR(config.brake_automatic_handoff_threshold, 0.30f, 0.001f);
     CHECK_EQ(config.trip_summary_interval_minutes, 120u);
 }
 
