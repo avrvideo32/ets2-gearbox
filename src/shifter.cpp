@@ -1025,16 +1025,70 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // The Automatic handoff is independent of neutral coasting: no Neutral,
     // clutch hold or geardrive command is used, and it remains active through
     // brake release/standstill until the driver physically reapplies throttle.
+    // A brake downshift can leave ATS reporting Neutral while its last
+    // sequential gear command is already released. In that one narrowly
+    // identified state, use the preserved last forward gear to qualify the
+    // Automatic handoff and treat the idle input boundary as safe even though
+    // telemetry has not acknowledged the requested forward gear.
+    const bool brake_neutral_handoff_boundary =
+        g == 0 &&
+        brake_neutral_readback_pending_ &&
+        shift_in_progress_ &&
+        shift_purpose_ == ShiftPurpose::brake_downshift &&
+        brake_neutral_last_forward_gear_ > 1 &&
+        input.gear_commands_idle() &&
+        !input.gear_burst_active() &&
+        !multi_gear_burst_ &&
+        !multi_gear_burst_clutch_owned_;
+    const int brake_handoff_reference_gear =
+        brake_neutral_handoff_boundary
+            ? brake_neutral_last_forward_gear_
+            : g;
     const bool brake_handoff_shift_busy =
-        shift_in_progress_ || !input.gear_commands_idle() ||
-        input.gear_burst_active() || coasting.is_restore_in_progress();
+        (shift_in_progress_ && !brake_neutral_handoff_boundary) ||
+        !input.gear_commands_idle() ||
+        input.gear_burst_active() ||
+        coasting.is_restore_in_progress();
     const bool brake_handoff_entry_ready =
         coasting.should_start_brake_automatic_handoff(
-            last_brake_sample_, driver_throttle_input, g, s,
+            last_brake_sample_, driver_throttle_input,
+            brake_handoff_reference_gear, s,
             brake_handoff_shift_busy, config, elapsed_updates);
     if (brake_handoff_entry_ready &&
-        coasting.start_brake_automatic_handoff(input, g, config, logger))
+        coasting.start_brake_automatic_handoff(
+            input, brake_handoff_reference_gear, config, logger))
     {
+        if (brake_neutral_handoff_boundary)
+        {
+            // Do not wait for the missing forward-gear acknowledgement: ATS
+            // has remained in Neutral during a confirmed brake downshift, and
+            // the command queue is idle. Cancel that Sequential transaction
+            // before Automatic takes over ratio selection.
+            input.cancel_gear_command();
+            reset_multi_gear_burst_state();
+            shift_in_progress_ = false;
+            requested_gear_ = 0;
+            shift_purpose_ = ShiftPurpose::none;
+            shift_wait_updates_ = 0.0f;
+            set_multi_shift_active(false, 0);
+            brake_neutral_readback_pending_ = false;
+            brake_neutral_last_forward_gear_ = 0;
+            brake_neutral_readback_updates_ = 0.0f;
+            learner.cancel_observation();
+
+            if (config.shift_logging && logger)
+            {
+                char message[224];
+                std::snprintf(
+                    message, sizeof(message),
+                    "EcoDrive: brake downshift Neutral handoff | cancelled Sequential %d -> %d; ATS Automatic takes over at %.2f m/s",
+                    brake_handoff_reference_gear,
+                    brake_handoff_reference_gear - 1,
+                    std::fabs(s));
+                logger(message);
+            }
+        }
+
         coasting.update_brake_automatic_handoff(
             input, driver_throttle_input, config, logger);
         standstill_stable_updates_ = 0.0f;
