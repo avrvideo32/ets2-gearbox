@@ -17,7 +17,9 @@ constexpr float COAST_DOWNSHIFT_RPM_MARGIN = 200.0f;
 constexpr float COAST_DOWNSHIFT_FALLBACK_RATIO = 1.20f;
 constexpr unsigned MAX_NEUTRAL_RESTORE_FAILURES = 3;
 constexpr float NEUTRAL_RESTORE_RETRY_DELAY_UPDATES = 60.0f;
-constexpr float BRAKE_AUTOMATIC_MIN_SPEED_MPS = 5.0f;
+// Low enough to catch a brake takeover after an in-flight coast downshift,
+// while still requiring a rolling truck and a forward gear above first.
+constexpr float BRAKE_AUTOMATIC_MIN_SPEED_MPS = 2.0f;
 constexpr float BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES = 3.0f;
 
 bool request_gearbox_mode_toggle_until_emitted(
