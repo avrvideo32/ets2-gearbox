@@ -1025,17 +1025,33 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // The Automatic handoff is independent of neutral coasting: no Neutral,
     // clutch hold or geardrive command is used, and it remains active through
     // brake release/standstill until the driver physically reapplies throttle.
+    const bool brake_handoff_shift_busy =
+        shift_in_progress_ || !input.gear_commands_idle() ||
+        input.gear_burst_active() || coasting.is_restore_in_progress();
     const bool brake_handoff_entry_ready =
         coasting.should_start_brake_automatic_handoff(
             last_brake_sample_, driver_throttle_input, g, s,
-            shift_in_progress_ || !input.gear_commands_idle() ||
-                input.gear_burst_active() || coasting.is_restore_in_progress(),
-            config, elapsed_updates);
+            brake_handoff_shift_busy, config, elapsed_updates);
     if (brake_handoff_entry_ready &&
         coasting.start_brake_automatic_handoff(input, g, config, logger))
     {
         coasting.update_brake_automatic_handoff(
             input, driver_throttle_input, config, logger);
+        standstill_stable_updates_ = 0.0f;
+        standstill_launch_correction_pending_ = false;
+        standstill_neutral_seen_ = false;
+        standstill_launch_gear_ = 0;
+        standstill_launch_grace_updates_ = 0.0f;
+        return;
+    }
+
+    // Reserve the current forward gear for the brief heavy-brake debounce.
+    // Without this hold, the first update can issue a Sequential geardown
+    // before the three-update Automatic handoff qualification has matured;
+    // that shift may pass through Neutral before transemi can be emitted.
+    if (coasting.is_brake_automatic_handoff_qualifying() &&
+        !brake_handoff_shift_busy)
+    {
         standstill_stable_updates_ = 0.0f;
         standstill_launch_correction_pending_ = false;
         standstill_neutral_seen_ = false;
