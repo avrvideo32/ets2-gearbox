@@ -284,7 +284,7 @@ bool CoastingController::should_start_brake_automatic_handoff(
         !is_automatic_gearbox_handoff() &&
         !is_restore_in_progress() &&
         !in_gear_coasting_ &&
-        current_gear > 1,
+        current_gear > 1 &&
         std::isfinite(current_speed) &&
         std::fabs(current_speed) >= BRAKE_AUTOMATIC_MIN_SPEED_MPS &&
         std::isfinite(brake_level) &&
