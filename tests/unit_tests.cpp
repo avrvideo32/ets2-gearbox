@@ -5764,8 +5764,23 @@ TEST_CASE(shifter_enters_automatic_handoff_at_rolling_crawl_before_brake_downshi
     const PowertrainContext context = standard_powertrain();
 
     // Reproduce the failed log boundary: 5th gear, 4.78 m/s, strong brake,
-    // released accelerator, and no active plugin shift.
+    // released accelerator, and no active plugin shift. The first two
+    // debounce updates must hold the gear rather than issue 5->4.
     shifter.on_brake_sample(0.90f, config, 3.0f);
+    scs_input_event_t event{};
+    for (int i = 0; i < 2; ++i)
+    {
+        shifter.update_automatic_shifter(
+            input, 5, 1028.0f, 4.78f, -2.60f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 1, 0.0f, true);
+        CHECK(!coasting.is_brake_automatic_handoff());
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_not_found);
+    }
+
     shifter.update_automatic_shifter(
         input, 5, 1028.0f, 4.78f, -2.60f, 0.0f, 0.0f,
         false, 0.0f, false, 1, false, 6,
@@ -5776,7 +5791,6 @@ TEST_CASE(shifter_enters_automatic_handoff_at_rolling_crawl_before_brake_downshi
     CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_entry_pending);
     CHECK(!coasting.is_restore_in_progress());
 
-    scs_input_event_t event{};
     CHECK_EQ(
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
