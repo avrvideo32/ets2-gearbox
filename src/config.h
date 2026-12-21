@@ -65,6 +65,8 @@ public:
     // Braking Assistance
     bool brake_downshift_enabled;
     float brake_downshift_threshold;
+    bool brake_automatic_handoff_enabled;
+    float brake_automatic_handoff_threshold;
 
     // Advanced Game Engine Powertrain Features
     bool grade_detection_enabled;

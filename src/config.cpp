@@ -121,6 +121,8 @@ void Config::set_defaults()
     adaptive_learning_enabled = true;
     brake_downshift_enabled = true;
     brake_downshift_threshold = 0.15f;
+    brake_automatic_handoff_enabled = true;
+    brake_automatic_handoff_threshold = 0.65f;
     grade_detection_enabled = true;
     retarder_downshift_enabled = true;
     load_adaptive_shifting_enabled = true;
@@ -181,7 +183,9 @@ bool Config::write_default_file(const char* path, scs_log_t log)
              << "cruise_economy_min_rpm=1000\n"
              << "adaptive_learning_enabled=true\n\n"
              << "brake_downshift_enabled=true\n"
-             << "brake_downshift_threshold=0.15\n\n"
+             << "brake_downshift_threshold=0.15\n"
+             << "brake_automatic_handoff_enabled=true\n"
+             << "brake_automatic_handoff_threshold=0.65\n\n"
              << "grade_detection_enabled=true\n"
              << "retarder_downshift_enabled=true\n"
              << "load_adaptive_shifting_enabled=true\n"
@@ -534,6 +538,8 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
         else if (key == "adaptive_learning_enabled") parse_checked(parse_bool(value, adaptive_learning_enabled), key);
         else if (key == "brake_downshift_enabled") parse_checked(parse_bool(value, brake_downshift_enabled), key);
         else if (key == "brake_downshift_threshold") parse_checked(parse_float(value, brake_downshift_threshold), key);
+        else if (key == "brake_automatic_handoff_enabled") parse_checked(parse_bool(value, brake_automatic_handoff_enabled), key);
+        else if (key == "brake_automatic_handoff_threshold") parse_checked(parse_float(value, brake_automatic_handoff_threshold), key);
         else if (key == "grade_detection_enabled") parse_checked(parse_bool(value, grade_detection_enabled), key);
         else if (key == "retarder_downshift_enabled") parse_checked(parse_bool(value, retarder_downshift_enabled), key);
         else if (key == "load_adaptive_shifting_enabled") parse_checked(parse_bool(value, load_adaptive_shifting_enabled), key);
@@ -684,6 +690,7 @@ bool Config::load_from_stream(std::istream& stream, scs_log_t log)
     clamp_float("load_downshift_rpm", load_downshift_rpm, 500.0f, 2000.0f);
     clamp_float("cruise_economy_min_rpm", cruise_economy_min_rpm, 950.0f, 1200.0f);
     clamp_float("brake_downshift_threshold", brake_downshift_threshold, 0.05f, 1.0f);
+    clamp_float("brake_automatic_handoff_threshold", brake_automatic_handoff_threshold, 0.30f, 1.0f);
     clamp_unsigned("trip_summary_interval_minutes", trip_summary_interval_minutes, 0u, 120u);
     clamp_unsigned("telemetry_trace_max_file_mb", telemetry_trace_max_file_mb, 1u, 64u);
 

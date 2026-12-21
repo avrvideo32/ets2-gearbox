@@ -17,6 +17,28 @@ constexpr float COAST_DOWNSHIFT_RPM_MARGIN = 200.0f;
 constexpr float COAST_DOWNSHIFT_FALLBACK_RATIO = 1.20f;
 constexpr unsigned MAX_NEUTRAL_RESTORE_FAILURES = 3;
 constexpr float NEUTRAL_RESTORE_RETRY_DELAY_UPDATES = 60.0f;
+constexpr float BRAKE_AUTOMATIC_MIN_SPEED_MPS = 5.0f;
+constexpr float BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES = 3.0f;
+
+bool request_gearbox_mode_toggle_until_emitted(
+    InputDevice& input,
+    std::uint64_t previous_press_count,
+    bool& wait_logged,
+    const Config& config,
+    const std::function<void(const char*)>& logger,
+    const char* queued_message,
+    const char* waiting_message)
+{
+    if (input.gearbox_mode_toggle_press_count() > previous_press_count)
+        return true;
+
+    const bool queued =
+        input.request_command(InputDevice::Command::gearbox_mode_toggle);
+    if (!wait_logged && config.shift_logging && logger)
+        logger(queued ? queued_message : waiting_message);
+    wait_logged = true;
+    return false;
+}
 
 float safe_coast_landing_rpm_limit(const PowertrainContext& context)
 {
@@ -137,7 +159,8 @@ bool CoastingController::transition_sailing_phase(SailingPhase next, const char*
     case SailingPhase::idle:
         allowed = next == SailingPhase::neutral_entry_pending ||
                   next == SailingPhase::gear_restore ||
-                  next == SailingPhase::post_neutral_recovery;
+                  next == SailingPhase::post_neutral_recovery ||
+                  next == SailingPhase::brake_automatic_entry_pending;
         break;
     case SailingPhase::neutral_entry_pending:
         allowed = next == SailingPhase::neutral_sailing ||
@@ -169,16 +192,32 @@ bool CoastingController::transition_sailing_phase(SailingPhase next, const char*
     case SailingPhase::post_neutral_recovery:
         allowed = next == SailingPhase::neutral_entry_pending ||
                   next == SailingPhase::completed ||
+                  next == SailingPhase::aborted ||
+                  next == SailingPhase::brake_automatic_entry_pending;
+        break;
+    case SailingPhase::brake_automatic_entry_pending:
+        allowed = next == SailingPhase::brake_automatic ||
+                  next == SailingPhase::brake_automatic_return_pending ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::brake_automatic:
+        allowed = next == SailingPhase::brake_automatic_return_pending ||
+                  next == SailingPhase::aborted;
+        break;
+    case SailingPhase::brake_automatic_return_pending:
+        allowed = next == SailingPhase::completed ||
                   next == SailingPhase::aborted;
         break;
     case SailingPhase::completed:
         allowed = next == SailingPhase::neutral_entry_pending ||
-                  next == SailingPhase::gear_restore;
+                  next == SailingPhase::gear_restore ||
+                  next == SailingPhase::brake_automatic_entry_pending;
         break;
     case SailingPhase::aborted:
         allowed = next == SailingPhase::idle ||
                   next == SailingPhase::neutral_entry_pending ||
-                  next == SailingPhase::gear_restore;
+                  next == SailingPhase::gear_restore ||
+                  next == SailingPhase::brake_automatic_entry_pending;
         break;
     }
 
@@ -228,6 +267,147 @@ void CoastingController::set_post_neutral_recovery(bool v)
     }
     // A caller clearing the post-neutral gate must not discard a cruise
     // resume that is still waiting for the input device to accept its key.
+}
+
+bool CoastingController::should_start_brake_automatic_handoff(
+    float brake_level,
+    float driver_throttle,
+    int current_gear,
+    float current_speed,
+    bool shift_in_progress,
+    const Config& config,
+    float elapsed_updates)
+{
+    const bool eligible =
+        config.brake_automatic_handoff_enabled &&
+        can_start_sailing_from_current_phase() &&
+        !is_automatic_gearbox_handoff() &&
+        !is_restore_in_progress() &&
+        !in_gear_coasting_ &&
+        !shift_in_progress &&
+        current_gear > 1 &&
+        std::isfinite(current_speed) &&
+        std::fabs(current_speed) >= BRAKE_AUTOMATIC_MIN_SPEED_MPS &&
+        std::isfinite(brake_level) &&
+        brake_level >= config.brake_automatic_handoff_threshold &&
+        std::isfinite(driver_throttle) &&
+        driver_throttle >= 0.0f &&
+        driver_throttle <= THROTTLE_RELEASE_THRESHOLD;
+
+    if (!eligible)
+    {
+        brake_automatic_entry_updates_ = 0.0f;
+        return false;
+    }
+
+    const float elapsed = std::isfinite(elapsed_updates)
+        ? std::clamp(elapsed_updates, 0.0f, 300.0f)
+        : 0.0f;
+    brake_automatic_entry_updates_ = std::min(
+        BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES,
+        brake_automatic_entry_updates_ + elapsed);
+    return brake_automatic_entry_updates_ >=
+           BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES;
+}
+
+bool CoastingController::start_brake_automatic_handoff(
+    InputDevice& input,
+    int current_gear,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (!config.brake_automatic_handoff_enabled ||
+        current_gear <= 1 ||
+        !can_start_sailing_from_current_phase() ||
+        is_automatic_gearbox_handoff() ||
+        is_restore_in_progress() ||
+        in_gear_coasting_)
+        return false;
+
+    remembered_gear_ = current_gear;
+    brake_automatic_entry_toggle_sequence_ =
+        input.gearbox_mode_toggle_press_count();
+    brake_automatic_return_toggle_sequence_ = 0;
+    brake_automatic_return_requested_ = false;
+    brake_automatic_wait_logged_ = false;
+    brake_automatic_entry_updates_ = 0.0f;
+
+    if (!transition_sailing_phase(
+            SailingPhase::brake_automatic_entry_pending,
+            "brake_automatic.entry.requested"))
+        return false;
+
+    request_gearbox_mode_toggle_until_emitted(
+        input, brake_automatic_entry_toggle_sequence_,
+        brake_automatic_wait_logged_, config, logger,
+        "EcoDrive: heavy braking -> queued transemi to Automatic; remain Automatic until throttle is applied.",
+        "EcoDrive: heavy-braking Automatic handoff is waiting for the semantic input device.");
+    return true;
+}
+
+void CoastingController::update_brake_automatic_handoff(
+    InputDevice& input,
+    float driver_throttle,
+    const Config& config,
+    const std::function<void(const char*)>& logger)
+{
+    if (!is_brake_automatic_handoff())
+        return;
+
+    if (std::isfinite(driver_throttle) &&
+        driver_throttle > THROTTLE_RELEASE_THRESHOLD)
+        brake_automatic_return_requested_ = true;
+
+    if (sailing_phase_ == SailingPhase::brake_automatic_entry_pending)
+    {
+        if (!request_gearbox_mode_toggle_until_emitted(
+                input, brake_automatic_entry_toggle_sequence_,
+                brake_automatic_wait_logged_, config, logger,
+                "EcoDrive: heavy-braking Automatic selection queued.",
+                "EcoDrive: heavy-braking Automatic selection waits for the semantic input device."))
+            return;
+
+        if (!transition_sailing_phase(
+                SailingPhase::brake_automatic,
+                "brake_automatic.mode_toggle.emitted"))
+            return;
+
+        if (config.shift_logging && logger)
+            logger("EcoDrive: Automatic handoff active for braking; Sequential shifting is suspended until driver throttle.");
+    }
+
+    if (sailing_phase_ == SailingPhase::brake_automatic &&
+        brake_automatic_return_requested_)
+    {
+        brake_automatic_return_toggle_sequence_ =
+            input.gearbox_mode_toggle_press_count();
+        brake_automatic_wait_logged_ = false;
+        if (!transition_sailing_phase(
+                SailingPhase::brake_automatic_return_pending,
+                "brake_automatic.sequential_return.requested"))
+            return;
+    }
+
+    if (sailing_phase_ == SailingPhase::brake_automatic_return_pending)
+    {
+        if (!request_gearbox_mode_toggle_until_emitted(
+                input, brake_automatic_return_toggle_sequence_,
+                brake_automatic_wait_logged_, config, logger,
+                "EcoDrive: throttle detected -> queued return to Sequential.",
+                "EcoDrive: return to Sequential waits for the semantic input device."))
+            return;
+
+        transition_sailing_phase(
+            SailingPhase::completed,
+            "brake_automatic.sequential_return.emitted");
+        brake_automatic_entry_updates_ = 0.0f;
+        brake_automatic_entry_toggle_sequence_ = 0;
+        brake_automatic_return_toggle_sequence_ = 0;
+        brake_automatic_return_requested_ = false;
+        brake_automatic_wait_logged_ = false;
+        if (config.shift_logging && logger)
+            logger("EcoDrive: return-to-Sequential keypress emitted after throttle request; EcoDrive shifting may resume.");
+    }
 }
 
 void CoastingController::on_throttle_sample(float sim_throttle, float driver_throttle, int current_gear, bool shift_in_progress, const Config& config, float elapsed_updates)
@@ -988,15 +1168,12 @@ void CoastingController::update_restore_logic(
 
         // The initial keypress may be delayed while SCS marks the semantic
         // device inactive (pause/menu). Retry until it is actually delivered.
-        if (input.gearbox_mode_toggle_press_count() <=
-            automatic_gearbox_toggle_sequence_)
-        {
-            input.request_command(InputDevice::Command::gearbox_mode_toggle);
-            if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
-                logger("EcoDrive: waiting for the transemi -> Automatic keypress to be delivered.");
-            automatic_gearbox_wait_logged_ = true;
+        if (!request_gearbox_mode_toggle_until_emitted(
+                input, automatic_gearbox_toggle_sequence_,
+                automatic_gearbox_wait_logged_, config, logger,
+                "EcoDrive: transemi -> Automatic queued; waiting for SCS to emit it.",
+                "EcoDrive: waiting for the transemi -> Automatic keypress to be delivered."))
             return;
-        }
 
         // transemi selects the gearbox mode, but ETS2 also needs a distinct
         // geardrive command to leave Neutral and select an Automatic forward
@@ -1264,34 +1441,22 @@ void CoastingController::update_automatic_gearbox_mode(
     if (sailing_phase_ == SailingPhase::neutral_sailing ||
         sailing_phase_ == SailingPhase::automatic_selection_pending)
     {
-        if (input.gearbox_mode_toggle_press_count() <=
-            automatic_gearbox_toggle_sequence_)
-        {
-            const bool queued =
-                input.request_command(InputDevice::Command::gearbox_mode_toggle);
-            if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
-                logger(queued
-                    ? "EcoDrive: transemi -> Automatic queued; waiting for SCS to emit the keypress."
-                    : "EcoDrive: transemi -> Automatic is waiting for the semantic input device to become active.");
-            automatic_gearbox_wait_logged_ = true;
-        }
+        request_gearbox_mode_toggle_until_emitted(
+            input, automatic_gearbox_toggle_sequence_,
+            automatic_gearbox_wait_logged_, config, logger,
+            "EcoDrive: transemi -> Automatic queued; waiting for SCS to emit the keypress.",
+            "EcoDrive: transemi -> Automatic is waiting for the semantic input device to become active.");
         return;
     }
 
     if (sailing_phase_ == SailingPhase::sequential_return_pending)
     {
-        if (input.gearbox_mode_toggle_press_count() <=
-            automatic_gearbox_return_toggle_sequence_)
-        {
-            const bool queued =
-                input.request_command(InputDevice::Command::gearbox_mode_toggle);
-            if (!automatic_gearbox_wait_logged_ && config.shift_logging && logger)
-                logger(queued
-                    ? "EcoDrive: return-to-Sequential keypress queued; waiting for SCS to emit it."
-                    : "EcoDrive: return-to-Sequential keypress is waiting for the semantic input device to become active.");
-            automatic_gearbox_wait_logged_ = true;
+        if (!request_gearbox_mode_toggle_until_emitted(
+                input, automatic_gearbox_return_toggle_sequence_,
+                automatic_gearbox_wait_logged_, config, logger,
+                "EcoDrive: return-to-Sequential keypress queued; waiting for SCS to emit it.",
+                "EcoDrive: return-to-Sequential keypress is waiting for the semantic input device to become active."))
             return;
-        }
 
         // The return press has actually been emitted. It is now safe to allow
         // Sequential commands; the input callback will release the key on its
@@ -1372,6 +1537,39 @@ void CoastingController::update_automatic_handoff_diagnostics(
         return;
 
     automatic_gearbox_diagnostic_updates_ -= DIAGNOSTIC_INTERVAL_UPDATES;
+
+    if (is_brake_automatic_handoff())
+    {
+        const bool automatic_toggle_emitted =
+            input.gearbox_mode_toggle_press_count() >
+            brake_automatic_entry_toggle_sequence_;
+        const bool sequential_toggle_emitted =
+            sailing_phase_ == SailingPhase::brake_automatic_return_pending &&
+            input.gearbox_mode_toggle_press_count() >
+                brake_automatic_return_toggle_sequence_;
+        const char* phase =
+            sailing_phase_ == SailingPhase::brake_automatic_entry_pending
+                ? "waiting_for_Automatic_toggle"
+                : (sailing_phase_ == SailingPhase::brake_automatic
+                    ? "Automatic_active_until_throttle"
+                    : "waiting_for_Sequential_toggle");
+        const char* toggle_state =
+            sailing_phase_ == SailingPhase::brake_automatic_entry_pending
+                ? (automatic_toggle_emitted ? "emitted" :
+                   (input.is_gearbox_mode_toggle_pending() ? "queued" : "not_queued"))
+                : (sailing_phase_ == SailingPhase::brake_automatic_return_pending
+                    ? (sequential_toggle_emitted ? "emitted" :
+                       (input.is_gearbox_mode_toggle_pending() ? "queued" : "not_queued"))
+                    : "emitted");
+        char message[320];
+        std::snprintf(
+            message, sizeof(message),
+            "EcoDrive: braking Automatic handoff | elapsed %.1fs | phase %s | gear %d | speed %.2f m/s | mode toggle %s",
+            automatic_gearbox_wait_updates_ / 60.0f,
+            phase, current_gear, std::fabs(current_speed), toggle_state);
+        logger(message);
+        return;
+    }
 
     const bool transemi_emitted =
         input.gearbox_mode_toggle_press_count() >
@@ -1457,6 +1655,7 @@ bool CoastingController::accept_automatic_gear_selection(
     const std::function<void(const char*)>& logger)
 {
     if (!is_automatic_gearbox_handoff() ||
+        is_brake_automatic_handoff() ||
         sailing_phase_ == SailingPhase::sequential_return_pending)
         return false;
 
@@ -1774,12 +1973,11 @@ void CoastingController::on_shift_confirmed(
                 automatic_gear_drive_requested_ = false;
                 automatic_gear_drive_press_sequence_ =
                     input.gear_drive_press_count();
-                const bool queued =
-                    input.request_command(InputDevice::Command::gearbox_mode_toggle);
-                if (config.shift_logging && logger)
-                    logger(queued
-                        ? "EcoDrive: cruise sailing confirmed in Neutral -> queued transemi to Automatic; remain Automatic until a safe forward cruising gear is selected."
-                        : "EcoDrive: cruise sailing confirmed in Neutral -> Automatic handoff pending; retrying transemi until SCS emits it.");
+                request_gearbox_mode_toggle_until_emitted(
+                    input, automatic_gearbox_toggle_sequence_,
+                    automatic_gearbox_wait_logged_, config, logger,
+                    "EcoDrive: cruise sailing confirmed in Neutral -> queued transemi to Automatic; remain Automatic until a safe forward cruising gear is selected.",
+                    "EcoDrive: cruise sailing confirmed in Neutral -> Automatic handoff pending; retrying transemi until SCS emits it.");
             }
 
         }
@@ -1986,6 +2184,13 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     const int saved_rejected_gear = automatic_gearbox_rejected_gear_;
     const AutomaticGearRejectionReason saved_rejection_reason =
         automatic_gearbox_rejection_reason_;
+    const float saved_brake_entry_updates = brake_automatic_entry_updates_;
+    const std::uint64_t saved_brake_entry_toggle_sequence =
+        brake_automatic_entry_toggle_sequence_;
+    const std::uint64_t saved_brake_return_toggle_sequence =
+        brake_automatic_return_toggle_sequence_;
+    const bool saved_brake_return_requested =
+        brake_automatic_return_requested_;
 
     remembered_gear_ = 0;
     remembered_cruise_speed_ = 0.0f;
@@ -2023,6 +2228,11 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
     restore_failure_count_ = 0;
     restore_pending_gear_ = 0;
     restore_retry_delay_updates_ = 0.0f;
+    brake_automatic_entry_updates_ = 0.0f;
+    brake_automatic_entry_toggle_sequence_ = 0;
+    brake_automatic_return_toggle_sequence_ = 0;
+    brake_automatic_return_requested_ = false;
+    brake_automatic_wait_logged_ = false;
 
     // Preserve the phase itself with its supporting transaction data. This
     // matters when SCS deactivates while Automatic is already selected: the
@@ -2067,6 +2277,13 @@ void CoastingController::reset(bool preserve_automatic_gearbox_handoff)
             saved_ratio_snapshot_valid;
         cruise_sailing_ratio_fallback_logged_ =
             saved_ratio_fallback_logged;
+        brake_automatic_entry_updates_ = saved_brake_entry_updates;
+        brake_automatic_entry_toggle_sequence_ =
+            saved_brake_entry_toggle_sequence;
+        brake_automatic_return_toggle_sequence_ =
+            saved_brake_return_toggle_sequence;
+        brake_automatic_return_requested_ =
+            saved_brake_return_requested;
         restore_target_gear_ = preserve_restore ? saved_restore_target : 0;
         restore_minimum_gear_ = preserve_restore ? saved_restore_minimum : 0;
         restore_last_clutch_sample_sequence_ = clutch_sample_sequence_;

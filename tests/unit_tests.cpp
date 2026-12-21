@@ -3298,6 +3298,8 @@ TEST_CASE(config_defaults_match_the_documented_baseline)
     CHECK_NEAR(config.cruise_economy_min_rpm, 1000.0f, 0.001f);
     CHECK(config.adaptive_learning_enabled);
     CHECK(config.brake_downshift_enabled);
+    CHECK(config.brake_automatic_handoff_enabled);
+    CHECK_NEAR(config.brake_automatic_handoff_threshold, 0.65f, 0.001f);
     CHECK(config.grade_detection_enabled);
     CHECK(config.retarder_downshift_enabled);
     CHECK(config.speed_limit_awareness_enabled);
@@ -3456,6 +3458,8 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
         "load_downshift_rpm=100\n"
         "cruise_economy_min_rpm=3000\n"
         "brake_downshift_threshold=0\n"
+        "brake_automatic_handoff_enabled=false\n"
+        "brake_automatic_handoff_threshold=0\n"
         "trip_summary_interval_minutes=999\n");
 
     CHECK(config.load_from_stream(input));
@@ -3480,6 +3484,8 @@ TEST_CASE(config_parser_clamps_numeric_values_to_supported_ranges)
     CHECK_NEAR(config.load_downshift_rpm, 500.0f, 0.001f);
     CHECK_NEAR(config.cruise_economy_min_rpm, 1200.0f, 0.001f);
     CHECK_NEAR(config.brake_downshift_threshold, 0.05f, 0.001f);
+    CHECK(!config.brake_automatic_handoff_enabled);
+    CHECK_NEAR(config.brake_automatic_handoff_threshold, 0.30f, 0.001f);
     CHECK_EQ(config.trip_summary_interval_minutes, 120u);
 }
 
@@ -5588,6 +5594,160 @@ TEST_CASE(cruise_sailing_start_rejects_speeds_outside_the_valid_hysteresis_windo
         poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 2u);
+    CHECK(event.value_bool.value != 0);
+}
+
+TEST_CASE(brake_automatic_handoff_debounces_and_returns_only_after_throttle)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    scs_input_event_t event{};
+
+    CHECK(config.brake_automatic_handoff_enabled);
+    CHECK(!coasting.should_start_brake_automatic_handoff(
+        0.64f, 0.0f, 8, 20.0f, false, config, 3.0f));
+    CHECK(!coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.03f, 8, 20.0f, false, config, 3.0f));
+    CHECK(!coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.0f, 1, 20.0f, false, config, 3.0f));
+    CHECK(!coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.0f, 8, 4.9f, false, config, 3.0f));
+    CHECK(!coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.0f, 8, 20.0f, true, config, 3.0f));
+
+    // The trigger requires three stable high-brake updates and cannot start
+    // while a plugin shift is in flight.
+    CHECK(!coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.0f, 8, 20.0f, false, config, 2.0f));
+    CHECK(coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.0f, 8, 20.0f, false, config, 1.0f));
+    CHECK(coasting.start_brake_automatic_handoff(
+        input, 8, config, quiet_log));
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_entry_pending);
+    CHECK_EQ(coasting.remembered_gear(), 8);
+    CHECK(coasting.is_automatic_gearbox_handoff());
+
+    // Automatic is selected in-place: no Neutral or Drive command is sent.
+    coasting.update_brake_automatic_handoff(input, 0.0f, config, quiet_log);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+
+    coasting.update_brake_automatic_handoff(input, 0.0f, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+
+    // Releasing the brake, rolling to a stop, or waiting indefinitely does
+    // not return the gearbox to Sequential.
+    for (int i = 0; i < 120; ++i)
+        coasting.update_brake_automatic_handoff(
+            input, 0.0f, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic);
+    CHECK(coasting.is_brake_automatic_handoff());
+
+    // Only physical accelerator-pedal demand requests the return toggle.
+    coasting.update_brake_automatic_handoff(input, 0.03f, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_return_pending);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+
+    coasting.update_brake_automatic_handoff(input, 0.03f, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::completed);
+    CHECK(!coasting.is_brake_automatic_handoff());
+    CHECK(!coasting.is_automatic_gearbox_handoff());
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
+}
+
+TEST_CASE(brake_automatic_handoff_latches_throttle_while_mode_toggle_is_pending)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    scs_input_event_t event{};
+
+    CHECK(coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.0f, 8, 20.0f, false, config, 3.0f));
+    CHECK(coasting.start_brake_automatic_handoff(
+        input, 8, config, quiet_log));
+
+    // Pedal input can arrive before SCS has emitted the first mode key. The
+    // controller must finish the pair of toggles in order, not lose the exit.
+    coasting.update_brake_automatic_handoff(input, 0.10f, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_entry_pending);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+
+    coasting.update_brake_automatic_handoff(input, 0.10f, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_return_pending);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+
+    coasting.update_brake_automatic_handoff(input, 0.10f, config, quiet_log);
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::completed);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
+TEST_CASE(shifter_enters_automatic_handoff_before_custom_brake_downshifting)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    Shifter shifter;
+    const PowertrainContext context = standard_powertrain();
+
+    for (int i = 0; i < 3; ++i)
+    {
+        shifter.on_brake_sample(0.80f, config, 1.0f);
+        shifter.update_automatic_shifter(
+            input, 6, 1350.0f, 20.0f, -0.5f, 0.0f, 0.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 1, 0.0f, true);
+    }
+
+    CHECK(coasting.is_brake_automatic_handoff());
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_entry_pending);
+    CHECK(!coasting.is_restore_in_progress());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
     CHECK(event.value_bool.value != 0);
 }
 
