@@ -19,6 +19,9 @@ enum class SailingPhase : std::uint8_t
     sequential_return_pending,
     cruise_resume_pending,
     post_neutral_recovery,
+    brake_automatic_entry_pending,
+    brake_automatic,
+    brake_automatic_return_pending,
     completed,
     aborted
 };
