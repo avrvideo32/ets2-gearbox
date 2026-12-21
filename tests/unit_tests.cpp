@@ -5613,15 +5613,16 @@ TEST_CASE(brake_automatic_handoff_debounces_and_returns_only_after_throttle)
         0.80f, 0.0f, 1, 20.0f, false, config, 3.0f));
     CHECK(!coasting.should_start_brake_automatic_handoff(
         0.80f, 0.0f, 8, 4.9f, false, config, 3.0f));
+    // Sustained heavy braking qualifies even while an EcoDrive downshift is
+    // in flight, but the mode toggle waits for a clean command boundary.
     CHECK(!coasting.should_start_brake_automatic_handoff(
-        0.80f, 0.0f, 8, 20.0f, true, config, 3.0f));
-
-    // The trigger requires three stable high-brake updates and cannot start
-    // while a plugin shift is in flight.
+        0.80f, 0.0f, 8, 20.0f, true, config, 2.0f));
     CHECK(!coasting.should_start_brake_automatic_handoff(
-        0.80f, 0.0f, 8, 20.0f, false, config, 2.0f));
+        0.80f, 0.0f, 8, 20.0f, true, config, 1.0f));
+    CHECK(!coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.0f, 8, 20.0f, true, config, 1.0f));
     CHECK(coasting.should_start_brake_automatic_handoff(
-        0.80f, 0.0f, 8, 20.0f, false, config, 1.0f));
+        0.80f, 0.0f, 8, 20.0f, false, config, 0.0f));
     CHECK(coasting.start_brake_automatic_handoff(
         input, 8, config, quiet_log));
     CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_entry_pending);
