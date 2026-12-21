@@ -1049,7 +1049,7 @@ void Shifter::update_automatic_shifter(InputDevice& input, int g, float r, float
     // Without this hold, the first update can issue a Sequential geardown
     // before the three-update Automatic handoff qualification has matured;
     // that shift may pass through Neutral before transemi can be emitted.
-    if (coasting.is_brake_automatic_handoff_qualifying() &&
+    if (coasting.should_hold_gear_for_brake_automatic_handoff(s) &&
         !brake_handoff_shift_busy)
     {
         standstill_stable_updates_ = 0.0f;
