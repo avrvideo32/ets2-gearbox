@@ -5807,6 +5807,72 @@ TEST_CASE(shifter_enters_automatic_handoff_at_rolling_crawl_before_brake_downshi
         SCS_RESULT_not_found);
 }
 
+TEST_CASE(shifter_brake_automatic_handoff_takes_over_transient_neutral_from_brake_downshift)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    TripTracker tracker;
+    Shifter shifter;
+    const PowertrainContext context = standard_powertrain();
+
+    // ATS has reported Neutral during EcoDrive's already-issued 7->6
+    // Sequential brake downshift. The gear-down pulse is released and there
+    // is no active burst or plugin clutch hold, so Automatic can safely take
+    // over using the preserved last forward gear.
+    shifter.on_brake_sample(1.0f, config, 60.0f);
+    shifter.set_shift_in_progress(true);
+    shifter.set_requested_gear(6);
+    shifter.set_shift_purpose(ShiftPurpose::brake_downshift);
+    shifter.on_gear_update(
+        input, 0, 7, 6, config, coasting, learner, tracker, quiet_log,
+        1.0f, 6.23f, context);
+
+    CHECK(shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::brake_downshift);
+
+    scs_input_event_t event{};
+    for (int i = 0; i < 2; ++i)
+    {
+        shifter.update_automatic_shifter(
+            input, 0, 943.0f, 6.23f, -0.50f, 0.0f, 1.0f,
+            false, 0.0f, false, 1, false, 6,
+            config, coasting, learner, quiet_log, context,
+            1.0f, 0.0f, 1, 0.0f, true);
+        CHECK(!coasting.is_brake_automatic_handoff());
+        CHECK(shifter.is_shift_in_progress());
+        CHECK_EQ(
+            poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+            SCS_RESULT_not_found);
+    }
+
+    shifter.update_automatic_shifter(
+        input, 0, 943.0f, 6.23f, -0.50f, 0.0f, 1.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context,
+        1.0f, 0.0f, 1, 0.0f, true);
+
+    CHECK(coasting.is_brake_automatic_handoff());
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_entry_pending);
+    CHECK_EQ(coasting.remembered_gear(), 7);
+    CHECK(!shifter.is_shift_in_progress());
+    CHECK_EQ(shifter.requested_gear(), 0);
+    CHECK_EQ(shifter.shift_purpose(), ShiftPurpose::none);
+    CHECK(!coasting.is_restore_in_progress());
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+}
+
 TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
 {
     Config config;
