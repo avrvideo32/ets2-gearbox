@@ -192,6 +192,8 @@ int main()
         {"adaptive_learning_enabled", [](const auto& c) { return c.adaptive_learning_enabled ? 1.0 : 0.0; }, true},
         {"brake_downshift_enabled", [](const auto& c) { return c.brake_downshift_enabled ? 1.0 : 0.0; }, true},
         {"brake_downshift_threshold", [](const auto& c) { return c.brake_downshift_threshold; }},
+        {"brake_automatic_handoff_enabled", [](const auto& c) { return c.brake_automatic_handoff_enabled ? 1.0 : 0.0; }, true},
+        {"brake_automatic_handoff_threshold", [](const auto& c) { return c.brake_automatic_handoff_threshold; }},
         {"grade_detection_enabled", [](const auto& c) { return c.grade_detection_enabled ? 1.0 : 0.0; }, true},
         {"retarder_downshift_enabled", [](const auto& c) { return c.retarder_downshift_enabled ? 1.0 : 0.0; }, true},
         {"load_adaptive_shifting_enabled", [](const auto& c) { return c.load_adaptive_shifting_enabled ? 1.0 : 0.0; }, true},
