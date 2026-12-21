@@ -1,0 +1,399 @@
+=== EcoDrive Telemetry Log Initialized ===
+=== ECODRIVE SESSION START ===
+Session: ecodrive_20261221_150557_160 | Started local time: 2026-12-21 15:05:57
+Plugin build: d41af8596a39b7acac5891da44344192b493d09a | Game: American Truck Simulator 1.55.2.2s (ats) | SCS game-data version: 1.5
+Transmission assumption: Sequential (EcoDrive gear commands require Sequential mode).
+Shift config: upshift_rpm=1200 | downshift_rpm=900 | min_upshift_throttle=0.10 | cooldown_ms=250 | max_forward_gear=16 | launch_gear=1 | multi_upshift=on | multi_upshift_max_gear=16
+Assistance config: brake_downshift=on | brake_automatic_handoff=on | in_gear_coasting=on | cruise_sailing=on | grade_detection=on | load_adaptive=on | adaptive_learning=on
+Additional config: brake_threshold=0.15 | brake_automatic_handoff_threshold=0.65 | coast_downshift_gears=2 | coast_zero_throttle_delay_updates=60 | restore_throttle=0.10 | restore_wait_updates=2 | hillclimb_downshift=on | hillclimb_rpm=1100 | load_downshift_rpm=900 | cruise_economy_min_rpm=1000
+Initial telemetry: first valid SCS sample and truck/transmission/learning context will be recorded as they arrive.
+EcoDrive: Game detected: American Truck Simulator 1.55.2.2s (ats), SCS game-data version 1.5.
+EcoDrive: ATS requires the game to start in Sequential mode for automatic shifting; gear commands use the SCS semantic gearup/geardown inputs.
+EcoDrive: Telemetry subsystem successfully initialized.
+EcoDrive: truck configuration incomplete (identity or forward-gear count missing); automatic shifting paused until valid metadata arrives.
+EcoDrive: SCS semantic input device ACTIVE; input events will be polled.
+EcoDrive: required telemetry is missing or stale; automatic control paused.
+EcoDrive: Active job cargo mass: 18575 kg
+EcoDrive: loaded saved adaptive learning for this truck.
+EcoDrive: loaded persistent truck knowledge catalogue.
+EcoDrive: restored calibrated wheel radius from the exact truck card.
+EcoDrive: SESSION TRUCK CONTEXT | truck=Freightliner Cascadia 2019 | id=vehicle.freightliner.cascadia2019 | forward_gears=13 | valid_ratios=13 | differential=3.550 | rpm_limit=1800 | configured_launch_gear=1 | effective_launch_gear=1 | adaptive_learning=on | local_observations=27 | local_profile_has_data=yes | cargo_kg=18575
+EcoDrive: Truck detected: Freightliner Cascadia 2019 (ID: vehicle.freightliner.cascadia2019, Forward Gears: 13, Diff: 3.55) | valid ratios 13/13, contiguous from gear 1: 13/13 | truck metadata complete; automatic control may resume.
+EcoDrive: telemetry is current again; automatic control resumed.
+EcoDrive: SESSION FIRST SAMPLE | gear=0 | speed_mps=0.00 | rpm=0 | effective_throttle=0.000 | pedal_throttle=0.000 | brake=0.000 | pedal_clutch=0.000 | effective_clutch=0.000 | cruise_target_mps=0.00
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 2->3 | RPM 1247 | speed 3.07 m/s | accel 0.587 m/s2 | effective throttle 0.27 | pedal throttle 1.00 | cargo 18575 kg | grade 0.31% | ratios 8.5100->6.0500
+EcoDrive: shift confirmed -> gear 3
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 3->4 | RPM 1016 | speed 3.45 m/s | accel 0.166 m/s2 | effective throttle 0.11 | pedal throttle 1.00 | cargo 18575 kg | grade -0.05% | ratios 6.0500->4.3800
+EcoDrive: shift confirmed -> gear 4
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 4->5 | RPM 1085 | speed 5.04 m/s | accel 0.511 m/s2 | effective throttle 0.20 | pedal throttle 1.00 | cargo 18575 kg | grade 0.46% | ratios 4.3800->3.2000
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1023 | speed 6.63 m/s | accel 0.415 m/s2 | effective throttle 0.11 | pedal throttle 1.00 | cargo 18575 kg | grade 0.20% | ratios 3.2000->2.2900
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 6 -> 8 | RPM 1200 / 1350 | predicted landing 955
+EcoDrive: MULTI UPSHIFT BURST 6 -> 8 (2 steps) | RPM 1351 / trigger 1350 | landing 953 [950..1500]
+EcoDrive: INPUT dclutch -> PRESS
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gearup -> PRESS (1 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gearup -> RELEASE
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gearup -> PRESS (0 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gearup -> RELEASE
+EcoDrive shift observation: 6->8 | RPM 1025 | speed 9.08 m/s | accel 0.315 m/s2 | effective throttle 0.00 | pedal throttle 1.00 | cargo 18575 kg | grade 0.04% | ratios 2.2900->1.6200
+EcoDrive: MULTI UPSHIFT BURST complete at gear 8 (2/2 pulses emitted).
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: INPUT dclutch -> RELEASE
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1038 | speed 11.18 m/s | accel 0.172 m/s2 | effective throttle 0.15 | pedal throttle 1.00 | cargo 18575 kg | grade 0.19% | ratios 1.6200->1.3800
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 9 -> 11 | RPM 1200 / 1350 | predicted landing 978
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 9->10 | RPM 1031 | speed 13.11 m/s | accel 0.190 m/s2 | effective throttle 0.14 | pedal throttle 1.00 | cargo 18575 kg | grade 0.25% | ratios 1.3800->1.1700
+EcoDrive: shift confirmed -> gear 10
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 10->11 | RPM 1033 | speed 15.37 m/s | accel 0.128 m/s2 | effective throttle 0.14 | pedal throttle 1.00 | cargo 18575 kg | grade 0.09% | ratios 1.1700->1.0000
+EcoDrive: shift confirmed -> gear 11
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 11->12 | RPM 1038 | speed 17.96 m/s | accel 0.152 m/s2 | effective throttle 0.14 | pedal throttle 1.00 | cargo 18575 kg | grade -0.63% | ratios 1.0000->0.8600
+EcoDrive: shift confirmed -> gear 12
+EcoDrive: BRAKE downshift 12 -> 10 | RPM 1028 | speed 17.99 m/s | target landing 1412 RPM | clutch-owned multi-pulse burst
+EcoDrive: INPUT dclutch -> PRESS
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: MULTI DOWNSHIFT BURST geardown -> PRESS (1 remaining)
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: MULTI DOWNSHIFT BURST geardown -> RELEASE
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: MULTI DOWNSHIFT BURST geardown -> PRESS (0 remaining)
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: MULTI DOWNSHIFT BURST geardown -> RELEASE
+EcoDrive shift observation: 12->10 | RPM 1253 | speed 16.18 m/s | accel -4.260 m/s2 | effective throttle 0.24 | pedal throttle 0.00 | cargo 18575 kg | grade -1.62% | ratios 0.8600->1.1700
+EcoDrive: MULTI DOWNSHIFT BURST complete at gear 10 (2/2 pulses emitted).
+EcoDrive: shift confirmed -> gear 10
+EcoDrive: BRAKE downshift 10 -> 9 | RPM 1253 | speed 16.18 m/s | target landing 1497 RPM | single step
+EcoDrive: INPUT dclutch -> RELEASE
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 10->9 | RPM 1155 | speed 12.65 m/s | accel -6.771 m/s2 | effective throttle 0.09 | pedal throttle 0.00 | cargo 18575 kg | grade -2.09% | ratios 1.1700->1.3800
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: heavy braking -> queued transemi to Automatic; remain Automatic until throttle is applied.
+EcoDrive: INPUT transemi -> PRESS
+EcoDrive: INPUT transemi -> RELEASE
+EcoDrive: Automatic handoff active for braking; Sequential shifting is suspended until driver throttle.
+EcoDrive: throttle detected -> queued return to Sequential.
+EcoDrive: INPUT transemi -> PRESS
+EcoDrive: INPUT transemi -> RELEASE
+EcoDrive: return-to-Sequential keypress emitted after throttle request; EcoDrive shifting may resume.
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 2->3 | RPM 1258 | speed 3.09 m/s | accel 0.649 m/s2 | effective throttle 0.28 | pedal throttle 1.00 | cargo 18575 kg | grade -0.76% | ratios 8.5100->6.0500
+EcoDrive: shift confirmed -> gear 3
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 3->4 | RPM 1008 | speed 3.41 m/s | accel 0.156 m/s2 | effective throttle 0.08 | pedal throttle 1.00 | cargo 18575 kg | grade -1.00% | ratios 6.0500->4.3800
+EcoDrive: shift confirmed -> gear 4
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 4->5 | RPM 1093 | speed 5.09 m/s | accel 0.587 m/s2 | effective throttle 0.21 | pedal throttle 1.00 | cargo 18575 kg | grade -0.69% | ratios 4.3800->3.2000
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1026 | speed 6.67 m/s | accel 0.490 m/s2 | effective throttle 0.14 | pedal throttle 1.00 | cargo 18575 kg | grade -0.84% | ratios 3.2000->2.2900
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 6 -> 8 | RPM 1202 / 1350 | predicted landing 955
+EcoDrive: MULTI UPSHIFT BURST 6 -> 8 (2 steps) | RPM 1350 / trigger 1350 | landing 956 [950..1500]
+EcoDrive: INPUT dclutch -> PRESS
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gearup -> PRESS (1 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gearup -> RELEASE
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gearup -> PRESS (0 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gearup -> RELEASE
+EcoDrive shift observation: 6->8 | RPM 1028 | speed 9.22 m/s | accel 0.442 m/s2 | effective throttle 0.00 | pedal throttle 1.00 | cargo 18575 kg | grade -0.79% | ratios 2.2900->1.6200
+EcoDrive: MULTI UPSHIFT BURST complete at gear 8 (2/2 pulses emitted).
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: INPUT dclutch -> RELEASE
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 8 -> 10 | RPM 1200 / 1350 | predicted landing 975
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1063 | speed 11.47 m/s | accel 0.321 m/s2 | effective throttle 0.16 | pedal throttle 1.00 | cargo 18575 kg | grade -0.95% | ratios 1.6200->1.3800
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: in-gear coast 9 -> 7 (target, up to 2 downshifts) | speed 11.98 m/s
+EcoDrive: COAST downshift sequence request 9 -> 7 (first step 8)
+EcoDrive: COAST multi-step downshift 9 -> 7 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 9->8 | RPM 1288 | speed 11.99 m/s | accel 0.013 m/s2 | effective throttle 0.32 | pedal throttle 0.00 | cargo 18575 kg | grade -1.29% | ratios 1.3800->1.6200
+EcoDrive: multi-shift acknowledged gear 8; next step queued (target 7)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 8->7 | RPM 1544 | speed 12.00 m/s | accel 0.019 m/s2 | effective throttle 0.42 | pedal throttle 0.00 | cargo 18575 kg | grade -1.13% | ratios 1.6200->1.9500
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: BRAKE downshift 7 -> 6 | RPM 1386 | speed 10.82 m/s | target landing 1644 RPM | single step
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1082 | speed 6.99 m/s | accel -5.953 m/s2 | effective throttle 0.00 | pedal throttle 0.00 | cargo 18575 kg | grade -1.29% | ratios 1.9500->2.2900
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: LOW RPM downshift 6 -> 5 | RPM 752 | speed 4.83 m/s | target landing 1025 RPM | single step
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 6->5 | RPM 1047 | speed 4.93 m/s | accel 0.074 m/s2 | effective throttle 0.33 | pedal throttle 1.00 | cargo 18575 kg | grade 0.05% | ratios 2.2900->3.2000
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1026 | speed 6.65 m/s | accel 0.414 m/s2 | effective throttle 0.10 | pedal throttle 1.00 | cargo 18575 kg | grade 0.29% | ratios 3.2000->2.2900
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 6 -> 8 | RPM 1201 / 1350 | predicted landing 955
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1179 | speed 9.02 m/s | accel 0.332 m/s2 | effective throttle 0.19 | pedal throttle 1.00 | cargo 18575 kg | grade 0.19% | ratios 2.2900->1.9500
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 7->8 | RPM 1005 | speed 9.22 m/s | accel 0.058 m/s2 | effective throttle 0.13 | pedal throttle 1.00 | cargo 18575 kg | grade 0.17% | ratios 1.9500->1.6200
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 8 -> 10 | RPM 1201 / 1350 | predicted landing 975
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1044 | speed 11.25 m/s | accel 0.231 m/s2 | effective throttle 0.15 | pedal throttle 1.00 | cargo 18575 kg | grade 0.02% | ratios 1.6200->1.3800
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 9->10 | RPM 1030 | speed 13.09 m/s | accel 0.177 m/s2 | effective throttle 0.14 | pedal throttle 1.00 | cargo 18575 kg | grade 0.19% | ratios 1.3800->1.1700
+EcoDrive: shift confirmed -> gear 10
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 10->11 | RPM 1032 | speed 15.35 m/s | accel 0.114 m/s2 | effective throttle 0.14 | pedal throttle 1.00 | cargo 18575 kg | grade 0.07% | ratios 1.1700->1.0000
+EcoDrive: shift confirmed -> gear 11
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 11->12 | RPM 1036 | speed 17.92 m/s | accel 0.088 m/s2 | effective throttle 0.14 | pedal throttle 0.58 | cargo 18575 kg | grade 0.11% | ratios 1.0000->0.8600
+EcoDrive: shift confirmed -> gear 12
+EcoDrive: in-gear coast 12 -> 10 (target, up to 2 downshifts) | speed 17.84 m/s
+EcoDrive: COAST downshift sequence request 12 -> 10 (first step 11)
+EcoDrive: COAST multi-step downshift 12 -> 10 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: braking began during in-gear coasting; completing the already-selected safe downshift before brake control resumes.
+EcoDrive shift observation: 12->11 | RPM 1165 | speed 17.51 m/s | accel -1.035 m/s2 | effective throttle 0.24 | pedal throttle 0.00 | cargo 18575 kg | grade -0.09% | ratios 0.8600->1.0000
+EcoDrive: multi-shift acknowledged gear 11; next step queued (target 10)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 11->10 | RPM 1227 | speed 15.75 m/s | accel -4.210 m/s2 | effective throttle 0.16 | pedal throttle 0.00 | cargo 18575 kg | grade -0.48% | ratios 1.0000->1.1700
+EcoDrive: shift confirmed -> gear 10
+EcoDrive: heavy braking -> queued transemi to Automatic; remain Automatic until throttle is applied.
+EcoDrive: INPUT transemi -> PRESS
+EcoDrive: INPUT transemi -> RELEASE
+EcoDrive: Automatic handoff active for braking; Sequential shifting is suspended until driver throttle.
+EcoDrive: throttle detected -> queued return to Sequential.
+EcoDrive: INPUT transemi -> PRESS
+EcoDrive: INPUT transemi -> RELEASE
+EcoDrive: return-to-Sequential keypress emitted after throttle request; EcoDrive shifting may resume.
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1021 | speed 6.61 m/s | accel 0.383 m/s2 | effective throttle 0.09 | pedal throttle 1.00 | cargo 18575 kg | grade 0.38% | ratios 3.2000->2.2900
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 6 -> 8 | RPM 1202 / 1350 | predicted landing 955
+EcoDrive: MULTI UPSHIFT BURST 6 -> 8 (2 steps) | RPM 1351 / trigger 1350 | landing 956 [950..1500]
+EcoDrive: INPUT dclutch -> PRESS
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gearup -> PRESS (1 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gearup -> RELEASE
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: MULTI UPSHIFT BURST gearup -> PRESS (0 remaining)
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive: MULTI UPSHIFT BURST gearup -> RELEASE
+EcoDrive shift observation: 6->8 | RPM 1027 | speed 9.15 m/s | accel 0.340 m/s2 | effective throttle 0.00 | pedal throttle 1.00 | cargo 18575 kg | grade 0.28% | ratios 2.2900->1.6200
+EcoDrive: MULTI UPSHIFT BURST complete at gear 8 (2/2 pulses emitted).
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: INPUT dclutch -> RELEASE
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 8 -> 10 | RPM 1200 / 1350 | predicted landing 975
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1045 | speed 11.26 m/s | accel 0.254 m/s2 | effective throttle 0.15 | pedal throttle 1.00 | cargo 18575 kg | grade -0.26% | ratios 1.6200->1.3800
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 9->10 | RPM 1032 | speed 13.13 m/s | accel 0.200 m/s2 | effective throttle 0.14 | pedal throttle 1.00 | cargo 18575 kg | grade 0.05% | ratios 1.3800->1.1700
+EcoDrive: shift confirmed -> gear 10
+EcoDrive: BRAKE downshift 10 -> 8 | RPM 1098 | speed 14.11 m/s | target landing 1534 RPM | clutch-owned multi-pulse burst
+EcoDrive: INPUT dclutch -> PRESS
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: MULTI DOWNSHIFT BURST geardown -> PRESS (1 remaining)
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: MULTI DOWNSHIFT BURST geardown -> RELEASE
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: MULTI DOWNSHIFT BURST geardown -> PRESS (0 remaining)
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: MULTI DOWNSHIFT BURST geardown -> RELEASE
+EcoDrive shift observation: 10->8 | RPM 1338 | speed 12.47 m/s | accel -3.657 m/s2 | effective throttle 0.28 | pedal throttle 0.00 | cargo 18575 kg | grade 2.74% | ratios 1.1700->1.6200
+EcoDrive: MULTI DOWNSHIFT BURST complete at gear 8 (2/2 pulses emitted).
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: INPUT dclutch -> RELEASE
+EcoDrive: in-gear coast 8 -> 6 (target, up to 2 downshifts) | speed 9.42 m/s
+EcoDrive: COAST downshift sequence request 8 -> 6 (first step 7)
+EcoDrive: COAST multi-step downshift 8 -> 6 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: braking began during in-gear coasting; completing the already-selected safe downshift before brake control resumes.
+EcoDrive shift observation: 8->7 | RPM 1097 | speed 8.41 m/s | accel -2.144 m/s2 | effective throttle 0.15 | pedal throttle 0.00 | cargo 18575 kg | grade 1.66% | ratios 1.6200->1.9500
+EcoDrive: multi-shift acknowledged gear 7; next step queued (target 6)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1086 | speed 7.09 m/s | accel -1.671 m/s2 | effective throttle 0.16 | pedal throttle 0.00 | cargo 18575 kg | grade 1.35% | ratios 1.9500->2.2900
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: in-gear coast 6 -> 5 (target, up to 1 downshift) | speed 5.88 m/s
+EcoDrive: COAST downshift sequence request 6 -> 5 (first step 5)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: braking began during in-gear coasting; completing the already-selected safe downshift before brake control resumes.
+EcoDrive shift observation: 6->5 | RPM 1028 | speed 4.78 m/s | accel -2.601 m/s2 | effective throttle 0.07 | pedal throttle 0.00 | cargo 18575 kg | grade 0.23% | ratios 2.2900->3.2000
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: BRAKE downshift 5 -> 4 | RPM 1028 | speed 4.78 m/s | target landing 1395 RPM | single step
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive: downshift entered transient Neutral wait | purpose=BRAKE last_forward=5 target=4 speed=3.03 m/s rpm=874 brake=0.90 effective_clutch=1.00 pedal_clutch=0.00 elapsed_s=0.00
+EcoDrive: BRAKE downshift settled in Neutral at crawl; handing off to protected launch recovery | last_forward=5 target=4 speed=2.41 m/s rpm=874 brake=0.98 effective_clutch=1.00 pedal_clutch=0.00 elapsed_s=0.50
+EcoDrive shift observation: 4->2 | RPM 621 | speed 1.14 m/s | accel 0.130 m/s2 | effective throttle 0.41 | pedal throttle 1.00 | cargo 18575 kg | grade 0.51% | ratios 4.3800->8.5100
+EcoDrive shift observation: 2->1 | RPM 944 | speed 1.16 m/s | accel -0.014 m/s2 | effective throttle 0.21 | pedal throttle 1.00 | cargo 18575 kg | grade 0.37% | ratios 8.5100->12.2900
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 1->2 | RPM 1283 | speed 2.24 m/s | accel 0.429 m/s2 | effective throttle 0.28 | pedal throttle 1.00 | cargo 18575 kg | grade 0.48% | ratios 12.2900->8.5100
+EcoDrive: shift confirmed -> gear 2
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 2->3 | RPM 1039 | speed 2.51 m/s | accel 0.099 m/s2 | effective throttle 0.00 | pedal throttle 1.00 | cargo 18575 kg | grade 0.13% | ratios 8.5100->6.0500
+EcoDrive: shift confirmed -> gear 3
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 3->4 | RPM 1153 | speed 3.92 m/s | accel 0.547 m/s2 | effective throttle 0.23 | pedal throttle 1.00 | cargo 18575 kg | grade -0.13% | ratios 6.0500->4.3800
+EcoDrive: shift confirmed -> gear 4
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 4->5 | RPM 1072 | speed 4.99 m/s | accel 0.466 m/s2 | effective throttle 0.20 | pedal throttle 1.00 | cargo 18575 kg | grade -1.12% | ratios 4.3800->3.2000
+EcoDrive: shift confirmed -> gear 5
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 5->6 | RPM 1038 | speed 6.76 m/s | accel 0.598 m/s2 | effective throttle 0.17 | pedal throttle 1.00 | cargo 18575 kg | grade -2.57% | ratios 3.2000->2.2900
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: MULTI UPSHIFT waiting for burst trigger 6 -> 8 | RPM 1200 / 1350 | predicted landing 955
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 6->7 | RPM 1150 | speed 8.80 m/s | accel 0.573 m/s2 | effective throttle 0.20 | pedal throttle 1.00 | cargo 18575 kg | grade -2.42% | ratios 2.2900->1.9500
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 7->8 | RPM 1023 | speed 9.39 m/s | accel 0.277 m/s2 | effective throttle 0.15 | pedal throttle 1.00 | cargo 18575 kg | grade -0.94% | ratios 1.9500->1.6200
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1042 | speed 11.23 m/s | accel 0.197 m/s2 | effective throttle 0.15 | pedal throttle 0.00 | cargo 18575 kg | grade 0.62% | ratios 1.6200->1.3800
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: in-gear coast 9 -> 7 (target, up to 2 downshifts) | speed 11.19 m/s
+EcoDrive: COAST downshift sequence request 9 -> 7 (first step 8)
+EcoDrive: COAST multi-step downshift 9 -> 7 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 9->8 | RPM 1191 | speed 11.07 m/s | accel -0.139 m/s2 | effective throttle 0.28 | pedal throttle 1.00 | cargo 18575 kg | grade 0.13% | ratios 1.3800->1.6200
+EcoDrive: manual override -> gear 8 (requested 7 cancelled)
+EcoDrive: manual override remembered gear 8
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 8->9 | RPM 1016 | speed 10.96 m/s | accel -0.094 m/s2 | effective throttle 0.13 | pedal throttle 1.00 | cargo 18575 kg | grade -0.01% | ratios 1.6200->1.3800
+EcoDrive: shift confirmed -> gear 9
+EcoDrive: MULTI UPSHIFT planner rejected candidate | positive-speed-trend gate not met.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 9->10 | RPM 1021 | speed 12.97 m/s | accel -0.049 m/s2 | effective throttle 0.13 | pedal throttle 1.00 | cargo 18575 kg | grade -0.12% | ratios 1.3800->1.1700
+EcoDrive: shift confirmed -> gear 10
+EcoDrive: in-gear coast 10 -> 8 (target, up to 2 downshifts) | speed 13.09 m/s
+EcoDrive: COAST downshift sequence request 10 -> 8 (first step 9)
+EcoDrive: COAST multi-step downshift 10 -> 8 armed; next pulse waits for gear telemetry.
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 10->9 | RPM 1194 | speed 13.03 m/s | accel -0.083 m/s2 | effective throttle 0.29 | pedal throttle 0.00 | cargo 18575 kg | grade -0.06% | ratios 1.1700->1.3800
+EcoDrive: multi-shift acknowledged gear 9; next step queued (target 8)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 9->8 | RPM 1392 | speed 12.97 m/s | accel -0.104 m/s2 | effective throttle 0.35 | pedal throttle 0.00 | cargo 18575 kg | grade 0.15% | ratios 1.3800->1.6200
+EcoDrive: shift confirmed -> gear 8
+EcoDrive: in-gear coast 8 -> 7 (target, up to 1 downshift) | speed 12.31 m/s
+EcoDrive: COAST downshift sequence request 8 -> 7 (first step 7)
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 8->7 | RPM 1561 | speed 12.13 m/s | accel -0.185 m/s2 | effective throttle 0.42 | pedal throttle 0.00 | cargo 18575 kg | grade 0.03% | ratios 1.6200->1.9500
+EcoDrive: shift confirmed -> gear 7
+EcoDrive: BRAKE downshift 7 -> 6 | RPM 1395 | speed 10.81 m/s | target landing 1647 RPM | single step
+EcoDrive: INPUT geardown -> PRESS
+EcoDrive: INPUT geardown -> RELEASE
+EcoDrive shift observation: 7->6 | RPM 1280 | speed 8.35 m/s | accel -4.981 m/s2 | effective throttle 0.02 | pedal throttle 0.00 | cargo 18575 kg | grade -0.72% | ratios 1.9500->2.2900
+EcoDrive: shift confirmed -> gear 6
+EcoDrive: heavy braking -> queued transemi to Automatic; remain Automatic until throttle is applied.
+EcoDrive: INPUT transemi -> PRESS
+EcoDrive: INPUT transemi -> RELEASE
+EcoDrive: Automatic handoff active for braking; Sequential shifting is suspended until driver throttle.
+EcoDrive: throttle detected -> queued return to Sequential.
+EcoDrive: INPUT transemi -> PRESS
+EcoDrive: INPUT transemi -> RELEASE
+EcoDrive: return-to-Sequential keypress emitted after throttle request; EcoDrive shifting may resume.
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 1->2 | RPM 1308 | speed 2.29 m/s | accel 0.486 m/s2 | effective throttle 0.30 | pedal throttle 1.00 | cargo 18575 kg | grade 0.33% | ratios 12.2900->8.5100
+EcoDrive: shift confirmed -> gear 2
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 2->3 | RPM 1039 | speed 2.45 m/s | accel 0.014 m/s2 | effective throttle 0.00 | pedal throttle 1.00 | cargo 18575 kg | grade 0.05% | ratios 8.5100->6.0500
+EcoDrive: shift confirmed -> gear 3
+EcoDrive: MULTI UPSHIFT planner rejected candidate | ratio-derived landing window is infeasible.
+EcoDrive: INPUT gearup -> PRESS
+EcoDrive: INPUT gearup -> RELEASE
+EcoDrive shift observation: 3->4 | RPM 1154 | speed 3.92 m/s | accel 0.555 m/s2 | effective throttle 0.23 | pedal throttle 0.21 | cargo 18575 kg | grade 0.35% | ratios 6.0500->4.3800
+EcoDrive: shift confirmed -> gear 4
+EcoDrive: saved adaptive learning for this truck.
+EcoDrive: SESSION SUMMARY | id=ecodrive_20261221_150557_160 | events=388 | shift_related=218 | brake_related=12 | coast_sailing_related=22 | warnings_errors=0 | final_gear=0 | final_speed_mps=4.00 | final_rpm=939
+=== EcoDrive Telemetry Log Closed ===
