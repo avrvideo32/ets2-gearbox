@@ -284,8 +284,7 @@ bool CoastingController::should_start_brake_automatic_handoff(
         !is_automatic_gearbox_handoff() &&
         !is_restore_in_progress() &&
         !in_gear_coasting_ &&
-        !shift_in_progress &&
-        current_gear > 1 &&
+        current_gear > 1,
         std::isfinite(current_speed) &&
         std::fabs(current_speed) >= BRAKE_AUTOMATIC_MIN_SPEED_MPS &&
         std::isfinite(brake_level) &&
@@ -306,8 +305,13 @@ bool CoastingController::should_start_brake_automatic_handoff(
     brake_automatic_entry_updates_ = std::min(
         BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES,
         brake_automatic_entry_updates_ + elapsed);
+    // A brake downshift may be in flight on every frame because the
+    // sequential brake controller schedules the next step as soon as the
+    // previous one is acknowledged. Preserve the elapsed qualification time
+    // during that sequence, but only toggle gearbox mode at a clean boundary.
     return brake_automatic_entry_updates_ >=
-           BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES;
+               BRAKE_AUTOMATIC_ENTRY_STABLE_UPDATES &&
+           !shift_in_progress;
 }
 
 bool CoastingController::start_brake_automatic_handoff(
