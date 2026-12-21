@@ -3334,8 +3334,9 @@ void Telemetry::open_file_log(
         config_.multi_upshift_max_gear);
     file_logger_.write(line, FileLogSeverity::info);
     std::snprintf(line, sizeof(line),
-        "Assistance config: brake_downshift=%s | in_gear_coasting=%s | cruise_sailing=%s | grade_detection=%s | load_adaptive=%s | adaptive_learning=%s",
+        "Assistance config: brake_downshift=%s | brake_automatic_handoff=%s | in_gear_coasting=%s | cruise_sailing=%s | grade_detection=%s | load_adaptive=%s | adaptive_learning=%s",
         config_.brake_downshift_enabled ? "on" : "off",
+        config_.brake_automatic_handoff_enabled ? "on" : "off",
         config_.in_gear_coasting_enabled ? "on" : "off",
         config_.cruise_sailing_enabled ? "on" : "off",
         config_.grade_detection_enabled ? "on" : "off",
@@ -3343,8 +3344,10 @@ void Telemetry::open_file_log(
         config_.adaptive_learning_enabled ? "on" : "off");
     file_logger_.write(line, FileLogSeverity::info);
     std::snprintf(line, sizeof(line),
-        "Additional config: brake_threshold=%.2f | coast_downshift_gears=%u | coast_zero_throttle_delay_updates=%u | restore_throttle=%.2f | restore_wait_updates=%u | hillclimb_downshift=%s | hillclimb_rpm=%.0f | load_downshift_rpm=%.0f | cruise_economy_min_rpm=%.0f",
-        config_.brake_downshift_threshold, config_.coast_downshift_gears,
+        "Additional config: brake_threshold=%.2f | brake_automatic_handoff_threshold=%.2f | coast_downshift_gears=%u | coast_zero_throttle_delay_updates=%u | restore_throttle=%.2f | restore_wait_updates=%u | hillclimb_downshift=%s | hillclimb_rpm=%.0f | load_downshift_rpm=%.0f | cruise_economy_min_rpm=%.0f",
+        config_.brake_downshift_threshold,
+        config_.brake_automatic_handoff_threshold,
+        config_.coast_downshift_gears,
         config_.coast_zero_throttle_delay_updates, config_.restore_throttle,
         config_.restore_wait_updates,
         config_.hillclimb_downshift_enabled ? "on" : "off",
