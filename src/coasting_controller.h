@@ -92,6 +92,26 @@ public:
     {
         return sailing_phase_ == SailingPhase::neutral_entry_pending;
     }
+
+    bool is_brake_automatic_handoff() const noexcept
+    {
+        return sailing_phase_ == SailingPhase::brake_automatic_entry_pending ||
+               sailing_phase_ == SailingPhase::brake_automatic ||
+               sailing_phase_ == SailingPhase::brake_automatic_return_pending;
+    }
+
+    bool should_start_brake_automatic_handoff(
+        float brake_level, float driver_throttle, int current_gear,
+        float current_speed, bool shift_in_progress,
+        const Config& config, float elapsed_updates = 1.0f);
+
+    bool start_brake_automatic_handoff(
+        InputDevice& input, int current_gear, const Config& config,
+        const std::function<void(const char*)>& logger);
+
+    void update_brake_automatic_handoff(
+        InputDevice& input, float driver_throttle, const Config& config,
+        const std::function<void(const char*)>& logger);
     bool cruise_was_active_during_sailing() const { return cruise_active_seen_during_sailing_; }
     bool should_start_cruise_sailing(
         bool shift_in_progress, float drive_grace_updates, bool brake_active,
@@ -245,7 +265,8 @@ public:
     {
         return sailing_phase_ == SailingPhase::neutral_sailing ||
                sailing_phase_ == SailingPhase::automatic_selection_pending ||
-               sailing_phase_ == SailingPhase::sequential_return_pending;
+               sailing_phase_ == SailingPhase::sequential_return_pending ||
+               is_brake_automatic_handoff();
     }
 
     // Includes the short cruise-resume/post-neutral tail after the return
@@ -414,6 +435,11 @@ private:
     float neutral_entry_rpm_ = 0.0f;
 
     float coast_wait_updates_ = 0.0f;
+    float brake_automatic_entry_updates_ = 0.0f;
+    std::uint64_t brake_automatic_entry_toggle_sequence_ = 0;
+    std::uint64_t brake_automatic_return_toggle_sequence_ = 0;
+    bool brake_automatic_return_requested_ = false;
+    bool brake_automatic_wait_logged_ = false;
     float restore_wait_updates_ = 0.0f;
     float restore_throttle_updates_ = 0.0f;
     float effective_throttle_zero_updates_ = 0.0f;
