@@ -5612,6 +5612,8 @@ TEST_CASE(brake_automatic_handoff_debounces_and_returns_only_after_throttle)
     CHECK(!coasting.should_start_brake_automatic_handoff(
         0.80f, 0.0f, 1, 20.0f, false, config, 3.0f));
     CHECK(!coasting.should_start_brake_automatic_handoff(
+        0.80f, 0.0f, 8, 1.99f, false, config, 3.0f));
+    CHECK(coasting.should_start_brake_automatic_handoff(
         0.80f, 0.0f, 8, 4.9f, false, config, 3.0f));
     // Sustained heavy braking qualifies even while an EcoDrive downshift is
     // in flight, but the mode toggle waits for a clean command boundary.
@@ -5750,6 +5752,45 @@ TEST_CASE(shifter_enters_automatic_handoff_before_custom_brake_downshifting)
         SCS_RESULT_ok);
     CHECK_EQ(event.input_index, 5u);
     CHECK(event.value_bool.value != 0);
+}
+
+TEST_CASE(shifter_enters_automatic_handoff_at_rolling_crawl_before_brake_downshift)
+{
+    Config config;
+    InputDevice input;
+    CoastingController coasting;
+    AdaptiveLearner learner;
+    Shifter shifter;
+    const PowertrainContext context = standard_powertrain();
+
+    // Reproduce the failed log boundary: 5th gear, 4.78 m/s, strong brake,
+    // released accelerator, and no active plugin shift.
+    shifter.on_brake_sample(0.90f, config, 3.0f);
+    shifter.update_automatic_shifter(
+        input, 5, 1028.0f, 4.78f, -2.60f, 0.0f, 0.0f,
+        false, 0.0f, false, 1, false, 6,
+        config, coasting, learner, quiet_log, context,
+        1.0f, 0.0f, 1, 0.0f, true);
+
+    CHECK(coasting.is_brake_automatic_handoff());
+    CHECK_EQ(coasting.sailing_phase(), SailingPhase::brake_automatic_entry_pending);
+    CHECK(!coasting.is_restore_in_progress());
+
+    scs_input_event_t event{};
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK(event.value_bool.value != 0);
+
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_ok);
+    CHECK_EQ(event.input_index, 5u);
+    CHECK_EQ(event.value_bool.value, 0);
+    CHECK_EQ(
+        poll_input(input, event, SCS_INPUT_EVENT_CALLBACK_FLAG_first_in_frame),
+        SCS_RESULT_not_found);
 }
 
 TEST_CASE(cruise_sailing_neutral_is_pending_until_telemetry_confirms_gear_zero)
